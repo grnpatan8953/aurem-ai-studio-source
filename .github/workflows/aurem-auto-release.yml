@@ -1,0 +1,189 @@
+name: AUREM - Auto Build and Publish
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'public/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurem-production-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AUREM_SIGNING_KEYSTORE_BASE64: ${{ secrets.AUREM_SIGNING_KEYSTORE_BASE64 }}
+      AUREM_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.AUREM_SIGNING_PASSWORD }}
+      AUREM_RELEASE_KEY_PASSWORD: ${{ secrets.AUREM_SIGNING_PASSWORD }}
+      AUREM_RELEASE_KEY_ALIAS: aurem-release
+      AUREM_RELEASE_KEYSTORE_FILE: /tmp/aurem-signing/aurem-release.jks
+      RELEASE_REPO: grnpatan8953/aurem-android-releases
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m'
+
+    steps:
+      - name: Checkout AI Studio source
+        uses: actions/checkout@v4
+
+      - name: Check project and required secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s gradlew
+          test -s app/build.gradle.kts
+          test -n "$AUREM_SIGNING_KEYSTORE_BASE64"
+          test -n "$AUREM_RELEASE_KEYSTORE_PASSWORD"
+          chmod +x gradlew
+
+      - name: Determine next version from published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.AUREM_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$RELEASE_REPO/releases/latest" > "$RUNNER_TEMP/latest-release.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          latest = json.loads(Path(os.environ['RUNNER_TEMP'], 'latest-release.json').read_text())
+          tag = latest.get('tag_name', '').strip()
+          match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', tag)
+          if not match:
+              raise SystemExit(f'Unexpected latest release tag: {tag!r}')
+          body = latest.get('body') or ''
+          code_match = re.search(r'(?mi)^\s*versionCode\s*:\s*(\d+)\s*$', body)
+          if not code_match:
+              raise SystemExit('Latest release is missing versionCode metadata')
+          next_code = int(code_match.group(1)) + 1
+          major, minor, patch = map(int, match.groups())
+          next_name = f'{major}.{minor}.{patch + 1}'
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'AUREM_VERSION_CODE={next_code}\n')
+              env.write(f'AUREM_VERSION_NAME={next_name}\n')
+              env.write(f'AUREM_RELEASE_TAG=v{next_name}\n')
+          print(f'Preparing AUREM {next_name} (build {next_code})')
+          PY
+
+      - name: Set release version and protected signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$AUREM_RELEASE_KEYSTORE_FILE")"
+          printf '%s' "$AUREM_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$AUREM_RELEASE_KEYSTORE_FILE"
+          chmod 600 "$AUREM_RELEASE_KEYSTORE_FILE"
+          keytool -list -keystore "$AUREM_RELEASE_KEYSTORE_FILE" -storepass "$AUREM_RELEASE_KEYSTORE_PASSWORD" -alias "$AUREM_RELEASE_KEY_ALIAS" > /dev/null
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          file = Path('app/build.gradle.kts')
+          src = file.read_text()
+          if 'applicationId = "com.aurem.app.zvgsxn"' not in src:
+              raise SystemExit('Release package ID changed; refusing to publish')
+          code_rx = r'(?m)^(\s*versionCode\s*=\s*)\d+\s*$'
+          name_rx = r'(?m)^(\s*versionName\s*=\s*)"[^"]+"\s*$'
+          src, count_code = re.subn(code_rx, lambda m: m.group(1) + os.environ['AUREM_VERSION_CODE'], src)
+          src, count_name = re.subn(name_rx, lambda m: m.group(1) + '"' + os.environ['AUREM_VERSION_NAME'] + '"', src)
+          signing_rx = r'(?m)^\s*create\("release"\)\s*\{\s*storeFile\s*=\s*file\("\$\{rootDir\}/debug\.keystore"\)\s*storePassword\s*=\s*"android"\s*keyAlias\s*=\s*"androiddebugkey"\s*keyPassword\s*=\s*"android"\s*\}'
+          signing_block = '''        create("release") {
+                      storeFile = file(System.getenv("AUREM_RELEASE_KEYSTORE_FILE") ?: error("Missing release keystore path"))
+                      storePassword = System.getenv("AUREM_RELEASE_KEYSTORE_PASSWORD") ?: error("Missing release keystore password")
+                      keyAlias = System.getenv("AUREM_RELEASE_KEY_ALIAS") ?: "aurem-release"
+                      keyPassword = System.getenv("AUREM_RELEASE_KEY_PASSWORD") ?: error("Missing release key password")
+                  }'''
+          src, count_sign = re.subn(signing_rx, lambda m: signing_block, src)
+          if (count_code, count_name, count_sign) != (1, 1, 1):
+              raise SystemExit(f'Unexpected Gradle configuration: code={count_code}, name={count_name}, signing={count_sign}')
+          file.write_text(src)
+          PY
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android API 36
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build release APK
+        shell: bash
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify APK signature and prepare release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app-release.apk
+          test -s "$APK"
+          test -s RELEASE_BUILD_INFO.txt
+          VERIFY_OUTPUT="$($ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs "$APK")"
+          printf '%s\n' "$VERIFY_OUTPUT"
+          CERT_SHA256="$(printf '%s\n' "$VERIFY_OUTPUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:lower:]' '[:upper:]')"
+          EXPECTED_CERT=E34D810A43F499D9A556EE5D007F5FEC5C69C525F4366C12888D89508D2BE9CB
+          test "$CERT_SHA256" = "$EXPECTED_CERT" || { echo '::error::Unexpected signing certificate'; exit 1; }
+          APK_SHA256="$(sha256sum "$APK" | cut -d ' ' -f 1)"
+          echo "$APK_SHA256  app-release.apk" > app-release.apk.sha256
+          cat > release-notes.md <<EOF
+          AUREM Android automatic release, built from Google AI Studio source.
+
+          versionCode: $AUREM_VERSION_CODE
+          versionName: $AUREM_VERSION_NAME
+          packageId: com.aurem.app.zvgsxn
+          SHA-256: $APK_SHA256
+
+          ## What's New
+          - Latest AUREM changes pushed from Google AI Studio.
+          - Automatic GitHub build, tests, and permanent release signing.
+          - Update available through the AUREM Updates button.
+          EOF
+          echo "Prepared $AUREM_RELEASE_TAG, build $AUREM_VERSION_CODE, APK SHA-256: $APK_SHA256"
+
+      - name: Publish the new GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.AUREM_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$AUREM_RELEASE_TAG" \
+            app-release.apk app-release.apk.sha256 \
+            --repo "$RELEASE_REPO" \
+            --target main \
+            --title "AUREM v$AUREM_VERSION_NAME" \
+            --notes-file release-notes.md \
+            --latest
+
+      - name: Keep the built APK in GitHub Actions too
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUREM-AUTO-RELEASE-APK
+          path: |
+            app-release.apk
+            app-release.apk.sha256
+            RELEASE_BUILD_INFO.txt
+          retention-days: 7
+          if-no-files-found: error
