@@ -18,6 +18,8 @@ import {loadVerified,verifiedChoice,verified,verifiedName,saveVerified,allVerifi
 
 import {applyBulkEditToMap,undoBulkEditOnMap} from './phase1_helpers.js';
 
+import {initTutorials} from './tutorials.js';
+
 const $=id=>document.getElementById(id);
 
 const clean=()=>({master:null,stockFile:'',eanFile:'',importedAt:null,selected:{},issues:{},overrides:{},totalScans:0,duplicates:0,permanent:[],focus:[],nonCoreFocus:[],nonCoreFocusFile:'',nonCoreFocusAt:null,monthlyFile:'',monthlyAt:null,nameOverrides:{},theme:'dark',walkId:'',walkStatus:'in-progress',pairedPc:null,printMode:'standard',saverMargin:0,paperSelection:'ALL',printHistory:[],walkHistory:[]});
@@ -81,7 +83,7 @@ function syncCoreHistoryUi(){
  }
 }
 async function walkHistoryList(){const db=await openDb();try{return await new Promise((res,rej)=>{const r=db.transaction('data').objectStore('data').get('floorWalkHistory');r.onsuccess=()=>res(Array.isArray(r.result)?r.result:[]);r.onerror=()=>rej(r.error)})}finally{db.close()}}
-async function persistWalkArchive(record){const db=await openDb();try{return await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data'),req=store.get('floorWalkHistory');let result;req.onsuccess=()=>{const all=Array.isArray(req.result)?req.result:[],ix=all.findIndex(x=>x.kind===record.kind&&x.sessionId===record.sessionId);if(ix>=0){if(all[ix].status==='saved'&&record.status==='completed'){all[ix]=record;store.put(all,'floorWalkHistory')}result=all[ix]}else{all.unshift(record);store.put(all,'floorWalkHistory');result=record}};req.onerror=()=>rej(req.error||Error('History archive read failed'));tx.oncomplete=()=>res(result);tx.onerror=()=>rej(tx.error||Error('History archive write failed'));tx.onabort=()=>rej(tx.error||Error('History archive was aborted'))})}finally{db.close()}}
+async function persistWalkArchive(record){if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive)return structuredClone(record);const db=await openDb();try{return await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data'),req=store.get('floorWalkHistory');let result;req.onsuccess=()=>{const all=Array.isArray(req.result)?req.result:[],ix=all.findIndex(x=>x.kind===record.kind&&x.sessionId===record.sessionId);if(ix>=0){if(all[ix].status==='saved'&&record.status==='completed'){all[ix]=record;store.put(all,'floorWalkHistory')}result=all[ix]}else{all.unshift(record);store.put(all,'floorWalkHistory');result=record}};req.onerror=()=>rej(req.error||Error('History archive read failed'));tx.oncomplete=()=>res(result);tx.onerror=()=>rej(tx.error||Error('History archive write failed'));tx.onabort=()=>rej(tx.error||Error('History archive was aborted'))})}finally{db.close()}}
 function makeCoreArchive(status='completed'){const codes=Object.keys(state.selected||{});const products=Object.fromEntries(codes.map(code=>[code,selectedProduct(code)]).filter(([,p])=>!!p));const selected=structuredClone(state.selected||{});const totalCopies=Object.values(selected).reduce((n,x)=>n+(Number(x.copies)||1),0);const at=new Date();return{kind:'CORE',status,sessionId:state.walkId||'CORE-'+at.getTime().toString(36),completedAt:status==='completed'?at.toISOString():null,localDateTime:at.toLocaleString('en-IN'),productCount:codes.length,totalCopies,selected,master:{products,lookups:{},productCount:codes.length},permanent:[...(state.permanent||[])],focus:[...(state.focus||[])],nonCoreFocus:[...(state.nonCoreFocus||[])],paperSelection:state.paperSelection||'ALL',printMode:state.paperSelection?state.printMode||'standard':'standard',saverMargin:state.saverMargin||0,stockFile:state.stockFile,eanFile:state.eanFile,importedAt:state.importedAt,totalScans:state.totalScans||0,duplicates:state.duplicates||0}}
 async function archiveCoreWalk(status='completed'){if(!Object.keys(state.selected||{}).length)throw Error('There are no selected products to archive.');return persistWalkArchive(makeCoreArchive(status))}
 function buildUpdatedCoreHistoryRecord(){
@@ -272,7 +274,7 @@ async function loadStored(){
  })}finally{db.close()}
 }
 async function persistImportedState({writeMaster=true,writeLibrary=true}={}){if(!saveOK)throw Error('Offline browser storage is unavailable.');const session=structuredClone({...state,master:null,printHistory:[]}),master=writeMaster&&state.master?structuredClone(state.master):null,library=writeLibrary?structuredClone(eanLibrary):null;dbWrite=dbWrite.catch(()=>{}).then(async()=>{const db=await openDb();try{await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data');store.put(session,'session');if(master)store.put(master,'master');if(library)store.put(library,'eanLibrary');tx.oncomplete=res;tx.onerror=()=>rej(tx.error||Error('Imported data transaction failed'));tx.onabort=()=>rej(tx.error||Error('Imported data transaction aborted'))})}finally{db.close()}});return dbWrite}
-function save(withMaster=false){if(!saveOK)return Promise.reject(Error('Offline browser storage is unavailable'));
+function save(withMaster=false){if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive)return Promise.resolve();if(!saveOK)return Promise.reject(Error('Offline browser storage is unavailable'));
 
  const session=structuredClone({...state,master:null,printHistory:[]}),master=withMaster?structuredClone(state.master):null;
 
@@ -288,7 +290,7 @@ async function persistRegRemoval(){const session=structuredClone({...state,maste
 
 // Store history under its own IndexedDB key so daily scan autosaves stay fast.
 
-function saveHistory(){if(!saveOK)return Promise.reject(Error('Offline browser storage is unavailable'));
+function saveHistory(){if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive)return Promise.resolve();if(!saveOK)return Promise.reject(Error('Offline browser storage is unavailable'));
 
  const history=structuredClone(state.printHistory||[]);
 
@@ -1386,6 +1388,56 @@ function setAppMode(targetMode){
 }
 
 window.auremSetAppMode=setAppMode;
+window.auremSelectCoreTab=selectTab;
+
+let tutorialPracticeSnapshot=null;
+window.auremEnterTutorialPractice=()=>{
+ if(window.__auremTutorialPracticeActive)return true;
+ tutorialPracticeSnapshot={
+  state:structuredClone(state),
+  editorCode,
+  quickEditCode,
+  previewPage,
+  nonCore:window.__auremNonCorePracticeHooks?.snapshot?.()||null
+ };
+ window.__auremTutorialPracticeActive=true;
+ if(!ready()){
+  state.master={
+   productCount:2,
+   products:{
+    '900000101':{code:'900000101',name:'AMUL BUTTER 100G',main:'CORE',mrp:60,retail:55,cost:48,openingStock:24,stock:18,stockUnit:'NOS',supplier:'SAMPLE DAIRY',lastPurDate:'TODAY',barcode:'8901262010016'},
+    '900000202':{code:'900000202',name:'STEEL THERMOS FLASK 1L',main:'NON CORE',mrp:499,retail:349,cost:260,openingStock:12,stock:9,stockUnit:'NOS',supplier:'SAMPLE HOME',lastPurDate:'TODAY',barcode:'8909999002024'}
+   },
+   lookups:{
+    '900000101':['900000101'],
+    '8901262010016':['900000101'],
+    '900000202':['900000202'],
+    '8909999002024':['900000202']
+   }
+  };
+  state.stockFile='PRACTICE-SAMPLE-REG-STAT';
+  state.focus=['900000101'];
+  state.permanent=[];
+  state.nonCoreFocus=['900000202'];
+ }
+ render();
+ window.dispatchEvent(new CustomEvent('aurem-master-updated'));
+ return true;
+};
+
+window.auremExitTutorialPractice=()=>{
+ window.__auremTutorialPracticeActive=false;
+ if(tutorialPracticeSnapshot){
+  state=tutorialPracticeSnapshot.state;
+  editorCode=tutorialPracticeSnapshot.editorCode;
+  quickEditCode=tutorialPracticeSnapshot.quickEditCode;
+  previewPage=tutorialPracticeSnapshot.previewPage;
+  window.__auremNonCorePracticeHooks?.restore?.(tutorialPracticeSnapshot.nonCore);
+  tutorialPracticeSnapshot=null;
+ }
+ render();
+ window.dispatchEvent(new CustomEvent('aurem-master-updated'));
+};
 
 
 
@@ -2379,3 +2431,4 @@ init();
 initAuth();
 initUpdater();
 initScannerSound();
+initTutorials();

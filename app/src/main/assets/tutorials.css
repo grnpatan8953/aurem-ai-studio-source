@@ -1,0 +1,518 @@
+/* AUREM Phase 3 — Interactive Guided Tutorials & Tutorial Hub
+   Black / Dark Navy / Gold theme aligned with AUREM design tokens.
+   Zero horizontal overflow on narrow 360dp devices; keyboard & safe-area aware. */
+
+.tutorials-header-btn {
+  background: var(--card);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  border-radius: 100px;
+  min-height: 40px;
+  padding: 6px 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.tutorials-header-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.tutorials-header-btn svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 390px) {
+  .tutorials-header-btn {
+    padding: 6px 8px;
+    min-width: 40px;
+    justify-content: center;
+  }
+  .tutorials-btn-label {
+    display: none;
+  }
+}
+
+/* Optional one-time first-use welcome banner (dismissible permanently) */
+.tutorial-welcome-banner {
+  margin: 0 0 12px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, var(--card-raised), var(--card));
+  border: 1px solid var(--accent-border);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.tutorial-welcome-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tutorial-welcome-title {
+  margin: 0 0 4px 0;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.tutorial-welcome-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--txt);
+}
+
+.tutorial-welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.tutorial-welcome-actions .action {
+  min-height: 42px;
+  flex: 1 1 130px;
+}
+
+/* Practice Mode persistent subtle pill when sandbox is active */
+.tutorial-practice-banner {
+  position: sticky;
+  top: 4px;
+  z-index: 940;
+  margin: 0 0 10px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(226, 183, 85, 0.16);
+  border: 1px solid var(--accent);
+  color: var(--txt);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  backdrop-filter: blur(6px);
+}
+
+/* Non-blocking 4-quadrant spotlight overlay */
+.tutorial-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  pointer-events: none;
+  max-width: 100vw;
+  overflow: hidden;
+}
+
+.tutorial-scrim-pane {
+  position: fixed;
+  background: rgba(4, 7, 15, 0.72);
+  pointer-events: auto;
+  transition: top 0.18s ease, left 0.18s ease, width 0.18s ease, height 0.18s ease;
+}
+
+.tutorial-spotlight-ring {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 12px;
+  border: 2.5px solid #E2B755;
+  box-shadow: 0 0 0 3px rgba(226, 183, 85, 0.24), 0 0 22px rgba(226, 183, 85, 0.45);
+  transition: top 0.18s ease, left 0.18s ease, width 0.18s ease, height 0.18s ease;
+  animation: auremSpotPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes auremSpotPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(226, 183, 85, 0.24), 0 0 18px rgba(226, 183, 85, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(226, 183, 85, 0.14), 0 0 26px rgba(243, 206, 120, 0.62);
+  }
+}
+
+.tutorial-arrow-pointer {
+  position: fixed;
+  width: 28px;
+  height: 28px;
+  color: #E2B755;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65));
+  transition: top 0.18s ease, left 0.18s ease, transform 0.18s ease;
+  z-index: 2502;
+}
+
+/* Floating Instruction Card */
+.tutorial-coach-card {
+  position: fixed;
+  z-index: 2505;
+  pointer-events: auto;
+  width: min(440px, calc(100vw - 20px));
+  max-height: min(68vh, 460px);
+  overflow-y: auto;
+  background: #0D1526;
+  color: #F4F6FA;
+  border: 1.5px solid #E2B755;
+  border-radius: 16px;
+  box-shadow: 0 18px 46px rgba(2, 6, 16, 0.78);
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body[data-theme="light"] .tutorial-coach-card {
+  background: #0E1729;
+  color: #F4F6FA;
+}
+
+.tutorial-coach-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tutorial-step-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tutorial-step-pill {
+  background: rgba(226, 183, 85, 0.18);
+  color: #F3CE78;
+  border: 1px solid rgba(226, 183, 85, 0.45);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.tutorial-sandbox-pill {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6EE7B7;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.tutorial-lang-switch {
+  display: inline-flex;
+  border: 1px solid #2A4166;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #080E1B;
+}
+
+.tutorial-lang-switch button {
+  background: transparent;
+  color: #9EB0CC;
+  border: 0;
+  padding: 5px 10px;
+  min-height: 34px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.tutorial-lang-switch button.active {
+  background: #E2B755;
+  color: #090E18;
+}
+
+.tutorial-progress-track {
+  width: 100%;
+  height: 4px;
+  background: #1B2B47;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.tutorial-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #C49838, #F3CE78);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.tutorial-coach-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #F3CE78;
+}
+
+.tutorial-coach-body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #E8EEF8;
+}
+
+.tutorial-action-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: #93C5FD;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.tutorial-action-hint.is-ready {
+  color: #6EE7B7;
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.tutorial-action-hint.is-warn {
+  color: #FDE68A;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.tutorial-coach-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tutorial-coach-actions-left,
+.tutorial-coach-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tutorial-btn {
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  border: 1px solid #2A4166;
+  background: #132038;
+  color: #E5ECF6;
+}
+
+.tutorial-btn.primary {
+  background: #E2B755;
+  color: #090E18;
+  border-color: #E2B755;
+}
+
+.tutorial-btn.subtle {
+  background: transparent;
+  color: #9EB0CC;
+  border-color: transparent;
+  padding: 7px 8px;
+}
+
+.tutorial-btn.subtle:hover {
+  color: #F4F6FA;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Tutorial Hub Dialog */
+.tutorials-hub-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  background: rgba(4, 7, 15, 0.78);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top)) 10px max(16px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+
+.tutorials-hub-card {
+  width: min(700px, 100%);
+  max-width: 100%;
+  background: var(--card);
+  color: var(--txt);
+  border: 1px solid var(--accent-border);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tutorials-hub-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tutorials-hub-head h2 {
+  margin: 2px 0 0 0;
+  font-size: 19px;
+  line-height: 1.2;
+}
+
+.tutorials-hub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tutorials-hub-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--txt);
+}
+
+.tutorials-category-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tutorials-cat-pill {
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tutorials-cat-pill.active {
+  background: var(--accent);
+  color: var(--accentfg);
+  border-color: var(--accent);
+}
+
+.tutorials-practice-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tutorials-practice-box label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tutorials-resume-box {
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--good-border);
+  background: var(--good-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tutorials-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tutorial-item-card {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tutorial-item-card.is-completed {
+  border-color: var(--good-border);
+}
+
+.tutorial-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tutorial-item-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.tutorial-item-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.tutorial-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tutorial-status-badge {
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  background: var(--input);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.tutorial-status-badge.done {
+  background: var(--good-soft);
+  color: var(--good);
+  border-color: var(--good-border);
+}
+
+.tutorial-status-badge.in-progress {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}

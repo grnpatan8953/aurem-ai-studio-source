@@ -788,6 +788,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    fun getTutorialStateJson(): String {
+        val prefs = getSharedPreferences("aurem_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("tutorial_state_json", "") ?: ""
+    }
+
+    fun saveTutorialStateJson(json: String): Boolean {
+        val trimmed = json.trim()
+        if (trimmed.length > 32768) return false
+        return try {
+            getSharedPreferences("aurem_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("tutorial_state_json", trimmed)
+                .apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
         const val PERMANENT_WEB_CLIENT_ID = "119004603451-bnmu5tolkta41d5fgas0geueekpmf8bj.apps.googleusercontent.com"
     }

@@ -66,6 +66,31 @@ class AppUpdaterTest {
     }
 
     @Test
+    fun cleanReleaseNotesPreservesWhatsNewAndStripsWorkflowMetadata() {
+        val sampleSha = "c".repeat(64)
+        val workflowBody = """
+            AUREM Android release update.
+
+            versionCode: 12
+            versionName: 1.2.12
+            packageId: com.aurem.app.zvgsxn
+            SHA-256: $sampleSha
+
+            ## What's New
+            - Added Interactive Guided Tutorials inside AUREM.
+            - Added live English and ગુજરાતી language switching.
+        """.trimIndent()
+
+        val cleaned = UpdateReleaseParser.cleanReleaseNotes(workflowBody)
+        assertTrue(cleaned.contains("## What's New"))
+        assertTrue(cleaned.contains("Added Interactive Guided Tutorials inside AUREM."))
+        assertTrue(cleaned.contains("ગુજરાતી"))
+        assertFalse(cleaned.contains("versionCode:"))
+        assertFalse(cleaned.contains("packageId:"))
+        assertFalse(cleaned.contains(sampleSha))
+    }
+
+    @Test
     fun versionComparisonPreventsEqualAndDowngradeUpdates() {
         val rel = UpdateReleaseParser.PublishedReleaseInfo(
             tagName = "v9.9.9",

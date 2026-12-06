@@ -115,6 +115,9 @@ export function saveVerified(code,patch){
  code=String(code);
  if(!/^\d{9}$/.test(code))throw Error('Invalid permanent Bansal CODE');
  const tentative=applyRecordPatch(verified(code),code,patch);
+ if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive){
+  return Promise.resolve(tentative);
+ }
  data[code]=tentative;
  const op=queue.catch(()=>{}).then(async()=>{
   const db=await database();
@@ -175,6 +178,10 @@ export async function replaceProductLocations(code,locations){
   const category=String(l?.category||'').trim().toUpperCase();
   if(!rack||!category)throw Error('Rack and category are required for '+code);
   if(!normalized.some(x=>x.rack===rack&&x.category===category))normalized.push({rack,category});
+ }
+ if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive){
+  const old=data[code]||{code,locations:[]};
+  return {...old,code,locations:normalized,updatedAt:Date.now()};
  }
  const op=queue.catch(()=>{}).then(async()=>{
   const db=await database();

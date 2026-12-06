@@ -1486,4 +1486,14 @@ class AUREMAndroidBridge(private val activity: Activity) {
     fun playScanSuccessSound(): Boolean {
         return (activity as? MainActivity)?.playScanSuccessSound() ?: false
     }
+
+    @JavascriptInterface
+    fun getTutorialStateJson(): String {
+        return (activity as? MainActivity)?.getTutorialStateJson() ?: ""
+    }
+
+    @JavascriptInterface
+    fun saveTutorialStateJson(json: String): Boolean {
+        return (activity as? MainActivity)?.saveTutorialStateJson(json) ?: false
+    }
 }

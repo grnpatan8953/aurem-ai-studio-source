@@ -17,7 +17,7 @@ function db(){return new Promise((ok,no)=>{const r=indexedDB.open('AUREM_Offline
 
 async function getMeta(){const d=await db();try{return await new Promise((ok,no)=>{const r=d.transaction('data').objectStore('data').get('auremAuditLocationsV7');r.onsuccess=()=>ok(r.result||{racks:[],categories:[]});r.onerror=()=>no(r.error)})}finally{d.close()}}
 
-async function putMeta(value){const d=await db();try{return await new Promise((ok,no)=>{const tx=d.transaction('data','readwrite');tx.objectStore('data').put(structuredClone(value),'auremAuditLocationsV7');tx.oncomplete=ok;tx.onerror=()=>no(tx.error)})}finally{d.close()}}
+async function putMeta(value){if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive)return;const d=await db();try{return await new Promise((ok,no)=>{const tx=d.transaction('data','readwrite');tx.objectStore('data').put(structuredClone(value),'auremAuditLocationsV7');tx.oncomplete=ok;tx.onerror=()=>no(tx.error)})}finally{d.close()}}
 
 export function buildAuditWorkbookSheets(records,metaData,masterProducts=null){
  const sorted=[...(records||[])].filter(r=>r&&/^\d{9}$/.test(String(r.code||''))&&(r.locations?.length||r.name||r.qty||r.infoPcs||r.infoUnder||r.infoHome||r.infoWarranty)).sort((a,b)=>String(a.code).localeCompare(String(b.code)));
