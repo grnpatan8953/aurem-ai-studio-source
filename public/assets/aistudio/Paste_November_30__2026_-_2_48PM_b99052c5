@@ -1,0 +1,1945 @@
+# AUREM — GODZILLA MASTER IMPLEMENTATION PROMPT
+## NEXT SMART CONVENIENCE, RELIABILITY & SMART REPLICA UPGRADE
+### 13 Confirmed Features — Full Source Implementation
+
+---
+
+# 0. CRITICAL PROJECT INSTRUCTIONS
+
+You are working on my **EXISTING, WORKING AUREM ANDROID APPLICATION**.
+
+I have already completed a previous major upgrade. Do not repeat, overwrite, reverse or rebuild features from that previous upgrade.
+
+This is a **NEW UPDATE** containing the 13 requirements below.
+
+The entire specification has been discussed and approved through interactive UI previews and real Android screenshots.
+
+**THIS IS AN IMPLEMENTATION REQUEST, NOT A REQUEST FOR ANOTHER DEMO, MOCKUP, PLAN OR STANDALONE APP.**
+
+Study the latest available AUREM source code thoroughly and implement all applicable requirements directly in that project.
+
+## ABSOLUTE RULES
+
+1. DO NOT rebuild AUREM.
+2. DO NOT create a replacement application.
+3. DO NOT remove working features unless explicitly instructed below.
+4. DO NOT alter existing printed board artwork except for specifically requested new board formats or features.
+5. DO NOT delete, reset or corrupt any existing user data.
+6. DO NOT change the Android application ID, package identity or persistent database identity.
+7. DO NOT remove Google Sign-In or Owner Control security.
+8. DO NOT disable device revocation, linked-account restrictions or authorization revalidation.
+9. DO NOT modify existing pricing rules, except where the new optional manual functionality explicitly requires it.
+10. DO NOT use paid APIs, paid AI models or services requiring billing.
+11. DO NOT create another Cloudflare Worker for this update.
+12. DO NOT alter existing Cloudflare Workers unless a genuine independently confirmed bug requires a compatible change.
+13. DO NOT introduce fake buttons, demonstration data or simulated functionality into the actual production app.
+14. DO NOT claim that a feature works merely because it looks correct in the UI.
+15. DO NOT replace the existing Android, WebView, IndexedDB, PDF or printing architecture unnecessarily.
+16. DO NOT produce horizontal page scrolling or overlapping controls on mobile.
+17. DO NOT discard old saved sessions, memories, settings or imported datasets when changing data structures.
+18. DO NOT silently omit difficult features.
+
+### Existing systems that must remain intact
+
+Preserve all functioning implementations of:
+
+- CORE Floor Walk
+- NON-CORE Floor Walk
+- Existing CORE and NON-CORE board editors
+- Existing NON-CORE Quick Manual
+- CORE pricing, Focus and Permanent classification
+- Stock and REG-STAT lookup
+- ITEM_EANS
+- CORE Focus/Permanent datasets
+- NON-CORE Focus
+- Advanced Excel-to-Boards
+- Product Memory and corrected-name memory
+- Gujarati translation and text shaping
+- Barcode scanning and ML Kit OCR
+- Notebook Boards
+- Loose Grocery Boards
+- Custom Boards
+- Round Boards
+- AI Board Studio
+- Smart Replica's existing working components
+- Mall Audit
+- History and saved Floor Walks
+- Mini Board Preview
+- Google Sign-In
+- Owner Control
+- Android Print Spooler
+- PDF generation
+- WhatsApp sharing
+- Paper colour handling
+- Standard and Page Saver layouts
+- All persistent local data
+
+Respect the existing source structure and use existing code where possible.
+
+### Main product philosophy
+
+**AUREM must be a MINIMAL, FAST, CONVENIENT and PROFESSIONAL supermarket tool.**
+
+No unnecessary information.
+
+No repeated descriptions.
+
+No giant buttons.
+
+No wasted screen space.
+
+No complicated workflows for simple daily tasks.
+
+Use compact controls, accessible touch targets, sensible defaults and clear actions.
+
+---
+
+# PHASE 0 — MANDATORY SOURCE AUDIT
+
+Before implementing anything:
+
+1. Inspect the complete available source structure.
+2. Identify Android/Kotlin entry points.
+3. Identify WebView frontend entry points and JavaScript modules.
+4. Locate IndexedDB stores and native persistent storage.
+5. Locate CORE/NON-CORE board creation and editing functions.
+6. Locate scanner and automatic next-scan callbacks.
+7. Locate mini-preview state and rendering callbacks.
+8. Locate existing backup/export/import implementations.
+9. Locate Owner Control and Google Sign-In integrations.
+10. Locate Floor Walk and Print History persistence.
+11. Locate A4 Standard and Page Saver packing code.
+12. Locate Smart Replica's current implementation and determine why it is not working.
+13. Locate existing OCR, file handling, image processing and PDF-generation libraries.
+14. Identify all existing test commands and build workflows.
+
+Do not assume a component exists under a particular filename.
+
+Determine the actual application data flow before making changes.
+
+Establish a working baseline and protect it.
+
+Implement the smallest safe changes that meet the requirements.
+
+---
+
+# FEATURE 1 — CORE BOARD TYPE CHANGE INSIDE EXISTING EDITOR
+
+## Problem
+
+AUREM automatically generates CORE boards using its existing business rules.
+
+Sometimes I want to change the type of one particular board, even when its automatic rule would have selected a different type.
+
+Example:
+
+AUREM automatically generates a Balaji Wafer board as ₹ OFF.
+
+I open that specific board in its existing editor and want to change it to % OFF.
+
+## Required behavior
+
+AUREM must continue automatically generating CORE boards exactly as it already does.
+
+After the board exists:
+
+1. Open its existing CORE Board Editor.
+2. Show the currently selected/generated board type.
+3. Provide a compact **Change Board Type** dropdown.
+4. Allow selecting another existing supported CORE type.
+5. Save the change only for that specific board.
+
+Possible choices, subject to actual existing renderer support:
+
+- ONLY
+- ₹ OFF
+- % OFF
+- B1G1
+- B2G2
+- Other genuine CORE offer types already available
+
+Do not fabricate a new supported type when no renderer exists.
+
+## Restore automatic selection
+
+Include a compact **Restore Automatic Type** action.
+
+It must restore the board type that AUREM would select using its existing rules.
+
+## Important restrictions
+
+- No global default override.
+- No extra selection required during initial scanning.
+- No change to existing CORE pricing rules.
+- No change to Focus/Permanent membership.
+- No unintended change to MRP or SP.
+- No alteration of other boards.
+- No change to paper colour merely because a board type was manually changed.
+- No silent reset of a manual choice during editing or printing.
+
+For offer types requiring actual offer information, validate required values rather than inventing promotional details.
+
+The manual type must persist through:
+
+- Editing
+- Mini preview
+- Print queue
+- Saved Floor Walk
+- PDF
+- Printing
+- History and restoration
+
+## Acceptance test
+
+Scan a real CORE product.
+
+Let AUREM generate its normal board.
+
+Open editor.
+
+Change that board to a supported alternative.
+
+Verify the preview and PDF reflect the manual selection.
+
+Verify every other product remains unchanged.
+
+Restore Automatic Type and verify its original automatic behavior returns.
+
+---
+
+# FEATURE 2 — ONE-TAP COMPLETE AUREM DATA BACKUP AND RESTORE
+
+## Goal
+
+If I uninstall AUREM and reinstall it, I want to restore all my important business data using one backup file.
+
+**NO CLOUDFLARE WORKER. NO CLOUD BACKUP. NO SUBSCRIPTION.**
+
+This is a completely manual, offline-capable file-based backup and restore feature.
+
+## Required UI
+
+Use the existing Data Safety/Backup area.
+
+Add or upgrade these two actions:
+
+**EXPORT ALL AUREM DATA**
+
+**IMPORT / RESTORE ALL AUREM DATA**
+
+Keep the interface compact.
+
+No giant explanatory paragraphs.
+
+## Export behavior
+
+When I tap Export All:
+
+1. Gather every relevant persistent AUREM business-data store.
+2. Include required referenced files, images and locally stored design assets.
+3. Build one portable backup archive.
+4. Include a versioned manifest and integrity checks.
+5. Allow me to save/share the backup outside the app.
+6. Report success only after the output has actually been saved successfully.
+
+Suggested filename:
+
+`AUREM_FULL_BACKUP_YYYY-MM-DD_HH-MM.zip`
+
+Use the Android document/save API or an equivalent reliable supported method.
+
+Do not save the only copy inside uninstallable private app storage.
+
+## Backup coverage
+
+Inspect and include all relevant current business data, including:
+
+- Remembered product names
+- Corrected product names
+- Board-size preferences
+- CORE/NON-CORE remembered settings
+- Product Memory
+- Gujarati names
+- Custom unit memories
+- Stock-related persisted data
+- Mall Audit records
+- Audit locations
+- REG-STAT datasets
+- ITEM_EANS and barcode aliases
+- Pending/conflict mappings where relevant
+- CORE Focus/Permanent
+- NON-CORE Focus
+- CORE Floor Walk sessions
+- NON-CORE Floor Walk sessions
+- Completed and active session information where safely restorable
+- Saved board objects
+- Print History
+- Manual CORE and NON-CORE boards
+- Notebook saved data
+- Loose Grocery memories
+- Custom and Round boards
+- AI Board Studio locally stored data
+- Smart Replica saved templates
+- Smart Replica artwork and editable layers
+- Relevant preferences and nonsecurity settings
+- Other persistent business data discovered during the audit
+
+Do not assume that copying one IndexedDB table covers the entire application.
+
+Inspect native preferences, WebView storage, IndexedDB databases and referenced media.
+
+## Exclusions
+
+Do NOT export or restore:
+
+- Google authentication credentials or tokens
+- Android Keystore private keys
+- Device-approval secrets
+- Sensitive Owner Control security leases or challenge material
+- Security material that could allow a reinstall to bypass device authorization
+
+Existing Google Sign-In and owner approval rules must remain authoritative.
+
+## Restore behavior
+
+On a fresh installation:
+
+1. Sign in and complete legitimate Owner Control requirements.
+2. Open Data Safety.
+3. Tap Import / Restore All.
+4. Select the exported backup file.
+5. Verify archive version, manifest, integrity and data compatibility.
+6. Restore safely.
+7. Reload the app's business-data state.
+8. Confirm that restored records are accessible.
+
+### Critical protection
+
+Restore must be safe against partial failure.
+
+Do not clear existing data before verifying the backup.
+
+Use staging and rollback/recovery mechanisms where practical.
+
+Ensure a failed restore does not leave half-restored inconsistent data.
+
+Support backup versions and migrations.
+
+Clearly handle archives from older AUREM versions.
+
+Preserve unrelated device-security state.
+
+Avoid restoring duplicate records incorrectly.
+
+Offer a clear replacement/merge policy where conflicts exist.
+
+## Testing
+
+Test:
+
+- Export from a populated AUREM installation.
+- Validate resulting archive.
+- Restore into a clean authorized installation.
+- Compare record counts and representative records.
+- Verify actual board rendering and saved images.
+- Verify Product Memory, Mall Audit and History.
+- Verify the original installation remains unaffected.
+- Verify invalid or corrupted backups fail safely.
+- Verify older supported backups remain restorable.
+
+If an actual uninstall/reinstall test is not possible, report that limitation explicitly.
+
+---
+
+# FEATURE 3 — FIX UNEXPECTED GOOGLE SIGN-IN INTERRUPTIONS
+
+## Actual observed problem
+
+While actively using AUREM, a blocking authentication screen suddenly appears.
+
+Observed status:
+
+`GOOGLE_SIGN_IN_REQUIRED`
+
+The screen asks the user to sign in with Google or re-check authorization.
+
+This is occurring after the user has already signed in and the device has been approved.
+
+This unexpectedly interrupts Floor Walk, board editing and other normal operations.
+
+## Goal
+
+**AUREM must not unnecessarily interrupt an active, valid, approved session with repeated Google Sign-In screens.**
+
+This is a genuine authentication-state problem.
+
+Do not solve it by merely hiding the screen or bypassing security.
+
+## Mandatory diagnosis
+
+Inspect:
+
+- Google Sign-In/Credential Manager integration
+- Android startup and foreground lifecycle
+- OwnerAccessManager or equivalent
+- Stored verified account identity
+- Device binding
+- Access lease persistence
+- Token renewal
+- Periodic revalidation
+- WebView/native authentication synchronization
+- Network response handling
+- Authorization state transitions
+- Every code path setting `GOOGLE_SIGN_IN_REQUIRED`
+
+Find the actual root cause.
+
+## Required behavior
+
+### Already signed in and authorized
+
+Normal AUREM use continues without repeated interactive Google Sign-In.
+
+### Credential renewal needed
+
+Attempt supported silent restoration or renewal.
+
+Do not immediately assume the device is revoked.
+
+### Temporary network issue
+
+Follow the existing approved offline/revalidation policy.
+
+Do not incorrectly convert every network failure into a permanent sign-out.
+
+### Actual revocation or authentication failure
+
+Enforce the existing security policy.
+
+Do not continue protected operations when authorization is genuinely invalid.
+
+Display the correct reason in a concise understandable UI.
+
+## Preserve all existing Owner Control rules
+
+- Mandatory Google authentication
+- Manual approval for new devices
+- Device-primary authorization
+- Linked account restrictions
+- Cross-device restrictions
+- Revocation
+- Account restriction
+- Revalidation policy
+- Offline grace/fail-closed rules
+- Clock tamper detection
+- Replay protection
+- Reinstall/Keystore binding protections
+
+Do not introduce a fake permanent approval bypass.
+
+## Workflow protection
+
+If a temporary authentication problem occurs during editing, preserve recoverable unsaved work when safe.
+
+Avoid replacing the entire workspace unnecessarily.
+
+Do not open repeated login dialogs.
+
+Do not confuse identity token expiration with actual owner approval revocation.
+
+## Required test
+
+Launch on an already authorized device.
+
+Use the app continuously.
+
+Background and resume it repeatedly.
+
+Trigger revalidation.
+
+Test transient internet loss.
+
+Test credential refresh.
+
+Verify unnecessary login interruptions do not occur.
+
+Then simulate genuine revocation and verify it still blocks access.
+
+Report the diagnosed cause with the exact code paths changed.
+
+---
+
+# FEATURE 4 — REMOVE UNNECESSARY UI INSTRUCTIONS
+
+## Goal
+
+AUREM must display only information needed for daily work.
+
+Remove leftover explanations that do not contribute to the task.
+
+### Explicit removal
+
+Completely remove this visible text:
+
+"Standard keeps the original 1/20 R-Soft layout; Mahir's Style adds a bordered PER PCS footer without changing size or main text."
+
+Do not replace it with another paragraph.
+
+Keep the actual Standard and Mahir's Style selections and printed output unchanged.
+
+### General cleanup
+
+Remove remaining repetitive explanatory paragraphs and oversized informational banners identified in the current UI.
+
+Do not remove essential warnings, failure messages, security notices or data-loss confirmations.
+
+When genuine extra information is needed, use a small professional `(i)` control.
+
+No large permanent information cards.
+
+Do not remove functionality while removing descriptions.
+
+---
+
+# FEATURE 5 — HISTORY HIDDEN BY DEFAULT
+
+## Current problem
+
+The history area displays many saved Floor Walk and Print History cards immediately.
+
+The screen becomes long and cluttered.
+
+## Required new behavior
+
+**History records must be hidden by default.**
+
+Show a compact History section with:
+
+- View History
+- Optional small saved-record count
+
+Do not render a long list initially.
+
+## After user taps View History
+
+Show:
+
+- Date selector
+- CORE / NON-CORE / All filter
+- Applicable saved Floor Walks and print jobs
+- Compact record rows
+
+Only fetch/render visible records when needed.
+
+Allow tapping a selected record to:
+
+- View it
+- Restore it
+- Search saved boards
+- Reprint one board
+- Reprint selected boards
+- Load the full job where existing functionality supports it
+- Delete a record through a safe contextual action
+
+Keep destructive actions appropriately confirmed.
+
+## Hide History
+
+Provide Hide/Close History.
+
+Collapse the list without deleting any data.
+
+## Important
+
+- Preserve all existing saved records.
+- Preserve existing Print History.
+- Preserve Floor Walk History.
+- Preserve historical board settings and prices.
+- Preserve the current ability to retrieve selected boards from saved Floor Walks.
+- Never delete history to achieve the visually empty default state.
+
+Use the same compact history design wherever these old bulky sections are exposed.
+
+---
+
+# FEATURE 6 — REMOVE NOTEBOOK PRICE MULTIPLES PANEL
+
+## Current problem
+
+Notebook Boards display a large unnecessary panel:
+
+`PRICE MULTIPLES`
+
+Containing:
+
+- MRP
+- B.SP (SP)
+- 3 PCS
+- 6 PCS
+- 12 PCS
+
+This section consumes valuable editor space and is not needed in the daily Notebook workflow.
+
+## Requirement
+
+Remove the entire visible PRICE MULTIPLES panel from the Notebook editor.
+
+Do not replace it with another large panel.
+
+Preserve the underlying product pricing or calculation functions if they are needed for actual generated boards or other workflows.
+
+Do not break:
+
+- Notebook OCR
+- Take Photo
+- Gallery
+- Notebook brand
+- Center name
+- Number of pages
+- Dimensions
+- A4 specification
+- Saved notebook data
+- Printed notebook boards
+- PDF and printing
+
+Keep the previously approved compact paired Notebook editor layout unchanged.
+
+---
+
+# FEATURE 7 — COMPACT BOARD EDITOR SEARCH + SCAN AND COLLAPSED PRODUCT LISTS
+
+## Real screenshot problem
+
+In NON-CORE, the Board Editor is a compact placeholder saying to scan a product or use Quick Manual.
+
+Below it, the entire Scanned Non-Core Products list appears immediately, with one product per row.
+
+I do not want that list open by default.
+
+## Required Board Editor layout
+
+Within the existing Board Editor area:
+
+**[ Search by Name or CODE ........ ] [ Scan ]**
+
+The search input and scanner button must be on the SAME horizontal row.
+
+Search must support:
+
+- Product name
+- Bansal CODE
+- Existing queued/scanned products
+
+Prioritize finding existing scanned/prepared boards when editing those boards.
+
+If appropriate, also allow the existing product lookup workflow when no queued match is present.
+
+Avoid accidentally adding duplicate boards when the intention is to edit an existing board.
+
+## Search behavior
+
+User types product name or CODE.
+
+Show compact matching results.
+
+Tap a matching existing board.
+
+Open its actual editor.
+
+For scanning:
+
+Tap Scan.
+
+Open the existing scanner.
+
+Read product barcode/CODE.
+
+Find the corresponding queued board or product using the existing lookup rules.
+
+Return to the appropriate editing workflow.
+
+## Quick Manual
+
+**DO NOT CHANGE EXISTING NON-CORE QUICK MANUAL.**
+
+It must remain available in its current workflow with all existing fields and behavior.
+
+Do not move or rebuild it unnecessarily.
+
+## Scanned products list
+
+Show a compact header:
+
+`Scanned Non-Core Products (count)  ▼`
+
+**Collapsed by default.**
+
+On tap, expand the list.
+
+On another tap, collapse it.
+
+The list must not occupy large vertical space when hidden.
+
+Keep every scanned product and its data intact.
+
+## CORE consistency
+
+Apply the same useful compact search/scan and collapsed-list behavior to corresponding CORE areas where appropriate.
+
+Do not introduce new unintended CORE Quick Manual behavior through this UI cleanup; its separate implementation is Feature 12.
+
+## UI requirements
+
+- Single relevant search field
+- Scanner beside the search field
+- Quick Manual unchanged
+- Collapsed list by default
+- Compact touch-friendly rows
+- No giant Edit/Delete buttons
+- No unnecessary repeated metadata
+- No horizontal scrolling
+
+---
+
+# FEATURE 8 — NEW NON-CORE DUAL PRICE BOARD
+
+## Reference requirement
+
+I supplied a photographed board showing two large prices displayed side by side.
+
+Example visual concept:
+
+`₹129     ₹149 ONLY`
+
+I need the ability to create boards in this style.
+
+## New feature
+
+Add a separate **Dual Price Board / 2 Price Board** option to NON-CORE.
+
+Do not replace existing NON-CORE board formats.
+
+## Required fields
+
+- Product name
+- Price 1
+- Price 2
+- Board size
+- Physical copies
+- Relevant PCS SET detail
+- Applicable existing NON-CORE optional information
+- Applicable footer text
+- Gujarati naming where supported
+
+## Price interpretation
+
+Treat Price 1 and Price 2 as two explicitly entered displayed prices.
+
+**Do not assume automatically that Price 1 is MRP or Price 2 is SP.**
+
+The reference is a dual displayed-price design, not necessarily a discount calculation.
+
+Do not silently add a strikethrough, infer a discount, invent an offer or change either price.
+
+Allow meaningful labels where needed using the supported design structure.
+
+## Rendering requirements
+
+- Both prices visibly prominent
+- Clear separation
+- Strong retail typography
+- Product name readable
+- Optional PCS SET/footer properly positioned
+- Original AUREM board-size rules respected
+- No overlapping text
+- No cropped prices
+- Actual printable PDF output
+
+Use a dedicated rendering path based on existing infrastructure.
+
+Do not interfere with existing Single Price, Final Price, MRP SAVE or CORE layouts.
+
+## Workflow integration
+
+Support:
+
+- Existing CODE-based NON-CORE boards where applicable
+- Existing NON-CORE Quick Manual
+- Editing and duplicate workflows
+- Board preview
+- PDF
+- Android printing
+- History
+- Complete backup
+- Extended Excel-to-Boards through compatible optional dual-price fields
+
+For Excel, use optional headers/aliases such as:
+
+`BOARD TYPE`
+
+`PRICE 1`
+
+`PRICE 2`
+
+Keep existing Excel formats fully compatible.
+
+## Test
+
+Create a dual-price board.
+
+Use two different entered prices.
+
+Save, preview, print and restore.
+
+Verify both prices remain exactly as entered.
+
+---
+
+# FEATURE 9 — PAGE SAVER MIXED-SIZE PACKING REPAIR
+
+## Observed problem
+
+Page Saver is not efficiently using A4 paper.
+
+In the provided screenshots:
+
+- One WHITE sheet contained two small 1/8 boards near the top.
+- Another WHITE sheet contained a single 1/2 board.
+- Much of both sheets remained empty.
+
+These layouts may be combinable when actual dimensions and orientation allow.
+
+## Goal
+
+Page Saver must intelligently pack compatible boards onto A4 sheets to minimize paper waste.
+
+**Do not achieve this by shrinking or distorting boards.**
+
+## Required implementation
+
+Inspect the existing packing engine and determine why compatible board sizes are split unnecessarily.
+
+Implement or repair a size-aware packing algorithm using actual physical board geometry.
+
+Support applicable sizes:
+
+- 1/20
+- 1/9
+- 1/8
+- 1/4
+- 1/3
+- 1/2
+- 1/1
+
+Use the real dimensions provided by the existing board renderer.
+
+Do not assume all fractions are interchangeable rectangular dimensions.
+
+## Packing requirements
+
+1. Separate WHITE and YELLOW paper groups.
+2. Respect requested physical copies.
+3. Preserve actual board width and height.
+4. Preserve original orientation unless a layout's existing print rules explicitly permit otherwise.
+5. Respect A4 sheet boundaries.
+6. Respect printer-safe margins and applicable crop/bleed requirements.
+7. Pack compatible mixed sizes onto the same sheet where they truly fit.
+8. Avoid unnecessary blank areas and sheets.
+9. Never overlap boards.
+10. Never crop, stretch or resize an existing board to force a fit.
+11. Preserve exact letter sizes and text geometry.
+12. Produce identical arrangement in A4 preview, PDF and Android Print Spooler.
+13. Preserve Standard mode completely.
+
+## Acceptance test
+
+Test an A4 job containing:
+
+- Two 1/8 boards
+- One 1/2 board
+- All WHITE paper
+
+Verify the actual dimensions and determine whether these fit onto one sheet.
+
+If they fit, Page Saver should pack them together.
+
+If they cannot fit due to genuine geometric or printer constraints, report the reason.
+
+Also test mixed fractions, copies, full-A4 boards and WHITE/YELLOW separation.
+
+## Additional UI cleanup
+
+Remove the unnecessary visible paragraph:
+
+"Experimental packing: keeps physical dimensions unchanged — inspect preview before printing."
+
+Keep the actual Page Saver function.
+
+---
+
+# FEATURE 10 — FIX MINI PREVIEW AND AUTOMATIC NEXT SCAN ORDER
+
+## Observed bug
+
+Current workflow:
+
+Scan → Editor → Save → Next scanner opens immediately → Previous board mini preview appears at the wrong time.
+
+This creates an interrupted, confusing experience.
+
+## REQUIRED ORDER
+
+**SCAN → EDIT DETAILS → SAVE → MINI PREVIEW → CLOSE → NEXT SCAN**
+
+This order is mandatory.
+
+## Behavior
+
+1. User scans a product.
+2. AUREM opens its editor.
+3. User edits details.
+4. User taps Save.
+5. Board is saved successfully.
+6. Mini Preview immediately displays that saved board.
+7. Scanner remains CLOSED behind the preview.
+8. User taps Close.
+9. Only then should the next automatic scanner open.
+10. Scanner opens exactly once.
+
+No artificial waiting timer.
+
+No automatic preview disappearance.
+
+No scanner behind a visible preview.
+
+## Additional requirements
+
+- If Save fails, do not display a successful preview.
+- Do not launch the next scanner after failed save.
+- If Edit is chosen from the preview, return to that board's editor rather than launching the scanner.
+- Prevent double saves and duplicated scanner sessions.
+- Prevent delayed callbacks from opening the camera behind the preview.
+- Handle Android lifecycle pause/resume safely.
+- Preserve the existing scanner permissions and barcode logic.
+
+## Multiple board-size integration
+
+If one Save action creates multiple size variants, the mini preview should support:
+
+`Board 1 of N`
+
+`Previous / Next`
+
+`Close`
+
+Close should trigger the next scan once after the user has finished previewing the saved variants.
+
+## Scope
+
+Apply to CORE and NON-CORE save/auto-scan workflows.
+
+For manual workflows that were not initiated by scanning, do not force a new scan if it conflicts with the existing manual workflow.
+
+---
+
+# FEATURE 11 — MULTIPLE BOARD SIZES AND COPIES FOR ONE PRODUCT
+
+## Goal
+
+One product scan should allow generating more than one board size.
+
+Example:
+
+Product: BALAJI WAFER
+
+Requested:
+
+- 1/4 board — 1 copy
+- 1/1 board — 2 copies
+
+Total physical boards: 3.
+
+## Required UI
+
+Inside existing CORE and NON-CORE editors, provide:
+
+- Existing board size selection
+- Existing physical copies field
+- Small **Add Another Board Size** action
+
+When selected, add another compact row:
+
+`Board Size | Copies`
+
+Allow additional rows when necessary.
+
+Each row must have a removable/adjustable size and copy count.
+
+Do not unnecessarily duplicate the product name, pricing and other common editor fields for every size.
+
+## Pricing rules
+
+For an existing CODE-based product:
+
+**Use the same actual REG-STAT product MRP and SP across every size variant.**
+
+Do not offer an independent selling-price field per board size.
+
+The product is the same; only board dimensions and quantities change.
+
+For manual code-free boards, use the same manually provided product prices across sizes.
+
+## Persistence
+
+Treat each size variant as an independent prepared-board entry or an equivalent stable representation that prints and restores correctly.
+
+Preserve:
+
+- Distinct sizes
+- Distinct copies
+- Shared product data
+- Appropriate board type
+- Manual type overrides where applicable
+- Paper colour
+- History
+- PDF and printing
+
+Do not overwrite the first board when the second size is added.
+
+Do not rescan the same product to add another size.
+
+## Product Memory
+
+Keep the existing remembered preferred size behavior.
+
+Multiple sizes requested in one session should not corrupt or erase that preference.
+
+## Page Saver
+
+Count each physical board copy accurately.
+
+Apply the corrected mixed-size Page Saver rules.
+
+## Mini Preview
+
+Show the saved variants inside one mini-preview flow before opening the next scan.
+
+---
+
+# FEATURE 12 — CORE QUICK MANUAL WITHOUT PRODUCT CODE
+
+## Goal
+
+Add to CORE the same practical convenience already available through NON-CORE Quick Manual.
+
+Sometimes I need to make a CORE-style board without scanning a barcode or entering a Bansal CODE.
+
+## Required fields
+
+- Custom product name
+- Manually entered MRP where applicable
+- Manually entered selling price
+- Board size
+- Physical copies
+- Applicable CORE board-type selection
+- Multiple board-size support
+- Other genuinely applicable existing CORE options
+
+No fake CODE.
+
+No fabricated EAN.
+
+No invented REG-STAT record.
+
+No automatic addition to Focus/Permanent membership.
+
+## CORE pricing behavior
+
+For real CODE-based products, existing CORE business rules and REG-STAT pricing remain authoritative.
+
+For Quick Manual boards, use the manually entered prices because there is no associated stock record.
+
+Reuse existing valid CORE presentation rules and board renderers where applicable.
+
+The existing CORE pricing selector may determine an initial supported board type from the manually supplied prices, but must not invent Focus/Permanent classification.
+
+If required data for a type is missing, provide a legitimate fallback or validation message.
+
+## Manual type selection
+
+Feature 1 must also work here.
+
+The user can edit the manual CORE board and select another supported presentation type.
+
+## Printing
+
+Manual CORE boards must support:
+
+- Existing board preview
+- Mini Preview
+- PDF
+- Print queue
+- Android Print Spooler
+- WhatsApp sharing
+- Saved sessions
+- History
+- One-Tap Full Backup
+
+## Relationship to NON-CORE
+
+**Do not rebuild or modify the existing NON-CORE Quick Manual feature unnecessarily.**
+
+CORE Quick Manual should be integrated using compatible existing components and architecture.
+
+The goal is a simple manual CORE board creation option.
+
+---
+
+# FEATURE 13 — SMART REPLICA 2.0 REPAIR AND REUSABLE EDITABLE DESIGNS
+
+## MOST IMPORTANT FEATURE REQUIREMENTS
+
+The existing Smart Replica feature is reportedly not producing usable results.
+
+First inspect its actual source, processing pipeline and failures.
+
+Fix the existing feature and extend it.
+
+**Do not rebuild the entire Custom Boards system.**
+
+## Absolute cost requirement
+
+**ONLY FREE TECHNOLOGY.**
+
+No paid AI APIs.
+
+No paid generative-image services.
+
+No image-based billing.
+
+No subscription dependency.
+
+No new Cloudflare Worker.
+
+The core workflow must work offline using locally available technology after installation.
+
+Suitable free technologies may include:
+
+- OpenCV or compatible free image processing
+- Existing on-device ML Kit OCR
+- Existing Android image decoding
+- Existing local storage
+- Existing PDF/printing infrastructure
+- Existing free libraries genuinely compatible with the project
+
+Audit dependency licensing and Android compatibility before adding anything.
+
+Do not assume a library solves a task until verified.
+
+---
+
+## 13A — EXACT SAME REPLICA, NOT A CREATIVE REDESIGN
+
+The user photographs an existing printed promotional board.
+
+Examples already provided:
+
+1. Yellow/black ALL PANTS — BUY 1 GET 1 FREE board.
+2. NELCON shopping offer board with Gujarati and English writing.
+
+AUREM should reproduce the **same actual board design** as faithfully as possible.
+
+Preserve:
+
+- Original composition
+- Original colours
+- Original text content
+- Original product imagery
+- Original offer
+- Original logos
+- Borders and decorations
+- Relative placement
+- Typography appearance as closely as practical
+
+Do not automatically invent different artwork.
+
+Do not replace the original product with another product.
+
+Do not change an offer or price.
+
+Do not hallucinate missing Gujarati text.
+
+The intended result is a faithful enhanced replica, not a new poster inspired by the reference.
+
+---
+
+## 13B — AUTOMATIC SMART CROP
+
+The photo may contain:
+
+- Cardboard
+- Hands
+- Store background
+- Floor
+- Walls
+- Shadows
+- Tilted edges
+- Perspective distortion
+
+AUREM should automatically detect the actual board boundaries.
+
+Required processing:
+
+1. Load photo.
+2. Detect likely poster quadrilateral or boundaries.
+3. Select the best supported board region.
+4. Apply perspective correction.
+5. Remove irrelevant surroundings.
+6. Straighten the poster.
+7. Produce a clean rectangular image.
+8. Preserve the original content.
+
+**NO MANUAL CROPPING STEP.**
+
+Do not ask the user to drag corner handles.
+
+Do not force the user to manually select crop boundaries.
+
+### Failure handling
+
+If automatic board detection is unreliable, do not silently crop away important content.
+
+Preserve the source photo and provide a concise indication that a clearer/straighter photo may be needed.
+
+Do not fabricate missing edges.
+
+---
+
+## 13C — FREE AUTOMATIC QUALITY ENHANCEMENT
+
+After cropping, improve the image with suitable free local processing:
+
+- Exposure correction
+- White balance
+- Contrast improvement
+- Appropriate denoising
+- Appropriate sharpening
+- Perspective/geometry correction
+- Print-resolution preparation
+- Mild local lighting correction
+- Compression artifact handling where practical
+
+Do not oversharpen text into distorted shapes.
+
+Do not shift colours unnecessarily.
+
+Do not invent high-frequency detail missing from the photograph.
+
+Do not promise that severe blur or glare can always be repaired.
+
+Retain the highest-quality available source and a non-destructive enhanced result.
+
+## Print quality
+
+For A4 output, produce the best practical raster resolution from the source.
+
+Do not simply enlarge a low-resolution image and falsely describe it as restored high detail.
+
+Warn when source quality is too low for sharp printing.
+
+---
+
+## 13D — AUTOMATIC TEXT RECOGNITION AND EDITABLE LAYERS
+
+Use on-device OCR where compatible to identify text regions.
+
+Potential editable elements include:
+
+- Product name
+- MRP
+- Selling price
+- Offer title
+- Discount labels
+- Gujarati text
+- English text
+- Footer text
+- Custom labels
+
+Create editable overlays with real stored properties, including:
+
+- Text content
+- Position
+- Font size
+- Colour
+- Weight/style where supported
+- Alignment
+- Width and bounds
+- Rotation where safely supported
+- Visibility
+
+Save these independently of the original master artwork.
+
+### Critical image-layer integrity
+
+The original printed text may already be embedded inside the photographed poster.
+
+Do not simply paint new text on top of the old text and call it an editable replica.
+
+When a region can be cleaned or separated reliably, support replacing that text.
+
+Where clean removal is not possible, preserve the source artwork and clearly expose the limitation instead of producing double text.
+
+Use faithful source imagery as the fallback.
+
+Do not overwrite the original master image when a text layer is edited.
+
+---
+
+## 13E — MOVE AND RESIZE ELEMENTS
+
+The user wants full practical authority over editable elements.
+
+Support:
+
+- Tap to select text
+- Drag to reposition
+- Resize text
+- Adjust size via handles or compact controls
+- Edit content
+- Change alignment
+- Undo
+- Reset element position
+- Save modified positions
+
+Touch dragging must work on Android without accidentally scrolling the whole screen.
+
+Clamp or warn about elements placed outside safe printable boundaries.
+
+Retain coordinates accurately when changing preview zoom.
+
+Keep interaction simple and minimal.
+
+Do not force editing when the user is happy with the automatically enhanced replica.
+
+---
+
+## 13F — SAVE AND REUSE DESIGNS
+
+Create a compact **My Saved Designs** area inside existing Smart Replica.
+
+Required workflow:
+
+1. Photograph a board.
+2. Automatically crop and enhance.
+3. Preview the replica.
+4. Save the design.
+5. Open it days or weeks later.
+6. Replace the product name, price or offer details.
+7. Optionally move/resize editable text.
+8. Save as a new version or duplicate.
+9. Print the updated board.
+
+Do not regenerate the full design every time.
+
+## Save contents
+
+Persist:
+
+- Original source reference where appropriate
+- Cropped/enhanced master artwork
+- Editable text-layer model
+- Element coordinates and styling
+- Current values
+- Board size
+- Orientation
+- Template name/identity
+- Relevant design metadata
+- Required locally referenced assets
+
+Use existing local storage where appropriate.
+
+Include every required Smart Replica asset in Feature 2's Full AUREM Backup.
+
+---
+
+## 13G — SIZE AND ORIENTATION CONTROL
+
+### Default
+
+**FULL A4 (`1/1`)**
+
+The user may change the size to the supported AUREM fractions:
+
+- 1/2
+- 1/3
+- 1/4
+- 1/8
+- 1/9
+- 1/20
+- Other fractions genuinely supported by the printing engine
+
+### Orientation
+
+Provide:
+
+- LANDSCAPE
+- PORTRAIT
+
+When LANDSCAPE is selected:
+
+**BOTH THE ACTUAL BOARD AND ITS FRAME MUST BE LANDSCAPE.**
+
+When PORTRAIT is selected:
+
+**BOTH THE ACTUAL BOARD AND ITS FRAME MUST BE PORTRAIT.**
+
+Do not merely rotate the outer preview frame while keeping an incorrect inner board orientation.
+
+### Resizing designs
+
+Changing board size should preserve the original design and its proportions wherever practical.
+
+Use safe fitting and coherent layout scaling.
+
+Do not crop critical offer wording.
+
+Do not stretch the artwork.
+
+Allow optional repositioning afterward.
+
+The real PDF and physical print must match the selected board size and orientation.
+
+---
+
+## 13H — SIMPLE DEFAULT USER WORKFLOW
+
+The user should only need to:
+
+**TAKE PHOTO / CHOOSE IMAGE → CREATE REPLICA → PREVIEW → SAVE OR PRINT**
+
+All normal operations should be automatic.
+
+No manual crop.
+
+No mandatory OCR correction.
+
+No complicated generation options.
+
+No creative-style prompt required.
+
+No paid services.
+
+Editing is available only when the user wants to change something.
+
+### When source quality is insufficient
+
+Show a concise, honest warning.
+
+Allow use of the best faithful enhanced version when feasible.
+
+Do not claim perfect recovery if important detail cannot be reconstructed.
+
+---
+
+# SHARED DESIGN INSTRUCTIONS
+
+## AUREM's UI identity
+
+Keep the current professional navy/gold AUREM design.
+
+Maintain light and dark themes where supported.
+
+Use:
+
+- Compact cards
+- Side-by-side controls where appropriate
+- Short labels
+- Small information icons
+- Expandable content
+- Searchable lists
+- Minimal status messaging
+- Correct mobile touch targets
+
+Do not introduce large documentation paragraphs.
+
+Do not create horizontal overflow.
+
+Do not make controls too small to tap.
+
+Use the approved 13-feature interactive preview as a design reference where available in the project.
+
+A standalone preview is not proof that the real feature is implemented.
+
+---
+
+# SHARED DATA MODEL REQUIREMENTS
+
+New features must cooperate correctly.
+
+## Board identity
+
+Support unique identities for:
+
+- Real CODE-based boards
+- Manual CORE boards
+- Manual NON-CORE boards
+- Multiple board-size variants
+- Dual-price boards
+- Saved Smart Replica designs
+
+Do not generate fake Bansal codes for code-free boards.
+
+Do not merge different manually priced boards because they share a product name.
+
+Do not overwrite the first size variant when adding the second.
+
+## Save and restore
+
+All newly created board types and settings must survive:
+
+- Normal app restart
+- Relevant saved Floor Walk operations
+- History restore
+- PDF/print preparation
+- Full backup export/import
+
+## Backward compatibility
+
+Do not break old records lacking newly introduced fields.
+
+Use sensible migration/default behavior.
+
+Do not silently change historical printed boards.
+
+## Pricing sources
+
+Real products should continue to use existing REG-STAT and product-rule logic except for explicit per-board presentation overrides.
+
+Manual CODE-free products may use entered values.
+
+Keep the distinction unambiguous.
+
+---
+
+# IMPLEMENTATION SEQUENCE
+
+Implement in controlled phases.
+
+## STAGE A — Baseline verification
+
+- Inspect actual source.
+- Run existing checks.
+- Map dependencies and persistent data.
+- Identify security and printing risk areas.
+- Preserve a recoverable working baseline.
+
+## STAGE B — Critical reliability fixes
+
+Prioritize:
+
+1. Google authentication interruption
+2. Page Saver packing bug
+3. Mini Preview / next scanner sequence
+
+These are real daily-use defects.
+
+Do not merely conceal symptoms with UI changes.
+
+## STAGE C — CORE/NON-CORE board convenience
+
+Implement:
+
+1. CORE Change Board Type
+2. Multiple sizes/copies
+3. CORE Quick Manual
+4. NON-CORE Dual Price Board
+5. Compact search/scan Board Editor
+6. Collapsed scanned-product lists
+
+Preserve existing NON-CORE Quick Manual.
+
+## STAGE D — Complete backup
+
+Implement:
+
+- Full export
+- Safe restore
+- Data migrations
+- Smart Replica asset coverage
+- Security-data exclusion
+- Restore validation
+
+## STAGE E — Smart Replica 2.0
+
+Implement:
+
+- Current feature repair
+- Automatic smart crop
+- Free local enhancement
+- Faithful replica output
+- Editable layer extraction where reliable
+- Drag/resize
+- Saved reusable templates
+- Size/orientation control
+- Printing and backup integration
+
+## STAGE F — Minimal UI cleanup
+
+Implement:
+
+- Remove redundant explanatory text
+- History hidden by default
+- Compact date-based history
+- Remove Notebook PRICE MULTIPLES panel
+
+Preserve necessary data and functions.
+
+## STAGE G — Full regression testing
+
+Run all applicable automated tests and build checks.
+
+Perform representative functionality tests.
+
+Document physical Android verification requirements.
+
+---
+
+# ACCEPTANCE TEST MATRIX
+
+Do not skip these tests.
+
+## CORE
+
+- Existing automatic board creation unchanged
+- Per-board type changes work after generation
+- Restore Automatic Type works
+- Different CORE boards remain unaffected
+- Manual CORE creation works without CODE
+- Existing real CORE product pricing remains linked to REG-STAT
+- Manual CORE board correctly uses manually entered prices
+- Multiple board sizes save correctly
+- Board sizes and copies print correctly
+- History restore works
+
+## NON-CORE
+
+- Existing CODE-based board works
+- Existing Quick Manual unchanged
+- Search by name works
+- Search by CODE works
+- Scanner opens from editor
+- Existing board lookup does not create unwanted duplicates
+- Scanned list is collapsed by default
+- Scanned list expands/collapses correctly
+- Dual-price board displays both entered prices
+- No invented MRP/discount interpretation
+- Multiple board sizes work
+- Existing PCS SET and other editor options remain functional
+
+## Backup
+
+- Export complete ZIP
+- Verify manifest and integrity
+- Restore from ZIP
+- Corrected names restored
+- Board-size preferences restored
+- Mall Audit restored
+- Product Memory restored
+- Datasets restored
+- Floor Walk sessions restored
+- History restored
+- Manual boards restored
+- Smart Replica images/templates restored
+- No security keys/tokens restored
+- Corrupted backup rejected safely
+- Old supported backups remain compatible
+- Restore failure does not destroy existing valid records
+
+## Google Sign-In / Owner Control
+
+- New device sign-in works
+- Owner approval works
+- Approved device reopens normally
+- Silent credential restoration works when available
+- Active use does not produce unnecessary login interruptions
+- Temporary network errors are distinguished from revocation
+- Actual device revocation still blocks access
+- Linked-account restrictions continue working
+- Reinstall/device binding protections remain intact
+- Foreground/background transitions work
+- User's recoverable in-progress work is protected
+
+## History
+
+- Initially collapsed/hidden
+- Date picker works
+- CORE/NON-CORE filters work
+- Existing sessions remain saved
+- Open selected session works
+- Single-board reprint works
+- Selected-board reprint works
+- Full-job restoration works
+- Hide History does not delete records
+
+## Page Saver
+
+- Existing Standard layout unchanged
+- Mixed-size packing respects physical dimensions
+- Two 1/8 plus one 1/2 board tested geometrically
+- Board count/copies accurate
+- WHITE and YELLOW remain separate
+- No unwanted scaling
+- No clipping
+- PDF equals preview
+- Android Print layout matches
+- Previous empty-space issue investigated and fixed where feasible
+
+## Mini Preview
+
+- Scan → Edit → Save → Preview
+- Scanner stays closed during preview
+- Close → next scanner opens once
+- Edit from preview returns to editor
+- Save failure does not launch next scan
+- Multiple-size preview navigation works
+- No duplicated scanners or saved boards
+
+## Smart Replica
+
+Test using representative photographs such as:
+
+- ALL PANTS promotional poster
+- NELCON shopping offer poster
+
+For each:
+
+- Auto-detect poster boundaries
+- No manual crop requirement
+- Correct perspective
+- Preserve actual layout
+- Preserve actual wording and offer
+- Improve clarity where possible
+- No invented replacement imagery
+- Display faithful enhanced result
+- Save as reusable design
+- Reopen saved design
+- Edit a recognized text element
+- Drag and resize element
+- Save edited copy
+- Restore unchanged original
+- Switch portrait/landscape
+- Switch Full A4/1/2/1/4/1/8
+- Verify both board and frame orientation
+- Check PDF sizing and print quality
+- Include all necessary assets in Full Backup
+
+Explicitly report limitations where photographs cannot reliably be processed or text regions cannot be reconstructed cleanly.
+
+## Notebook
+
+- PRICE MULTIPLES panel removed
+- Existing camera/gallery working
+- OCR working
+- Compact paired controls preserved
+- Notebook board output unchanged
+- PDF and printing working
+
+## UI
+
+- No unexpected horizontal scrolling
+- No clipped inputs
+- No oversized repeated buttons
+- No redundant Standard/Mahir's Style explanation
+- History initially hidden
+- Scanned lists initially hidden
+- Compact search/scan controls
+- Dark/light visual compatibility
+- Phone-width testing
+- Touch interactions remain accessible
+
+---
+
+# PERFORMANCE REQUIREMENTS
+
+This update must not significantly degrade:
+
+- App startup
+- Product search
+- Barcode scanning
+- Board editing
+- Floor Walk saving
+- A4 preview
+- PDF generation
+- Data import
+- Data restore
+- Local storage access
+
+Avoid expensive Smart Replica processing on the main UI thread.
+
+Handle large images using memory-safe techniques.
+
+Prevent application freezing or out-of-memory errors.
+
+Use appropriate background execution for local image processing and large backup generation.
+
+Maintain compatibility with the existing Android version targets and supported devices.
+
+---
+
+# STRICT REGRESSION PROTECTION
+
+Before marking the work complete, verify that these existing features still work:
+
+- CORE Floor Walk
+- NON-CORE Floor Walk
+- Stock
+- Mall Audit
+- Notebook
+- Loose Grocery
+- Custom Boards
+- Round Boards
+- AI Board Studio
+- Google authentication
+- Owner Control
+- REG-STAT import
+- ITEM_EANS import
+- CORE Focus/Permanent import
+- NON-CORE Focus import
+- Advanced Excel-to-Boards
+- Product Memory
+- Gujarati names and translation
+- Barcode and OCR
+- Existing print templates
+- A4 Standard
+- A4 Page Saver
+- Android Print Spooler
+- PDF saving
+- WhatsApp sharing
+- Saved sessions
+- Data safety
+
+Do not claim these passed without running applicable tests.
+
+---
+
+# REQUIRED FINAL IMPLEMENTATION REPORT
+
+When coding and testing are finished, provide a clear report with the following:
+
+## 1. Implementation summary
+
+State each of the 13 features as:
+
+- COMPLETE
+- PARTIALLY COMPLETE
+- NOT COMPLETE
+
+Do not use misleading success labels.
+
+## 2. Files changed
+
+Identify relevant source files and modules changed.
+
+Explain any new dependency.
+
+## 3. Authentication diagnosis
+
+State the confirmed root cause of unexpected `GOOGLE_SIGN_IN_REQUIRED`, or explicitly report that it remains unconfirmed.
+
+Describe the actual fix and its validation.
+
+## 4. Backup coverage
+
+Enumerate every data store and asset category included in full backup.
+
+Identify any exclusions and why.
+
+## 5. Page Saver test results
+
+Provide real test cases, board dimensions, expected arrangements and actual output.
+
+## 6. Smart Replica results
+
+Explain what is genuinely automatic:
+
+- Cropping
+- Perspective correction
+- Image enhancement
+- OCR
+- Editable text
+- Reusable design storage
+
+Distinguish real results from features that remain limited.
+
+Do not claim photographs are perfectly editable when they are not.
+
+## 7. Build and regression checks
+
+List commands executed and their actual results.
+
+If relevant, include:
+
+- JavaScript syntax/build tests
+- Kotlin/Gradle compilation
+- Unit tests
+- Data migration tests
+- Backup/restore tests
+- PDF/geometry tests
+- Authentication-state tests
+
+## 8. Physical-device verification
+
+Clearly identify what must still be tested on an actual Android phone:
+
+- Camera
+- Barcode scanner
+- Google Sign-In
+- Owner Control
+- Touch-based dragging
+- File export/import
+- Android Print Spooler
+- PDF sharing
+
+Never report physical Android testing as passed unless it was genuinely performed.
+
+## 9. Existing feature preservation
+
+Describe any regression discovered and how it was corrected.
+
+## 10. Deployment
+
+Explain whether the changes require rebuilding the Android APK.
+
+Do not claim a new APK is installed or deployed unless that actually occurred.
+
+Do not deploy unnecessary new infrastructure.
+
+---
+
+# FINAL MANDATE
+
+**IMPLEMENT ALL 13 CONFIRMED FEATURES IN THE CURRENT WORKING AUREM APPLICATION.**
+
+The result must be a genuine upgrade, not a prototype.
+
+The goal is:
+
+**AUREM should become faster, simpler, safer and more powerful without sacrificing any existing working functionality.**
+
+Prioritize:
+
+- No data loss
+- No unnecessary Google Login interruption
+- Correct physical printing
+- Reliable Page Saver
+- Correct mini-preview sequence
+- Flexible CORE/NON-CORE boards
+- One-tap backup and restore
+- Faithful Smart Replica creation
+- Free, offline-capable local image processing
+- Reusable editable designs
+- Minimal mobile interface
+
+**DO NOT REBUILD AUREM. PROTECT THE EXISTING BASELINE. FIX THE REAL PROBLEMS. IMPLEMENT THE APPROVED WORKFLOWS. VALIDATE THE RESULTS.**
+
+# END OF GODZILLA MASTER PROMPT

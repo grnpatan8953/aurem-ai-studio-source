@@ -1,0 +1,18 @@
+AUREM Android Release Build Info
+Application ID: com.aurem.app.zvgsxn
+versionName: 1.2.0
+versionCode: 3
+APK File: app-release.apk
+APK Size Bytes: 59092334
+APK SHA-256: 8e1a3e0358f6652b7023d69d6544cecf0cf7dd35d86e488f9afb1594e2679592
+
+GitHub Release Body Template (copy to https://github.com/grnpatan8953/aurem-android-releases/releases/new):
+------------------------------------------------------------
+versionCode: 3
+versionName: 1.2.0
+packageId: com.aurem.app.zvgsxn
+SHA-256: 8e1a3e0358f6652b7023d69d6544cecf0cf7dd35d86e488f9afb1594e2679592
+
+## What's New
+- Built-in secure GitHub Releases updater & compatibility improvements.
+------------------------------------------------------------

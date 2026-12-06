@@ -1,0 +1,825 @@
+# GROSS COOK — AUREM ANDROID NEXT MAJOR UPGRADE
+## SOURCE-PRESERVING IMPLEMENTATION, REPAIR, BUILD AND VERIFICATION
+
+You are upgrading the **existing AUREM Android application**, using the latest source ZIP attached to this request as the authoritative baseline.
+
+**Do not create a new application. Do not replace the existing project with a simplified prototype.**
+
+The owner has approved all changes in this prompt. Implement them carefully in the existing application, in the order specified, and verify each functional area.
+
+The user will attach:
+1. Latest original AUREM Android ZIP.
+2. Original NOTEBOOK BOARDS screenshot containing VIDYA LEKHAN and YOUVA board examples.
+3. Sample notebook product-label photo containing barcode/EAN, MRP, page count and dimensions.
+4. Warranty price-label reference photo.
+5. Available REG-STAT and ITEM_EANS sample records, if needed.
+
+Read and inspect the attached references and actual source before modifying the code.
+
+---
+
+# 0. NON-NEGOTIABLE SAFETY AND PRESERVATION
+
+AUREM is a working retail-store application, not a prototype.
+
+Preserve:
+
+- Existing Android package/application ID and signing identity for safe in-place upgrades.
+- Working Google Sign-In and existing signed-in session behavior.
+- All existing CORE, NON-CORE, IMPORT, STOCK, MALL AUDIT and HISTORY functions.
+- All existing working tabs, nested functions, buttons and workflows except explicitly approved modifications.
+- The complete existing REG-STAT and ITEM_EANS import functionality.
+- All original CORE and NON-CORE board artwork, fonts, physical sizes, PDF output and price calculations.
+- Round Boards' approved 15-per-A4 design.
+- Loose Grocery original WordArt references and existing mappings.
+- Existing Floor Walk sessions and saved boards.
+- Corrected product names, PCS SET values, size values, mappings, print history, AI projects and locally saved information.
+- Existing manual PDF saving, opening, sharing and printing functionality.
+- The approved compact, premium navy/gold AUREM UI.
+
+**Never clear, reset, overwrite or silently truncate persistent user data during this upgrade.**
+
+Do not introduce an uninstall requirement. Use backward-compatible, non-destructive database migrations, protective backups where feasible, and regression tests.
+
+New features should not change unrelated existing modules.
+
+Work incrementally. After each phase, run tests and fix failures before moving to the next phase.
+
+---
+
+# 1. SIX-MODEL CLOUDFLARE AI BOARD STUDIO
+
+The owner has personally tested image generation successfully in a separate Cloudflare Worker named:
+
+`aurem-model-lab`
+
+All six models generated real images successfully during testing.
+
+Model identifiers:
+
+1. **FLUX.2 Klein 4B**
+   `@cf/black-forest-labs/flux-2-klein-4b`
+
+2. **FLUX.1 Schnell**
+   `@cf/black-forest-labs/flux-1-schnell`
+
+3. **Leonardo Lucid Origin**
+   `@cf/leonardo/lucid-origin`
+
+4. **Leonardo Phoenix 1.0**
+   `@cf/leonardo/phoenix-1.0`
+
+5. **FLUX.2 Klein 9B**
+   `@cf/black-forest-labs/flux-2-klein-9b`
+
+6. **FLUX.2 Dev**
+   `@cf/black-forest-labs/flux-2-dev`
+
+## 1.1 New model selector
+
+Add a compact, visually premium AI model selector inside the EXISTING AI Board Studio.
+
+Show the six model choices, with understandable descriptions:
+
+- Klein 4B — Balanced / Default
+- Schnell — Fast Concepts
+- Lucid Origin — Premium Design
+- Phoenix — Creative Advertising
+- Klein 9B — Advanced Quality
+- FLUX.2 Dev — Experimental Advanced
+
+Klein 4B remains the default.
+
+Do not remove existing:
+- Creative prompt
+- Image/reference uploads
+- Orientation
+- Design generation count
+- Concept gallery
+- Selected artwork
+- Option A / Option B
+- Editable product information
+- AI chat revisions
+- Save image
+- Save PDF
+- Manual printing
+- WhatsApp sharing
+- Saved creative projects
+
+Do not fake a model selection by sending all requests to Klein 4B. The backend must route to the exact selected model ID.
+
+Only enable models that are confirmed to work in the AUREM production request path and are permitted for the store's commercial use.
+
+## 1.2 Model-specific API integration
+
+Do not use one generic request payload for all six models.
+
+Follow the current official Cloudflare Workers AI model-specific API schemas.
+
+**FLUX.2 Klein 4B, Klein 9B and Dev:**
+- Use properly serialized multipart/form-data.
+- Even text-only requests require the supported multipart representation.
+- Pass prompt and supported width/height values.
+- Reference-image fields must use `input_image_0`, `input_image_1`, `input_image_2`, `input_image_3`, not `image_0`.
+- Support the documented limits and reference-image requirements for each model.
+- Decode returned Base64 images correctly.
+
+**FLUX.1 Schnell:**
+- Send `prompt` and valid `steps`.
+- Do NOT send unsupported `width` or `height`.
+- The Model Lab previously failed with error 5006 until these fields were removed.
+- Treat output size as model-controlled.
+
+**Leonardo Lucid Origin and Phoenix:**
+- Use their individual schemas for prompt, dimensions, steps, guidance and optional parameters.
+- Correctly handle binary, stream or encoded output according to the actual response type.
+
+Validate JPEG, PNG or WebP responses rather than blindly assuming everything is JPEG.
+
+Do not return JSON objects as fake JPEG bytes.
+
+Official documentation:
+
+https://developers.cloudflare.com/workers-ai/models/
+
+https://developers.cloudflare.com/workers-ai/platform/pricing/
+
+https://developers.cloudflare.com/changelog/post/2026-01-15-flux-2-klein-4b-workers-ai/
+
+https://developers.cloudflare.com/changelog/post/2026-01-28-flux-2-klein-9b-workers-ai/
+
+## 1.3 Strict ₹0 budget requirement
+
+The entire AI feature must remain usable without compulsory payments.
+
+The existing Cloudflare account uses the Workers Free plan, with a shared daily Workers AI allowance.
+
+Requirements:
+
+- No paid API keys.
+- No automatic plan upgrades.
+- No unauthorized billing.
+- No hidden fallback to a paid provider.
+- No endless retry loops.
+- No generating multiple images unintentionally.
+- Avoid unnecessary expensive-model requests.
+- Use model-specific neuron estimates and a conservative remaining-budget check.
+- Protect the shared daily allowance across employees and models.
+- Preserve a per-user generation limit, initially 10/day, subject to the shared budget.
+- Use durable, concurrency-safe quota accounting; do not rely on an in-memory Map or non-atomic KV read-modify-write.
+- A free-tier-compatible SQLite-backed Durable Object may be considered if correctly provisioned and tested.
+- If required quota infrastructure is unavailable, fail closed with an understandable message.
+- Quota failures must not trigger automatic retries.
+- Explain when the free daily allowance is exhausted.
+
+The separate Model Lab also consumes the account's allowance, so do not pretend that AUREM alone controls all account-wide usage unless all generators share the same reliable budget mechanism.
+
+## 1.4 Authentication and secure production connection
+
+The separate `aurem-model-lab` is for testing only.
+
+**Do not put `LAB_PASSWORD` into the Android app.**
+
+AUREM employees already use working Google Sign-In.
+
+The real production Cloudflare Worker must:
+
+- Reject requests without valid authentication.
+- Validate Google ID tokens server-side.
+- Require an EXACT approved OAuth client-ID audience match.
+- Verify issuer, expiry and other relevant token claims.
+- Use stable Google `sub` for user identity and quota accounting.
+- Reject invalid, expired and missing tokens.
+- Never use the insecure prefix-based audience comparison.
+- Never log Google tokens or expose them in ordinary browser storage.
+- Protect the native Android bridge and keep token handling narrowly scoped.
+- Return clear 401, 403, 429 and provider-error responses.
+- Not allow public anonymous image generation.
+
+The existing working Google Login must not break.
+
+Correct the previously observed Android-vs-JavaScript timeout mismatch. Handle long-running requests, cancelled generation and late callbacks without producing duplicate images or consuming credits unnecessarily.
+
+Provide secure, production-ready Cloudflare Worker source and exact deployment instructions, including required bindings. Do not claim it has been deployed unless actual deployment evidence exists.
+
+## 1.5 Reference images and AI chat editing
+
+For each model, implement only the reference/edit capabilities its official schema actually supports.
+
+For FLUX.2 models:
+
+- Support up to four references where the model allows.
+- Resize/compress each reference to documented supported limits.
+- Preserve the correct image aspect ratio.
+- Actually send the image bytes in the multipart request.
+- AI chat revision must include the selected previous artwork as an image reference when supported, not merely append new text to the old prompt.
+- If there are already four references, intelligently allow the user to select or replace references rather than silently discarding the artwork.
+- Make limitations clear in the UI.
+
+For models without image-reference editing support, visibly label the feature unavailable for that model instead of pretending a text-to-image regeneration is a true image edit.
+
+## 1.6 Accurate editable board details
+
+AI artwork must remain separate from authoritative retail text.
+
+Keep the existing creative Option A and Option B.
+
+For Option B, product name, SP, MRP, offer wording and badges must remain editable and readable.
+
+- Use accurate price arithmetic.
+- Keep original product price values, without AI hallucinations.
+- Apply exact-half B1G1 and exact-one-third B1G2 validations wherever automatic offers are derived.
+- Do not display an unsupported or misleading offer.
+- Avoid overlapping typography and clipped product names.
+- Keep text within the selected artwork/print-safe area.
+- Preserve attractive AI visuals behind the correct editable information.
+
+## 1.7 Saved project reliability
+
+The previous source silently discarded old creative boards after 40 saved entries.
+
+Remove this arbitrary silent truncation.
+
+Persist enough project information to reopen and edit a board:
+
+- Selected AI model
+- Original prompt
+- Edit/revision instructions
+- Reference images or durable local references
+- Generated and selected artwork
+- Editable text overlays
+- Board dimensions/orientation
+- Physical board size
+- Requested print copies
+- Creation/update metadata
+
+Respect available storage, report storage failures honestly, and preserve existing saved projects through migration.
+
+---
+
+# 2. PHYSICAL BOARD SIZE AND PRINT COPIES — TWO LOCATIONS
+
+The owner specifically requested this in BOTH:
+
+**A. AI BOARD STUDIO**
+
+**B. NON-CORE → FLOOR WALK**
+
+CORE already provides a working board-size and copy-count experience. Reuse its established physical-size definitions wherever appropriate.
+
+## 2.1 NON-CORE Floor Walk
+
+Inside the current scanned-product editor, add:
+
+- Physical Board Size
+- Number of Physical Copies
+
+These must appear alongside existing editable name, PCS SET, undergarment size, doormat size and other applicable NON-CORE attributes.
+
+Do not confuse product size with physical board size.
+
+For example:
+
+Product: DOOR FOIL PRINT GRET
+
+Product size: `(4 X 7 FT APPROX)`
+
+Physical board size: `1/8 A4`
+
+Copies: `3`
+
+The user must be able to save this product, scan the next product, reopen or edit the saved entry, and retain the same choices.
+
+Maintain one unique product entry per canonical Bansal CODE while allowing multiple physical printed copies.
+
+The selected size and copies must survive session saving, Floor Walk completion, board review and reopening.
+
+## 2.2 AI Board Studio
+
+Add the same two controls to the selected-artwork workspace:
+
+- Physical Board Size
+- Physical Print Copies
+
+Changing physical copies must NEVER trigger extra AI generations.
+
+For example:
+
+One generated Korean Pants artwork + copies 3 = print the exact same board three times.
+
+## 2.3 Print-layout correctness
+
+- Use only supported AUREM board dimensions.
+- Respect actual physical measurements and printable A4 margins.
+- Never silently shrink, crop, overlap or stretch boards to fit.
+- Create additional A4 pages when necessary.
+- Show a reliable page preview.
+- Print exactly the requested number of copies.
+- Retain the existing manual print behavior.
+- Keep original CORE/NON-CORE artwork unchanged.
+
+For AI creative boards, preserve aspect ratio or explicitly preview any intentional crop; never surprise the user with hidden cropping.
+
+---
+
+# 3. NON-CORE WARRANTY FEATURE
+
+The owner attached a photographic reference showing a printed board with:
+
+`1 YEAR WARRANTY`
+
+This must become an additional optional product-information field in NON-CORE.
+
+The existing available fields include:
+
+- PCS SET
+- SIZE (UNDERGARMENT STYLE)
+- SIZE (DOORMAT STYLE)
+
+Add:
+
+**WARRANTY**
+
+Use a compact UI with:
+- Warranty enabled/disabled
+- Duration number
+- Unit such as MONTH or YEAR
+
+Examples:
+
+`1 YEAR WARRANTY`
+
+`6 MONTH WARRANTY`
+
+`2 YEARS WARRANTY`
+
+Use grammatically correct singular/plural output.
+
+Applicable NON-CORE floor-walk, board-editor and saved-product screens must support this.
+
+Keep warranty separate from PCS and product-size fields.
+
+Persist confirmed warranty information against permanent Bansal CODE, while keeping existing product information intact.
+
+Do not force a warranty onto every item.
+
+When warranty is enabled, place it in the board using the photographic reference as layout guidance, while preserving the approved NON-CORE price, ONLY text, footer, dimensions and typography.
+
+Do not invent warranties from product names or photographs.
+
+Verify that disabling warranty removes the printed label without deleting unrelated product information.
+
+---
+
+# 4. AUTOMATIC UPPERCASE PRODUCT NAMES
+
+The owner should not need to repeatedly press Caps Lock or switch the mobile keyboard to uppercase.
+
+Across relevant product-name editing fields, automatically normalize English product names to UPPERCASE.
+
+Example:
+
+Input: `Door foil print gret`
+
+Saved/displayed: `DOOR FOIL PRINT GRET`
+
+Also apply to pasted names and corrected names.
+
+This must cover applicable CORE, NON-CORE and product-name editor flows.
+
+Important:
+
+- Do NOT uppercase passwords, email addresses, tokens, file paths, creative prompts or other technical input.
+- Do NOT corrupt barcode digits or canonical Bansal CODE values.
+- Preserve Gujarati or other non-Latin text.
+- Preserve cursor position and smooth mobile typing where possible.
+- Save the verified normalized product name persistently, without silently clearing older corrections.
+- Do not transform existing document master artwork text in a way that changes its approved layout unexpectedly.
+
+---
+
+# 5. NEW CUSTOM BOARD SECTION — NOTEBOOK BOARDS
+
+Create a new section at:
+
+**NON-CORE → CUSTOM BOARD → NOTEBOOK BOARDS**
+
+The owner will attach the authoritative reference screenshot showing two original boards:
+
+- VIDYA LEKHAN notebook board with a very large `₹84` example.
+- YOUVA notebook board with a very large `₹140.25` example.
+
+These prices are examples from the reference artwork, NOT default prices for new products.
+
+## 5.1 Exact original board format
+
+Reproduce the attached original screenshot as closely and faithfully as technically possible.
+
+This is NOT a request for a modern reinterpretation.
+
+Keep:
+
+- White background.
+- Black, extremely bold typography.
+- Original heavy outer border.
+- Original per-brand typography and brand positioning.
+- Brand text at the upper left.
+- Huge visually dominant center selling price.
+- Distinct ₹ symbol.
+- `1 PCS ONLY` on the right.
+- Large uppercase notebook name across the middle.
+- Original parenthesized SIZE and PAGE information.
+- Original bottom table with bold borders.
+- Exact five columns:
+
+`MRP | B.SP | 3 PCS | 6 PCS | 12 PCS`
+
+Maintain the original proportions, alignment, heavy lettering and tight spacing.
+
+The two reference examples may use different brand typography and spacing; don't force them into an incorrect universal font.
+
+Do not place the modern AUREM gold/navy UI styling on printed notebook artwork.
+
+If a screenshot is not sufficient to identify an exact source font or physical board dimension, explicitly flag that limitation and request a Word/PDF master or physical measurement. Do not falsely claim pixel-perfect reproduction.
+
+## 5.2 Minimal user input
+
+The owner wants an extremely simple workflow.
+
+The user supplies:
+
+1. A photo of the notebook's packaging/printed details.
+2. Brand selection or name, initially:
+   - YOUVA
+   - VIDYA LEKHAN
+   - CUSTOM
+3. The desired center notebook name, when not reliably identified or when the user wishes to override it.
+
+Examples:
+
+`SINGLE LINE NOTE BOOK`
+
+`DOUBLE LINE NOTE BOOK`
+
+`SINGLE LINE SPIRAL NOTE BOOK`
+
+`DOUBLE LINE SPIRAL NOTE BOOK`
+
+Allow free typing instead of limiting the user to only these presets.
+
+**The owner does NOT want to type the notebook's SP, multi-piece prices, MRP, pages or dimensions when they can be recovered reliably from the photo and actual imported stock data.**
+
+Keep the input UI compact.
+
+## 5.3 Extract information from the notebook photo
+
+From the actual uploaded photo, attempt to identify:
+
+- Printed EAN/barcode digits
+- Printed MRP
+- Printed page count
+- Physical notebook size/dimensions
+- Brand when clearly visible
+- Product name/type when clearly visible
+
+Example source information from the user's notebook-label photograph:
+
+- Pages: `224`
+- MRP: `₹95.00`
+- Size: `29.70 cm × 21 cm`
+
+Do not infer a missing or cropped EAN.
+
+Do not invent extra digits, price, page count or size.
+
+Photo OCR/barcode decoding should use reliable free/on-device capabilities wherever feasible and preserve the user's ₹0 requirement.
+
+Show extracted information for user confirmation when uncertain.
+
+Allow re-photographing or using the existing scanner if the barcode is not readable.
+
+Never print a board containing guessed critical values.
+
+## 5.4 Retrieve SP automatically from stock report
+
+This is the owner's most important Notebook Boards requirement.
+
+The notebook packaging photo contains its barcode/EAN.
+
+Resolve the EAN using the imported ITEM_EANS mapping to the permanent canonical Bansal CODE.
+
+Then use that Bansal CODE to find the correct product in the latest imported REG-STAT stock report and retrieve its actual **retail selling price (SP)**.
+
+Use this SP for:
+- Huge center price
+- B.SP price-column value
+
+Do NOT calculate SP from MRP.
+
+Do NOT use cost/purchase rate in place of SP.
+
+Do NOT use guessed discounts.
+
+Do NOT treat one product's different EAN aliases as different products.
+
+ITEM_EANS must remain a cumulative one-to-many alias mapping keyed by canonical Bansal CODE, preserving confirmed old aliases and leading zeros.
+
+If the EAN maps to multiple Bansal CODEs, require review rather than choosing silently.
+
+If the EAN is absent or the stock SP cannot be verified, show a clear message and offer scan/review fallback.
+
+Do not invent a price or create a final incorrect board.
+
+## 5.5 Multi-piece price calculations
+
+Using exact decimal-safe arithmetic:
+
+`B.SP = REG-STAT Retail SP`
+
+`3 PCS = SP × 3`
+
+`6 PCS = SP × 6`
+
+`12 PCS = SP × 12`
+
+For example, if a verified stock-report SP is ₹84:
+
+- Center: ₹84
+- B.SP: ₹84
+- 3 PCS: ₹252
+- 6 PCS: ₹504
+- 12 PCS: ₹1008
+
+If SP is ₹140.25:
+
+- 3 PCS: ₹420.75
+- 6 PCS: ₹841.50
+- 12 PCS: ₹1683.00
+
+Use accurate calculations. Do not introduce floating-point artifacts or incorrect rounding.
+
+Follow the reference's price suffix formatting as closely as possible.
+
+The MRP in the bottom table comes from the notebook packaging when reliably read, not from an invented value.
+
+## 5.6 SIZE / PAGE line
+
+Compose the detail line using the confirmed source fields.
+
+For example:
+
+`(SIZE :-29.70 X 21 CM A4 PAGE:-224)`
+
+Use A4 or other format text only when established by the source or verified data.
+
+Never assume A4 solely because the dimensions appear familiar without a validated rule.
+
+Allow correction of OCR errors before saving.
+
+## 5.7 Physical printing, saved boards and persistence
+
+Notebook Boards also need:
+
+- Number of physical board copies
+- Correct actual physical size
+- Full board preview
+- A4 print layout
+- Save PDF
+- Manual print
+- Save/reopen notebook-board designs
+
+Save a notebook-board entry with the canonical Bansal CODE, brand, chosen display name, verified EAN, original extracted details, stock SP/source, calculations, physical dimensions and copy count.
+
+Warn before printing when the current imported REG-STAT SP has changed compared with a saved previous SP.
+
+Preserve the original master design rather than regenerating the typeface or geometry differently on every edit.
+
+---
+
+# 6. STOCK & RETAIL / IMPORT ACCURACY
+
+Preserve the previously corrected null-element crash protection in inventory.js.
+
+A known test example is:
+
+Product: `VIDHI COW GHEE-1 lt`
+
+Bansal CODE: `013002786`
+
+EAN: `8908010819280`
+
+Ensure stock lookups display actual available values from the real imported REG-STAT fields:
+
+- Retail SP
+- MRP
+- Opening quantity
+- Closing quantity
+- Cost
+- Last-bought date
+- Last-bought supplier
+
+Do not fill fields with invented values.
+
+Do not confuse purchase cost with selling price or ambiguous generic RATE columns.
+
+Treat numeric zero as a valid value, not as missing.
+
+Preserve product-name search, barcode search, Bansal CODE search and scanning.
+
+Keep CSV/XLSX and existing supported spreadsheet imports functioning.
+
+After every import, preserve confirmed product names and EAN alias mappings.
+
+Verify the above known product using the actual available sample stock-report row; if the sample row is not provided, report that this verification remains pending rather than claiming a pass.
+
+---
+
+# 7. COMPACT PREMIUM AUREM UI
+
+Preserve and apply the owner's previously approved AUREM interface direction:
+
+- Premium dark navy and gold.
+- Option 1: Side-by-Side Workspace philosophy.
+- Compact, practical mobile layouts.
+- Readable controls and accessible touch targets.
+- Minimal unnecessary vertical scrolling.
+- No endless horizontal nested-tab scrolling.
+- Group related fields efficiently.
+- Responsive behavior across Android screen sizes.
+
+Keep the top-level tab labels:
+
+`CORE | NON-CORE | IMPORT | STOCK | MALL AUDIT | HISTORY`
+
+Do not rename or rearrange existing top-level tabs.
+
+Do not change working app functionality merely for aesthetic reasons.
+
+New Notebook Boards, Warranty, Print Settings and AI Model Selector must visually fit the same approved app UI.
+
+The printed artwork remains independent of the application theme.
+
+---
+
+# 8. PDF, SHARING AND PERSISTENCE RELIABILITY
+
+Maintain and improve the existing Android file workflows.
+
+## PDF
+
+- Keep exact artwork and physical size.
+- Preserve existing PDF preview and saving.
+- Measure and optimize slow PDF generation/saving only where performance improvements are demonstrable.
+- Avoid regenerating identical image data unnecessarily.
+- Never trade image correctness or text legibility for speed.
+- Verify that saved PDFs actually open from Android Downloads/AUREM where applicable.
+- Keep manual printing.
+
+## WhatsApp
+
+Where the Android app provides WhatsApp sharing, it must attach the real generated PDF or image through the Android share mechanism.
+
+Do not merely open WhatsApp without the file.
+
+Allow the user to choose a chat and send manually.
+
+## Durable saved data
+
+Critical corrected product names, warranty details, board sizes/copies, EAN mappings, notebook projects and creative projects must survive:
+
+- App restart.
+- Importing new REG-STAT.
+- Importing ITEM_EANS.
+- Saving and reopening Floor Walks.
+- Normal in-place app updates.
+- Ordinary application errors.
+
+Never clear app data or require uninstalling to perform migrations.
+
+Previously requested deletion of the obsolete Admin — Selective Clear Data feature must not delete any user data during removal, if that feature still exists.
+
+---
+
+# 9. IMPLEMENT IN MANAGEABLE PHASES
+
+Do not perform one giant untested rewrite.
+
+Use this sequence:
+
+**PHASE A — Baseline verification and backup**
+Inspect ZIP, identify actual modules, verify working Google Login, inventory imports, saved data, existing PDF generation and signing identity.
+
+**PHASE B — Security and persistence repairs**
+Correct Worker authentication, quota handling, token/timeout handling, AI project persistence and non-destructive migrations.
+
+**PHASE C — Six-model AI Studio**
+Implement model routing, model-specific requests, reference handling, revision behavior, accurate editable overlays and controlled free usage.
+
+**PHASE D — Board-size and copy controls**
+Add and persist physical size/copy count in NON-CORE Floor Walk and AI Board Studio.
+
+**PHASE E — NON-CORE Warranty and uppercase**
+Add verified warranty fields and automatic uppercase product-name handling.
+
+**PHASE F — Notebook Boards**
+Analyze attached master screenshot, build the faithful print template, implement photo extraction, EAN lookup, REG-STAT retail SP matching, price calculations, saving and manual printing.
+
+**PHASE G — Regression testing and final build**
+Verify that existing CORE, NON-CORE, Stock & Retail, imports, Round Boards, Loose Grocery, Floor Walk, History, AI Studio and PDF workflows still work.
+
+Stop and repair any regression before delivering the next release.
+
+Do not implement unrelated experimental Smart Scan Numbers OCR enhancements that were previously placed on hold.
+
+---
+
+# 10. MANDATORY ACCEPTANCE TESTS
+
+Perform real tests with meaningful input, not only syntax checks.
+
+At minimum:
+
+### AI and Cloudflare
+- Missing Bearer token returns 401.
+- Wrong OAuth audience is rejected.
+- Expired token is rejected.
+- Exact allowed audience is accepted.
+- Quota exhaustion stops generation.
+- Concurrent quota requests do not exceed configured limits.
+- Klein 4B generation succeeds.
+- Schnell generation succeeds without unsupported dimensions.
+- Lucid Origin generation succeeds.
+- Phoenix generation succeeds.
+- Klein 9B generation succeeds if permitted.
+- FLUX.2 Dev generation succeeds only if commercially permitted.
+- Correct MIME/image decoding for each model.
+- True image-reference revision on supporting models.
+- No fake reference editing on unsupported models.
+- Saved AI projects reopen with editable settings and aren't silently truncated.
+
+### NON-CORE
+- Product physical board size persists after Save & Scan Next.
+- Three requested copies produce exactly three physical boards.
+- Product-specific garment/doormat/PCS information remains independent.
+- Warranty text appears only when enabled.
+- Warranty persists by canonical Bansal CODE.
+- Uppercase typing works without breaking the cursor or other fields.
+
+### Notebook Boards
+- Read genuine complete EAN from photo.
+- Reject cropped or uncertain EAN without guessing.
+- Match EAN to one Bansal CODE.
+- Retrieve actual SP from REG-STAT.
+- Read MRP, pages and dimensions from the photo.
+- Match reference typography and layout as closely as the supplied master allows.
+- Verify correct 3/6/12 PCS arithmetic.
+- Test decimal SP example such as ₹140.25.
+- Test multiple notebook brands.
+- Test a custom center notebook name.
+- Test missing EAN, ambiguous EAN, missing SP and uncertain OCR.
+- Save PDF, open PDF and print the exact copy count.
+- Reopen an existing notebook-board design without losing its information.
+
+### Android reliability
+- Android Gradle compilation.
+- JavaScript syntax checks.
+- Relevant unit/integration tests.
+- Real file save/readback tests.
+- Persistence after restart.
+- In-place update data migration tests.
+- Package ID and signing compatibility inspection.
+- Existing Google Sign-In regression checks.
+- No regression in CORE or NON-CORE original board rendering.
+
+A successful Gradle compile alone is NOT evidence that Cloudflare, Android storage or physical printing works.
+
+Do not fabricate results. Distinguish emulator/test evidence from actual phone verification.
+
+---
+
+# 11. REQUIRED DELIVERY AND REPORT
+
+At completion, provide:
+
+1. Exact list of source files modified.
+2. Short explanation of each implemented feature.
+3. Exact Cloudflare production Worker source/configuration.
+4. Clear Cloudflare deployment steps and required binding/secret names.
+5. Honest free-tier and licensing status for all six models.
+6. Screenshots/previews of the new AI model selector, NON-CORE print settings, Warranty editor and Notebook Boards.
+7. Notebook-board visual comparison against the attached original reference.
+8. Evidence of actual stock-price lookup and decimal calculations.
+9. Test results: PASS / FAIL / NOT TESTED.
+10. Android build outcome and where the output artifact is located.
+11. Confirmation that original app data, package/signing identity, Google Login and existing board artwork were preserved.
+12. Explicit list of any unresolved issues, limitations or user-supplied reference files still required.
+
+If Google AI Studio cannot access the user's actual Cloudflare deployment, do not claim the Worker was deployed or that all models are production-ready.
+
+If a font cannot be accurately identified from the notebook screenshot, request the authoritative source file rather than inventing an exact-match claim.
+
+If real REG-STAT / ITEM_EANS rows are missing, implement the robust lookup but mark the particular real-product verification as pending.
+
+**FINAL INSTRUCTION:** This is the owner's authorized next AUREM Android upgrade. Deliver real, tested improvements in the existing application, preserve everything working, avoid data loss, and never substitute a mock implementation for working functionality.
+
+GROSS COOK.

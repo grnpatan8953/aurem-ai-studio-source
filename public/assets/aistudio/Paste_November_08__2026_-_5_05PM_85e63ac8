@@ -1,0 +1,968 @@
+# GROSS COOK — AUREM ANDROID PERMANENT FEATURE CORRECTION
+## Notebook Boards • Dynamic Loose Grocery • Smart Board Replica • Warranty • Existing AI Studio Reliability
+
+You are continuing development of my **existing AUREM Android application**, already available inside this Google AI Studio project and connected to the private GitHub repository `grnpatan8953/mindforge`.
+
+This is a corrective implementation of features we have already planned, partially implemented or tested.
+
+**DO NOT CREATE A NEW APP. DO NOT START FROM SCRATCH. DO NOT REQUEST MY APP ZIP, REG-STAT OR ITEM_EANS FILES.**
+
+I am attaching:
+- A NON-CORE warranty-board reference screenshot.
+- A Loose Grocery price-board reference screenshot.
+- The corrected `LOOSE_MACHINE_CODE_NAMES_COMPLETED(1).xlsx` machine-code master file, unless it is already accessible in the current project.
+
+The Notebook Boards reference image, original notebook-backside photograph, and earlier faulty notebook-board screenshots should already be available from the existing project conversation or source. Reuse them if accessible. If not, identify exactly which reference is missing rather than claiming it was inspected.
+
+These are authoritative references for their respective features.
+
+**GROSS COOK authorizes the following implementation, tests, repairs and verified commits.**
+
+---
+
+# 0. CRITICAL FIRST INSTRUCTIONS
+
+Inspect the current AUREM code before modifying anything.
+
+The existing application already has:
+
+- Working Google Login.
+- CORE and NON-CORE modules.
+- REG-STAT stock-report imports.
+- ITEM_EANS mappings.
+- Bansal CODE product identification.
+- NON-CORE Floor Walk.
+- Custom Boards.
+- Notebook Boards.
+- AI Board Studio with six Cloudflare model choices.
+- Board sizes and physical print copies.
+- PDF preview and saving.
+- Existing product-name corrections.
+- Other established AUREM functionality.
+
+**Reuse these systems. Do not implement duplicate competing systems.**
+
+Preserve the existing application ID, signing compatibility, user data, verified names, EAN aliases, existing board artwork, Floor Walk sessions and saved projects.
+
+No database deletion, forced uninstall, unexpected resets, destructive imports or silent removal of saved boards.
+
+Create a safe GitHub checkpoint before substantial modification. Work in incremental tested batches and do not overwrite the last known working source with untested changes.
+
+The user wants actual working software, not UI placeholders or claims based solely on successful compilation.
+
+---
+
+# 1. PRIORITY ONE — NOTEBOOK BOARDS MUST WORK CORRECTLY
+
+Location:
+
+**NON-CORE → CUSTOM BOARD → NOTEBOOK BOARDS**
+
+This feature already exists, but important problems remain.
+
+Fix them using the existing notebook-board architecture rather than creating a second notebook-board module.
+
+## 1.1 Automatic extraction from uploaded notebook photo
+
+The intended workflow is extremely simple:
+
+**UPLOAD NOTEBOOK BACKSIDE PHOTO → SELECT BRAND → ENTER CENTER NAME → BOARD READY.**
+
+The photo contains the actual product details.
+
+When the photo is uploaded, AUREM must genuinely analyze its image contents and automatically extract:
+
+- Barcode/EAN when fully readable.
+- Printed MRP.
+- Number of pages.
+- Notebook dimensions.
+- A4 or other size designation when explicitly visible.
+- Other relevant notebook specifications.
+
+Populate the form automatically.
+
+Do not treat uploading a photo as merely attaching an image without reading it.
+
+Do not require routine manual entry of Pages, MRP or Dimensions when they are clearly printed in the photograph.
+
+Use real image-based OCR and barcode-decoding functionality suitable for Android, preferably free and on-device.
+
+Possible methods include ML Kit text recognition and barcode scanning, combined with reliable label-region detection, orientation correction and cautious field parsing.
+
+Do not implement fake OCR using hardcoded values from a sample photograph.
+
+### Real example requiring verification
+
+The owner's newer YOUVA notebook-backside photograph shows:
+
+- MRP ₹70.00.
+- 196 Pages.
+- Long Notebook / A4 Size.
+- 21 cm × 29.7 cm.
+- A printed EAN/barcode.
+
+The image contains enough readable information for these non-barcode fields to be detected.
+
+The previous AUREM screen incorrectly reported:
+
+`Pages: —, MRP: ₹—`
+
+and produced a partial barcode warning, even though the actual label contained clearly printed notebook details.
+
+**That behavior is unacceptable and must be corrected.**
+
+Test the actual photo-reading path; don't simply fill these values manually during testing.
+
+Preserve all accurately extracted fields even if barcode decoding fails.
+
+If the barcode is cropped or blurred, show a message such as:
+
+`Barcode not fully recognized — scan printed barcode`
+
+Then provide the existing **Scan Printed Barcode** fallback.
+
+Only require manual barcode entry if photo decoding and scanning both fail.
+
+Never invent incomplete EAN digits.
+
+Check full EAN length and checksum where applicable.
+
+## 1.2 Automatic stock lookup
+
+Once a complete valid EAN is recognized or scanned:
+
+EAN → existing ITEM_EANS alias mapping → permanent Bansal CODE → existing REG-STAT record → retail SP.
+
+Do not create a new parallel barcode or stock database.
+
+Do not identify the item solely using approximate product-name similarity when the permanent Bansal CODE is available.
+
+Do not guess at ambiguous aliases.
+
+Retail SP from REG-STAT is authoritative.
+
+Use:
+
+- Center selling price = retail SP.
+- B.SP = retail SP.
+- MRP = verified packaging/stock MRP.
+- 3 PCS = SP × 3.
+- 6 PCS = SP × 6.
+- 12 PCS = SP × 12.
+
+Use decimal-safe arithmetic.
+
+The previous example successfully identified a notebook with Bansal CODE `002030381`, Retail SP ₹59 and MRP ₹70.
+
+For this verified price:
+
+- 3 PCS = ₹177.
+- 6 PCS = ₹354.
+- 12 PCS = ₹708.
+
+Do not hardcode these values or treat them as the default notebook price.
+
+If a valid notebook is matched, the existing lookup should fill SP automatically and allow the normal board-generation workflow without repetitive manual entry.
+
+## 1.3 Fix Notebook Center Name disappearing while typing
+
+The current Notebook Center Name field contains a real input bug.
+
+While the user types a name such as:
+
+`single line notebook`
+
+pressing Space or continuing to type can make the entered name disappear, reset, or become invisible.
+
+The user then has to enter the whole name again.
+
+**Fix this problem at its root.**
+
+Inspect:
+
+- Input event listeners.
+- Automatic uppercase conversion.
+- State synchronization.
+- Form rerendering.
+- Preview updates.
+- Name persistence.
+- Photo extraction callbacks.
+- Stock-lookup callbacks.
+
+Requirements:
+
+- Space works normally.
+- Multiple words remain visible.
+- Typing never unexpectedly resets the name.
+- Uppercase conversion does not erase characters.
+- Cursor position is retained where practical.
+- Manual names are not overwritten by automatic stock names.
+- Photo upload or barcode lookup does not clear the current name.
+- Brand selection does not reset the name.
+- Saving and reopening restores the chosen name.
+
+Examples that must work:
+
+`single line notebook` → `SINGLE LINE NOTEBOOK`
+
+`double line spiral notebook` → `DOUBLE LINE SPIRAL NOTEBOOK`
+
+The text must remain stable during continuous typing, spaces, backspace, pasting and preview updates.
+
+**Do not use destructive input trimming or input-element replacement on every keystroke.**
+
+## 1.4 Fix YOUVA overlap — surgical adjustment only
+
+The current notebook preview has a serious overlap between the upper-left `YOUVA` brand name and the very large center price.
+
+The attached/current screenshot shows the problem clearly.
+
+Required correction:
+
+- Reduce or reposition only the YOUVA brand lettering enough to prevent overlap.
+- Preserve the strong bold look.
+- Keep YOUVA at the original upper-left position.
+- Maintain adequate separation from the giant price.
+- Do not resize or redesign the entire board.
+
+**VIDYA LEKHAN already fits correctly. Do not alter its approved layout unnecessarily.**
+
+Also ensure the main notebook center name has readable spaces between words and fits the allotted area.
+
+The current preview must not render a phrase such as `SINGLE LINE NOTEBOOK` as one visually crushed, unreadable string.
+
+Do not use arbitrary global font shrinking that damages the design.
+
+## 1.5 Preserve exact notebook-board family
+
+Maintain the original black-and-white template:
+
+- Outer border.
+- Upper-left brand.
+- Giant center price.
+- Right-side `1 PCS ONLY`.
+- Large center name.
+- SIZE/PAGE detail line.
+- Bottom table columns: `MRP | B.SP | 3 PCS | 6 PCS | 12 PCS`.
+
+Preserve its proportions, typography character and original printed-board layout.
+
+Fix only the actual overlapping/legibility defects.
+
+Keep physical board size, copy count, A4 preview, Save PDF and Print Manually working.
+
+Verify that two requested copies produce exactly two physical boards and do not invoke another AI generation or duplicate unrelated saved projects.
+
+## 1.6 Notebook acceptance testing — mandatory
+
+Test the actual uploaded YOUVA backside photo and a second notebook-label sample if available.
+
+For the readable ₹70 / 196-page example:
+
+- Image upload triggers actual OCR.
+- MRP becomes ₹70.
+- Pages become 196.
+- Dimensions become 21 × 29.7 cm, or an equivalent accurate normalized representation.
+- A4 is recognized when present.
+- Barcode is decoded when the full image provides sufficient information.
+- If barcode fails, other recognized fields remain filled.
+- Stock lookup retrieves actual SP when a valid EAN/Bansal CODE is supplied.
+- User only needs Brand and Center Name in the normal successful case.
+- Typing spaces never clears the center name.
+- YOUVA does not overlap.
+- VIDYA LEKHAN remains visually correct.
+- PDF copies and prices are accurate.
+
+Report individual PASS/FAIL results. Do not claim notebook OCR works merely because a parsing function exists.
+
+---
+
+# 2. PRIORITY TWO — DYNAMIC LOOSE GROCERY BOARD GENERATOR
+
+Location:
+
+**NON-CORE → CUSTOM BOARD → LOOSE GROCERY**
+
+We are permanently replacing the old method of searching through pre-existing Loose Grocery boards in a Word document.
+
+The new method is:
+
+**LOOK UP PRODUCT → READ CORRECTED EXCEL MASTER → FETCH REG-STAT SP → GENERATE BOARD DIRECTLY FROM FIXED TEMPLATE.**
+
+Do not search the old 51-page Word file for a board.
+
+Do not delete users' previously saved data during this transition.
+
+## 2.1 Corrected authoritative Excel master
+
+Use the corrected attachment:
+
+`LOOSE_MACHINE_CODE_NAMES_COMPLETED(1).xlsx`
+
+Do not use the older incorrect machine-code file.
+
+This workbook includes the columns:
+
+1. `MACHINE CODE`
+2. `NAME`
+3. `BANSAL CODE`
+4. `GUJRATI NAME`
+5. `ENGLISH NAME`
+
+Interpret these precisely:
+
+**MACHINE CODE:** Machine key assigned to the loose product.
+
+**NAME:** REG-STAT-style product name, useful for identification.
+
+**BANSAL CODE:** Permanent product identity, used to retrieve the correct stock record.
+
+**GUJRATI NAME:** Authoritative Gujarati board text.
+
+**ENGLISH NAME:** Authoritative English board text.
+
+Do not translate or invent the board names when the corresponding names are already in Excel.
+
+Minor differences between the Excel `NAME` and stock-report descriptions are acceptable, because the Bansal CODE is the canonical matching key.
+
+For example:
+
+`L.JUVAR DHANI BULK`
+
+and
+
+`JUVAR DHANI BULK`
+
+may describe the same product, but Bansal CODE matching must determine identity.
+
+## 2.2 Machine-code and Bansal-CODE searching
+
+The user wants TWO simple search options:
+
+**MACHINE CODE**
+
+**BANSAL CODE**
+
+Prefer Machine CODE as the easy-access default because the codes are short.
+
+Examples:
+
+Machine CODE `05`
+
+or Bansal CODE `2019980`
+
+must resolve to the same assigned product.
+
+For the master-file example:
+
+- Machine CODE: `05`
+- Bansal CODE: `2019980`
+- English name: `WHEAT FLOUR`
+- Gujarati name: `ઘઉં નો લોટ`
+
+The current price must be retrieved separately from REG-STAT.
+
+Preserve machine-code leading zeroes for printed/displayed codes such as `05`.
+
+Use the workbook's assigned keys, not automatic numbering based on row positions.
+
+Handle vacant machine codes correctly:
+
+`MACHINE CODE NOT ASSIGNED`
+
+Do not generate a board for an unassigned key.
+
+If there are duplicated or conflicting mappings, flag them for confirmation rather than silently selecting one.
+
+Both search methods must lead to the same board.
+
+## 2.3 Import Excel correctly and persist the mappings
+
+The master contains assigned entries and vacant keys.
+
+Some Bansal CODE cells originate from Excel VLOOKUP formulas using an external workbook.
+
+The importer must extract the actual saved/cached Bansal CODE values reliably when present, validate them and store independent mappings.
+
+**Do not require the external source workbook to be connected every time AUREM runs.**
+
+Do not silently turn a valid cached Bansal CODE into `#NAME?`, blank or an incorrect value.
+
+Never invent missing codes.
+
+Preserve leading zeroes if any codes require them.
+
+After a successful import, mappings must be available locally through app restarts and normal updates.
+
+Future revised Excel imports must support newly assigned machine keys without automatically erasing valid older data.
+
+For corrections to already-assigned keys, provide explicit conflict handling and appropriate confirmation rather than blindly overwriting mappings.
+
+The corrected master has a few incomplete or suspicious Gujarati values. Treat the actual Excel as authoritative where complete, and flag genuinely missing or inconsistent data for confirmation rather than making up product identities.
+
+## 2.4 Render the board from the attached loose-board reference
+
+The attached image of WHEAT FLOUR / ₹32.50 / Machine Code 05 is the authoritative layout reference.
+
+Create a **fixed, deterministic board template**, not a random AI-generated poster.
+
+Reproduce as faithfully as possible:
+
+- White background.
+- Heavy black outer border.
+- Extremely huge black price numerals.
+- ₹ symbol at left.
+- Small top-right boxed `MACHINE CODE` heading.
+- The machine code prominently below the heading.
+- The fixed `PER KG` line directly below the machine-code section.
+- The fixed `Only` wording at its original position on the right.
+- Original large Gujarati name line.
+- Original heavy English name along the bottom.
+- Exact visual hierarchy, strong contrast, tight positioning and overall shape.
+
+The layout must follow the uploaded screenshot, not an alternate modern design.
+
+Use genuine Gujarati font rendering.
+
+Never draw Gujarati using unsupported fonts that produce broken characters or squares.
+
+Do not change the `PER KG` location or unit text.
+
+Do not change the original machine-code box placement.
+
+Use the Excel's authoritative names.
+
+Long names may need careful local text-fitting, but must not shrink the entire board or disturb the giant price and border.
+
+Avoid overlaps and clipping.
+
+If the screenshot alone is insufficient to guarantee identical font files or physical measurements, reproduce the visual appearance as accurately as possible and report that limitation honestly.
+
+## 2.5 Pricing
+
+The default price must come from the existing imported REG-STAT retail SP for that Bansal CODE.
+
+**Allow manual price override.**
+
+The user should be able to:
+
+1. Search by Machine CODE or Bansal CODE.
+2. See the product and price.
+3. Optionally change the selling price.
+4. Preview the exact board.
+5. Save PDF.
+6. Print manually.
+
+Do not substitute cost or MRP for retail SP.
+
+Use the manual price only when explicitly selected/entered.
+
+Do not alter the underlying REG-STAT retail price when the user overrides a printed Loose Board price.
+
+## 2.6 Physical size and history
+
+Loose Grocery uses:
+
+**1/1 board size ONLY.**
+
+Do not offer 1/4, 1/8 or other sizes for this board type.
+
+Use one board per appropriate A4 print sheet, preserving its required physical proportions and margins.
+
+Do not stretch the board or crop the Gujarati/English text.
+
+The user does not need a Loose Grocery print-history feature.
+
+Do not create unnecessary history screens or logging interfaces.
+
+Saved project/mapping persistence is still required; it is separate from print history.
+
+## 2.7 Loose Board acceptance tests
+
+- Machine CODE `05` finds WHEAT FLOUR.
+- Bansal CODE `2019980` finds the same WHEAT FLOUR board.
+- Machine-code display is `05`, not an unformatted `5`.
+- English name comes from Excel.
+- Gujarati name comes from Excel.
+- SP comes from actual REG-STAT lookup.
+- Manual price override works without changing stock-report SP.
+- Vacant machine code does not produce an invented board.
+- Excel cached-formula Bansal CODE values are properly imported.
+- Gujarati renders correctly in preview and saved PDF.
+- `PER KG` remains fixed in the reference position.
+- Giant price, machine-code box and English/Gujarati typography do not overlap.
+- Board size is 1/1 only.
+- Saved mappings survive app restart.
+- No Word-board search remains necessary.
+- Existing saved data is preserved.
+
+Use reference-to-output image comparison wherever feasible.
+
+---
+
+# 3. PRIORITY THREE — MAKE SMART BOARD REPLICA A REAL PERMANENT FEATURE
+
+Location:
+
+**NON-CORE → CUSTOM BOARD → SMART BOARD REPLICA**
+
+This feature must become reliable, not a placeholder or a temporary demonstration.
+
+The user has explicitly approved:
+
+- BOTH high-quality printable image output AND editable recreated board.
+- Save projects INSIDE Custom Board.
+- Automatic crop first, with simple Adjust Crop fallback.
+- Support ANY photographed price board or poster in the store, not only existing NON-CORE templates.
+
+## 3.1 Required workflow
+
+1. Upload or capture an existing physical board/poster photo.
+2. Display the original photo immediately.
+3. Automatically identify the actual board boundaries.
+4. Automatically crop the board, excluding surrounding shelves, cardboard, objects and background.
+5. Correct perspective when photographed at an angle.
+6. Present the smart-cropped result.
+7. Enhance sharpness, contrast and readability.
+8. Reconstruct an editable version where technically possible.
+9. Let the user compare original, cropped, HD and editable outputs.
+10. Let the user correct uncertain text.
+11. Save, reopen, export PDF and print manually.
+
+## 3.2 Automatic Smart Crop
+
+Actual board detection must be implemented.
+
+Do not simply apply a fixed center crop.
+
+Use suitable local detection methods for edges, quadrilaterals, perspective and document/poster boundaries.
+
+Handle:
+- Tilted boards.
+- Perspective distortion.
+- Different borders.
+- Portrait orientation.
+- Landscape orientation.
+- Extra shelf/background space.
+
+Correct the board orientation itself, not merely rotate the A4 paper.
+
+When automatic detection fails or selects the wrong region, provide a simple **Adjust Crop** interface.
+
+The adjustment tool is a fallback, not a mandatory step for every picture.
+
+## 3.3 Full-HD restoration
+
+The owner expects improved output even when the original photograph is blurry or low-resolution.
+
+Improve where recoverable:
+
+- Blurry text.
+- Pixelated edges.
+- Faded or low-contrast text.
+- Skewed borders.
+- Uneven photographic lighting.
+- Compression artifacts.
+- Perspective distortion.
+
+Do not merely stretch the image to 1920 × 1080 and label it restored.
+
+Use genuine image cleanup and suitable enhancement techniques.
+
+For text and borders that can be recovered reliably, prefer accurate high-resolution/vector reconstruction so print output is crisp.
+
+**Do not invent unreadable prices, brand names, words or numbers.**
+
+If a portion is too blurred to determine, flag it and ask for confirmation.
+
+The original visual design must stay faithful. Do not turn an existing price board into unrelated new AI marketing artwork.
+
+## 3.4 Editable output must be genuinely editable
+
+The owner selected BOTH output types.
+
+Produce:
+
+**A. HD image replica** suitable for printing.
+
+**B. Editable recreated board** with independently editable detected text, prices and other reconstructable elements.
+
+Do not claim that a flattened JPEG is an editable board.
+
+Use actual editable layers, vector text/shapes or an equivalent durable editing representation where possible.
+
+For arbitrary complex posters, acknowledge elements that cannot be reconstructed reliably as independently editable.
+
+Do not leave old lettering baked into the background while drawing new lettering over it in a way that creates doubled or ghosted text.
+
+Show editable and non-editable elements clearly.
+
+Preserve the original board identity.
+
+## 3.5 ₹0 permanent-use requirement
+
+This feature must remain meaningfully usable without paying for APIs.
+
+Provide a dependable on-device baseline for:
+- Loading photos.
+- Crop detection.
+- Perspective correction.
+- Manual crop fallback.
+- Basic image cleanup.
+- Preview.
+- Editing confirmed information.
+- Local saving.
+- PDF output.
+
+If advanced AI enhancement uses an available free Cloudflare model or browser-assisted mode, disclose the connectivity/quota dependence.
+
+Do not silently rely on paid API subscriptions.
+
+Do not promise unlimited cloud AI generation when the free allowance can be exhausted.
+
+When advanced enhancement is unavailable, preserve a working local crop/edit/save workflow rather than disabling the whole feature.
+
+## 3.6 Persistent projects
+
+Save locally:
+
+- Original photo.
+- Crop geometry.
+- Perspective-corrected photo.
+- Enhanced version.
+- Editable board/layer data.
+- Verified product names and prices.
+- User corrections.
+- Orientation.
+- Physical print settings where supported.
+
+Reopen projects after app restart and normal in-place update.
+
+Never discard them silently.
+
+## 3.7 Smart Replica tests
+
+Use multiple genuine types of source image:
+
+- Clear board photo.
+- Blurry board photo.
+- Tilted board.
+- Board with distracting background.
+- Portrait poster.
+- Landscape poster.
+
+Verify:
+- Automatic crop isolates the actual board.
+- Adjust Crop fallback works.
+- Perspective correction works.
+- Enhancement genuinely improves usable detail where possible.
+- Unreadable text is not hallucinated.
+- Editable text can actually be changed and saved.
+- Original source image remains preserved.
+- Reopened project contains all required information.
+- PDF saves and opens correctly.
+
+Do not claim all photo types are perfectly recoverable when source information is genuinely missing.
+
+---
+
+# 4. PRIORITY FOUR — WARRANTY MUST BE ABOVE THE PRICE
+
+Location:
+
+**NON-CORE Floor Walk and relevant NON-CORE board editors.**
+
+The newly attached SPANNER TOOLS warranty-board screenshot is the authoritative reference for placement.
+
+The warranty text must appear as the **topmost separate line, above the giant selling price**.
+
+Do not place it in the product-name area.
+
+Correct visual order:
+
+**TOP: `(1 YEAR WARRANTY)`**
+
+**BELOW: Giant `₹349 ONLY`**
+
+**BELOW: `SPANNER TOOLS`**
+
+**BELOW: `(5 PCS SET)`**
+
+**BOTTOM: `(FINAL PRICE ON THE PRODUCT)`**
+
+The source screenshot demonstrates the intended placement, font emphasis and spacing.
+
+Requirements:
+
+- Keep Warranty as a separate optional field.
+- Use the duration/unit selector already implemented.
+- Correct singular/plural text.
+- Center the warranty above the price.
+- Do not merge it with the product name.
+- Preserve the original giant price, ONLY, name, PCS line and footer.
+- Avoid any overlap.
+- If no warranty is selected, produce the original NON-CORE layout without unwanted spacing changes.
+- Preserve the selected physical board size and copy count.
+- Save the warranty by permanent Bansal CODE.
+
+Do not globally alter NON-CORE artwork to accommodate the warranty. Apply only the required conditional layout.
+
+Test at least:
+- One-year warranty with PCS SET.
+- Multi-year warranty.
+- No warranty.
+- Long product name with warranty.
+
+Compare generated output with the newly attached reference.
+
+---
+
+# 5. VERIFY EXISTING NON-CORE SIZE/COPIES AND UPPERCASE FEATURES
+
+Google AI Studio previously reported these implemented.
+
+Inspect the actual current code and verify they work rather than rebuilding unnecessarily.
+
+## NON-CORE Floor Walk
+
+Physical Board Size and Physical Copies must remain separate from:
+- PCS SET.
+- Undergarment size.
+- Doormat size.
+- Warranty.
+
+Each product's selected board size and copy count must persist through Save Product & Scan Next, completed floor walks, reopening and PDF generation.
+
+Generate exactly the requested copies, without unexpected shrinkage or overlap.
+
+## Uppercase names
+
+Product-name inputs should automatically produce uppercase English lettering while retaining spaces and normal typing.
+
+Most importantly, the Notebook Center Name must never disappear when Space is pressed.
+
+Do not uppercase passwords, email, barcode values, API settings or creative AI prompts.
+
+Avoid keyboard/focus/cursor regressions.
+
+---
+
+# 6. VERIFY EXISTING SIX-MODEL AI BOARD STUDIO
+
+Google AI Studio has already reported adding six Cloudflare models:
+
+- FLUX.2 Klein 4B.
+- FLUX.1 Schnell.
+- Leonardo Lucid Origin.
+- Leonardo Phoenix 1.0.
+- FLUX.2 Klein 9B.
+- FLUX.2 Dev.
+
+All six independently generated real images in the separate Cloudflare Model Lab.
+
+**Do not re-create the model selector if it already works.**
+
+Instead inspect and correct only actual remaining defects.
+
+Requirements:
+
+- Each model routes to its own correct model ID.
+- FLUX.1 Schnell must not receive unsupported width/height fields.
+- FLUX.2 models use their documented multipart requests.
+- Reference image inputs use documented names and size limits.
+- AI chat revisions must actually use reference images for models that support image editing.
+- Models without genuine editing capability must not pretend to offer source-image-guided editing.
+- Image results must be decoded correctly.
+- Saved projects must retain model choice, prompt, original artwork, revisions, overlays, board size and copies.
+- No arbitrary 40-project deletion.
+- Google Login must remain working.
+- Production backend must reject unauthenticated requests and verify exact Google-token audience, issuer and expiration.
+- Keep strict ₹0 usage protection.
+- Do not rely on non-atomic Cloudflare KV counters as the only simultaneous-user quota control.
+- Account for the shared daily free-neuron allowance.
+- Verify model commercial-use permissions before permitting store-advertising output, particularly for advanced FLUX models.
+
+Do not insert the private Model Lab password into Android.
+
+Do not deploy into the owner's Cloudflare account without authorized access and explicit deployment steps.
+
+Do not claim real production model testing if only mocked calls or local schema checks were performed.
+
+---
+
+# 7. PRESERVE STOCK LOOKUP, PRINTING AND EXISTING APP BEHAVIOR
+
+Preserve:
+- Existing stock-report import and retail SP mapping.
+- ITEM_EANS one-to-many alias mapping.
+- Permanent Bansal CODE product identity.
+- CORE/NON-CORE original boards.
+- Round Boards.
+- Mall Audit.
+- History.
+- Existing corrected product names.
+- Android Google Login.
+- Saved Floor Walks.
+- PDF saving and manual printing.
+- Existing original design references.
+
+The special Loose Master Excel is a NEW persistent dataset for Loose Grocery only. It must not replace REG-STAT or ITEM_EANS.
+
+The Notebook Boards feature must continue using existing inventory data.
+
+Optimize slow PDF save operations only after identifying actual performance bottlenecks.
+
+Never compromise board print quality or physical sizes merely to make saving faster.
+
+Preserve app data across normal restarts, updates and imports.
+
+No forced uninstall or destructive migrations.
+
+---
+
+# 8. IMPLEMENTATION ORDER — DO NOT DO AN UNTESTED MASS REWRITE
+
+Treat this as one master specification but implement it in controlled batches.
+
+**Batch 1 — Notebook Boards**
+
+Fix actual image OCR, stock lookup, YOUVA overlap and disappearing center name.
+
+Test and stabilize this first because it already exists and has confirmed real-phone problems.
+
+**Batch 2 — Warranty and existing field verification**
+
+Correct top-of-board warranty placement and verify physical board sizes, copies and uppercase behavior.
+
+**Batch 3 — Dynamic Loose Grocery**
+
+Import the corrected master, implement Machine CODE/Bansal CODE lookup, replace Word-file search with deterministic board generation and validate exact artwork.
+
+**Batch 4 — Smart Board Replica**
+
+Complete automatic crop, HD enhancement, editable reconstruction, persistence and PDF output.
+
+**Batch 5 — AI Studio/security and full regression**
+
+Verify six-model integration, source-image editing, shared free quota protection, project persistence, PDF behavior and existing modules.
+
+For every batch:
+
+1. Inspect existing relevant files.
+2. Make targeted code changes.
+3. Run meaningful tests.
+4. Fix discovered failures.
+5. Rerun tests.
+6. Preserve existing data.
+7. Create a GitHub checkpoint/commit for verified changes.
+8. Report test results honestly.
+
+Do not push credentials, Google ID tokens, secret keys or signing material to GitHub.
+
+If execution limits interrupt work, preserve the current code and report precisely what is completed versus pending. Do not fabricate an all-complete report.
+
+---
+
+# 9. FINAL ACCEPTANCE CONDITIONS
+
+Do not declare this upgrade successful until these critical workflows have been verified:
+
+**NOTEBOOK BOARDS**
+- Photo actually extracts pages, MRP and size when readable.
+- Barcode decoding and fallback work.
+- SP is automatically fetched from existing stock data.
+- User normally only provides Brand and Center Name.
+- Pressing Space does not clear the name.
+- YOUVA no longer overlaps.
+- VIDYA LEKHAN remains unchanged.
+- Actual PDF and copies are correct.
+
+**WARRANTY**
+- Warranty is a distinct TOP LINE above the price.
+- Product name and PCS SET remain below.
+- Footer remains at the bottom.
+- No-warranty boards remain unchanged.
+
+**LOOSE GROCERY**
+- Corrected master Excel imports correctly.
+- Machine CODE and Bansal CODE both search correctly.
+- Code `05` and Bansal `2019980` resolve to WHEAT FLOUR.
+- Gujarati and English names come from Excel.
+- Default price comes from REG-STAT.
+- Manual override works.
+- The reference layout is recreated faithfully.
+- `PER KG` never moves.
+- Only 1/1 board size is available.
+- No unnecessary print history.
+- Saved mappings survive restart.
+- Correct PDF output opens and prints.
+
+**SMART REPLICA**
+- Actual automatic smart crop.
+- Optional Adjust Crop.
+- HD improvement where recoverable.
+- Faithful visual reproduction.
+- Both editable board and printable HD image.
+- Portrait and landscape support.
+- Saved local projects reopen.
+- No invented blurry text or price.
+- Functional offline baseline, with honest limitations for cloud AI.
+
+**APP RELIABILITY**
+- Existing Google Login works.
+- Existing data remains intact.
+- No unrelated board redesign.
+- Imports continue working.
+- No source deletion or forced uninstall.
+- No fake Cloudflare success claims.
+- Build and integration tests are reported honestly.
+
+---
+
+# 10. REQUIRED FINAL REPORT
+
+Provide:
+
+- Exact files modified.
+- Summary of each completed batch.
+- Before/after Notebook Board screenshots.
+- Evidence of automatic OCR on actual notebook-label photos.
+- YOUVA and VIDYA LEKHAN board previews.
+- Warranty reference-versus-output comparison.
+- Loose Grocery ₹32.50 reference-versus-output comparison.
+- Machine CODE 05 and Bansal CODE 2019980 lookup tests.
+- Smart Replica original/cropped/HD/editable examples.
+- PDF open/save and physical-size tests.
+- Android build status.
+- Saved-data migration/restart checks.
+- Google Login regression status.
+- AI model and quota/security verification.
+- GitHub commit IDs.
+- Explicit PASS / FAIL / NOT TESTED results.
+- Remaining issues, if any.
+
+**Successful compilation is necessary but does not prove a feature works on a real phone. Do not substitute compilation for functional verification.**
+
+The owner must not be asked to repeatedly reinstall untested APKs. Verify as much as possible using build and integration checks before requesting real-phone validation.
+
+---
+
+# FINAL DIRECTIVE
+
+My priority is not to accumulate more features that merely appear on screen.
+
+I want every feature described above to **ACTUALLY WORK RELIABLY**.
+
+In particular:
+
+- Notebook photo upload must actually read the photograph.
+- Notebook Center Name must stop disappearing.
+- YOUVA must stop overlapping.
+- Warranty must sit ABOVE THE PRICE.
+- Loose Grocery must dynamically generate the original board from the corrected Excel, with Machine CODE and Bansal CODE lookup.
+- Smart Board Replica must genuinely crop, enhance, recreate, save and reopen boards.
+- All existing AUREM functions and saved data must remain protected.
+
+Do not redesign approved artwork, invent missing data or claim unsupported success.
+
+**GROSS COOK — IMPLEMENT, TEST, FIX, RETEST AND PRESERVE AUREM.**

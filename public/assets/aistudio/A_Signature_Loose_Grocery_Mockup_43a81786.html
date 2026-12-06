@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/>
+<title>AUREM - Dynamic Loose Grocery Board Generator</title>
+<!-- Tailwind CSS v3 CDN with forms & container queries -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Tailwind Configuration -->
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              gold: '#E2B755',
+              'gold-hover': '#cfa444',
+              'gold-light': '#f4dca2',
+              navy: '#090E18',
+              surface: '#111B2E',
+              card: '#16233B',
+              border: '#223554',
+              muted: '#7E91B0',
+              input: '#0c1422'
+            }
+          },
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica', 'Arial', 'sans-serif'],
+            mono: ['SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+<!-- Google Font for Gujarati script and heavy typographic retail numerals -->
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Noto+Sans+Gujarati:wght@600;700;800&amp;family=Oswald:wght@700&amp;display=swap" rel="stylesheet"/>
+<style data-purpose="custom-layout">
+    /* Prevent bouncing and rubber-banding on iOS while keeping smooth scrolling */
+    html, body {
+      overscroll-behavior-y: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    
+    /* Native-like scrollbar hide for horizontal tabs */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+<style data-purpose="retail-sign-typography">
+    /* High contrast sign styles replicating the physical shelf talker / loose bin board */
+    .sign-price-font {
+      font-family: 'Anton', 'Oswald', sans-serif;
+      letter-spacing: -0.03em;
+      line-height: 0.85;
+    }
+    .sign-gujarati-font {
+      font-family: 'Noto Sans Gujarati', sans-serif;
+      letter-spacing: 0.01em;
+    }
+    .sign-english-font {
+      font-family: 'Oswald', sans-serif;
+      letter-spacing: 0.04em;
+    }
+  </style>
+</head>
+<body class="bg-brand-navy text-slate-100 min-h-screen flex justify-center selection:bg-brand-gold selection:text-brand-navy antialiased">
+<!-- Mobile Viewport Container (Standard iOS width ~390px-420px maximum) -->
+<div class="w-full max-w-md min-h-screen bg-brand-navy flex flex-col pb-28 relative shadow-2xl border-x border-brand-border/40">
+<!-- BEGIN: TopStatusBar -->
+<!-- Simulates native iOS status indicator strip -->
+<header class="pt-3 px-5 pb-2 flex items-center justify-between text-xs text-brand-muted border-b border-brand-border/40 bg-brand-navy/95 backdrop-blur sticky top-0 z-40">
+<div class="flex items-center space-x-2">
+<span class="font-bold text-white tracking-wider text-xs">AUREM ENGINE</span>
+<span class="text-[10px] bg-brand-card px-1.5 py-0.5 rounded text-slate-300 border border-brand-border">v4.8</span>
+</div>
+<div class="flex items-center space-x-2">
+<span class="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
+<span class="text-[11px] font-medium text-emerald-400">100% Offline Ready</span>
+</div>
+</header>
+<!-- END: TopStatusBar -->
+<!-- BEGIN: PrimaryHeaderSection -->
+<section class="px-4 pt-3 pb-2" data-purpose="header-section">
+<div class="flex items-center justify-between">
+<div>
+<span class="text-[10px] font-semibold text-brand-gold uppercase tracking-wider block">Non-Core Floor Walk</span>
+<h1 class="text-lg font-bold text-white tracking-tight leading-tight">Board &amp; Signage Suite</h1>
+</div>
+<div class="text-right">
+<span class="text-[11px] font-bold text-slate-200 bg-brand-surface border border-brand-border px-2.5 py-1 rounded-full shadow-sm">
+            1 / 1 A4 Ready
+          </span>
+</div>
+</div>
+<!-- Segmented Category Switcher (3-pill tabs) -->
+<nav aria-label="Tool mode selector" class="mt-3 grid grid-cols-3 gap-1 bg-brand-input p-1 rounded-xl border border-brand-border/70">
+<button class="py-1.5 text-xs font-semibold rounded-lg bg-brand-gold text-brand-navy shadow-sm transition-all text-center" type="button">
+          Loose Grocery
+        </button>
+<button class="py-1.5 text-xs font-semibold rounded-lg text-slate-400 hover:text-white transition-all text-center" type="button">
+          Round (15/A4)
+        </button>
+<button class="py-1.5 text-xs font-semibold rounded-lg text-slate-400 hover:text-white transition-all text-center" type="button">
+          Bulk Import
+        </button>
+</nav>
+</section>
+<!-- END: PrimaryHeaderSection -->
+<!-- BEGIN: MainContent -->
+<main class="px-4 space-y-4 mt-2">
+<!-- Dynamic Loose Grocery Generator Card -->
+<section class="bg-brand-surface border border-brand-border rounded-2xl p-4 shadow-lg" data-purpose="grocery-generator-card">
+<!-- Card Header & Master Status Strip -->
+<div class="flex items-start justify-between gap-2 border-b border-brand-border/70 pb-3">
+<div>
+<h2 class="text-sm font-bold uppercase tracking-wide text-white leading-tight">
+              Dynamic Loose Grocery<br/>Board Generator
+            </h2>
+<p class="text-[11px] text-brand-muted mt-1 leading-snug">
+              Search Machine Code or Bansal Code with instant print-accurate preview.
+            </p>
+</div>
+<span class="text-[10px] leading-tight font-medium text-amber-300 bg-brand-gold/10 border border-brand-gold/30 px-2 py-1 rounded text-right shrink-0">
+            Authoritative Master<br/><b>53 Items</b> Assigned
+          </span>
+</div>
+<!-- Search Controls -->
+<div class="mt-3.5 space-y-2">
+<label class="block text-[11px] font-semibold text-slate-300" for="sku-search-input">
+            Search Machine Code (01-53), Bansal CODE, or Name
+          </label>
+<div class="flex gap-2">
+<div class="relative flex-1">
+<input class="w-full bg-brand-input border border-brand-border rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-brand-gold focus:border-brand-gold transition-colors font-mono" id="sku-search-input" placeholder="Enter Machine Code e.g. 05" type="text" value="05"/>
+</div>
+<button class="px-4 py-2 bg-brand-gold hover:bg-brand-gold-hover text-brand-navy font-bold text-xs rounded-xl shadow transition-colors shrink-0 active:scale-95" type="button">
+              Find Product
+            </button>
+</div>
+</div>
+<!-- Select from list dropdown -->
+<div class="mt-3">
+<label class="block text-[11px] font-semibold text-slate-300 mb-1" for="assigned-loose-select">
+            Or Select from 53 Assigned Loose Products:
+          </label>
+<div class="relative">
+<select class="w-full appearance-none bg-brand-input border border-brand-border rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-brand-gold pr-8 truncate font-medium" id="assigned-loose-select">
+<option selected="">[05] WHEAT FLOUR (ઘઉં નો લોટ) — Bansal</option>
+<option>[01] BASMATI RICE REGULAR (ચોખા) — Bansal</option>
+<option>[02] TOOR DAL PREMIUM (તુવેર દાળ) — Bansal</option>
+<option>[03] SUGAR M-30 (ખાંડ) — Bansal</option>
+<option>[04] CHANA DAL (ચણા દાળ) — Bansal</option>
+</select>
+<div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-brand-muted">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M19 9l-7 7-7-7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</div>
+</div>
+</div>
+<!-- Parameter Fields 4-Grid -->
+<div class="grid grid-cols-2 gap-2.5 mt-3.5 pt-3 border-t border-brand-border/60">
+<!-- Machine Code Boxed -->
+<div>
+<label class="block text-[10px] font-bold text-brand-muted uppercase tracking-wider mb-1">Machine Code (Boxed)</label>
+<input class="w-full bg-brand-input border border-brand-border rounded-lg px-2.5 py-1.5 text-sm font-bold text-white text-center font-mono focus:border-brand-gold focus:outline-none" type="text" value="05"/>
+</div>
+<!-- Gujarati Name Line -->
+<div>
+<label class="block text-[10px] font-bold text-brand-muted uppercase tracking-wider mb-1">Gujarati Name Line</label>
+<input class="w-full bg-brand-input border border-brand-border rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white sign-gujarati-font focus:border-brand-gold focus:outline-none" type="text" value="ઘઉં નો લોટ"/>
+</div>
+<!-- Bansal CODE -->
+<div>
+<label class="block text-[10px] font-bold text-brand-muted uppercase tracking-wider mb-1">Bansal CODE</label>
+<input class="w-full bg-brand-input border border-brand-border rounded-lg px-2.5 py-1.5 text-xs text-slate-300 font-mono focus:border-brand-gold focus:outline-none" type="text" value="2019980"/>
+</div>
+<!-- English Bottom Name -->
+<div>
+<label class="block text-[10px] font-bold text-brand-muted uppercase tracking-wider mb-1">English Bottom Name</label>
+<input class="w-full bg-brand-input border border-brand-border rounded-lg px-2.5 py-1.5 text-xs font-bold uppercase text-slate-200 focus:border-brand-gold focus:outline-none" type="text" value="WHEAT FLOUR"/>
+</div>
+</div>
+<!-- Retail Price Input & Stock Sync -->
+<div class="mt-3 pt-3 border-t border-brand-border/60">
+<label class="block text-[11px] font-bold text-slate-200 mb-1">
+            Retail Selling Price ₹ (PER KG)
+          </label>
+<div class="flex items-center gap-2">
+<div class="relative flex-1">
+<span class="absolute left-3 inset-y-0 flex items-center text-brand-gold font-bold text-base">₹</span>
+<input class="w-full bg-brand-input border border-brand-gold/70 rounded-xl pl-7 pr-3 py-2 text-lg font-black text-white font-mono focus:outline-none focus:ring-1 focus:ring-brand-gold" type="text" value="32.50"/>
+</div>
+<button class="h-11 px-3.5 bg-brand-card hover:bg-brand-border text-slate-200 border border-brand-border rounded-xl text-center flex flex-col justify-center items-center active:scale-95 transition-all shrink-0" type="button">
+<span class="text-[10px] font-semibold uppercase leading-none tracking-tight">Stock</span>
+<span class="text-[11px] font-bold text-brand-gold leading-none mt-0.5">Price Sync</span>
+</button>
+</div>
+</div>
+</section>
+<!-- BEGIN: LiveSignboardPreview -->
+<!-- Visual facsimile of physical retail A4 board -->
+<section class="bg-brand-surface border border-brand-border rounded-2xl p-4 shadow-lg" data-purpose="retail-signboard-preview">
+<div class="flex items-center justify-between mb-2.5">
+<div class="flex items-center space-x-1.5">
+<span class="w-2 h-2 rounded-full bg-brand-gold"></span>
+<h3 class="text-xs font-bold text-white uppercase tracking-wider">1/1 A4 Sheet Preview</h3>
+</div>
+<span class="text-[10px] text-brand-muted bg-brand-input px-2 py-0.5 rounded border border-brand-border/60">
+            Sheet 1 of 1 · Machine Code 05 (WHEAT FLOUR)
+          </span>
+</div>
+<!-- Rendered Physical Style Shelf Signboard (Black & White high contrast sign) -->
+<div class="bg-neutral-900 p-2 sm:p-3 rounded-xl border border-neutral-700 shadow-inner">
+<div class="bg-white text-black p-3.5 rounded-md border-4 border-black relative select-none">
+<!-- Inner double stroke decorative border commonly used on price boards -->
+<div class="border-2 border-black p-2.5">
+<!-- Top Row: Price + Machine Code Header -->
+<div class="flex items-start justify-between">
+<!-- Huge Selling Price Display -->
+<div class="flex items-baseline leading-none pt-0.5">
+<span class="text-3xl sm:text-4xl font-black mr-1 sign-price-font">₹</span>
+<span class="text-6xl sm:text-7xl font-extrabold tracking-tight sign-price-font">32.50</span>
+</div>
+<!-- Right Corner: Machine Code Badge + Per KG Unit -->
+<div class="flex flex-col items-center">
+<!-- Machine Code Tag -->
+<div class="border-2 border-black px-1.5 py-0.5 text-center min-w-[70px]">
+<div class="text-[8px] font-extrabold uppercase leading-tight tracking-tighter border-b border-black pb-0.5">
+                      Machine Code
+                    </div>
+<div class="text-2xl font-black leading-none pt-0.5 font-mono">
+                      05
+                    </div>
+</div>
+<!-- PER KG Only Banner -->
+<div class="text-center mt-1">
+<span class="block text-[10px] font-black uppercase tracking-wider leading-none">PER KG</span>
+<span class="text-sm font-black italic tracking-tighter leading-tight font-serif">Only</span>
+</div>
+</div>
+</div>
+<!-- Product Name in Gujarati (Dominant Local Script) -->
+<div class="mt-2 pt-1 border-t-2 border-black text-center">
+<div class="text-2xl sm:text-3xl font-extrabold leading-none sign-gujarati-font py-0.5">
+                  ઘઉં નો લોટ
+                </div>
+</div>
+<!-- Product Name in English (Bold Heavy Slab) -->
+<div class="text-center border-t border-black/80 mt-1 pt-0.5">
+<div class="text-xl sm:text-2xl font-extrabold uppercase tracking-tight sign-english-font">
+                  WHEAT FLOUR
+                </div>
+</div>
+</div>
+</div>
+</div>
+<!-- Sheet Pagination Selector Strip -->
+<div class="flex items-center justify-between mt-3 text-xs">
+<button class="text-brand-muted hover:text-white px-2 py-1 flex items-center gap-1 font-medium transition-colors" type="button">
+<span>←</span> Previous Sheet
+          </button>
+<span class="font-mono text-xs font-bold text-brand-gold bg-brand-input px-3 py-0.5 rounded-full border border-brand-border">
+            1 / 1
+          </span>
+<button class="text-brand-muted hover:text-white px-2 py-1 flex items-center gap-1 font-medium transition-colors" type="button">
+            Next Sheet <span>→</span>
+</button>
+</div>
+</section>
+<!-- END: LiveSignboardPreview -->
+<!-- BEGIN: OperationalActionsSection -->
+<section class="space-y-2.5 pt-1" data-purpose="document-actions">
+<!-- Save Custom Override Button (Champagne Gold Primary) -->
+<button class="w-full py-3 px-4 bg-brand-gold hover:bg-brand-gold-hover active:scale-[0.99] text-brand-navy font-black text-sm rounded-xl flex items-center justify-center gap-2 shadow-md transition-all uppercase tracking-wide" type="button">
+<span>Save Custom Price Override</span>
+<svg class="w-4 h-4 stroke-[3]" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</button>
+<!-- Secondary Actions in Dark Navy Tone -->
+<div class="grid grid-cols-2 gap-2">
+<button class="py-2.5 px-3 bg-brand-surface hover:bg-brand-card active:scale-[0.98] border border-brand-border rounded-xl text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 transition-all shadow-sm" type="button">
+<span>Save 1/1 A4 PDF</span>
+<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M19 14l-7 7m0 0l-7-7m7 7V3" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</button>
+<button class="py-2.5 px-3 bg-brand-surface hover:bg-brand-card active:scale-[0.98] border border-brand-border rounded-xl text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 transition-all shadow-sm" type="button">
+<span>Print 1/1 Manually</span>
+<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+</button>
+</div>
+</section>
+<!-- END: OperationalActionsSection -->
+<!-- Mini Info Banner: Smart Board Engine integration -->
+<div class="bg-brand-surface/60 border border-brand-border/50 rounded-xl p-3 flex items-center justify-between text-[11px] text-brand-muted">
+<span>SMART BOARD REPLICA · Offline 4-Corner Warp</span>
+<span class="text-brand-gold font-semibold">HD Ready</span>
+</div>
+</main>
+<!-- END: MainContent -->
+<!-- BEGIN: DockedBottomActionBar -->
+<!-- Floating tactile bottom action bar -->
+<div class="fixed bottom-14 left-0 right-0 max-w-md mx-auto px-4 py-2 bg-brand-navy/90 backdrop-blur-md border-t border-brand-border/50 flex gap-2 z-30">
+<button class="w-1/3 py-2.5 px-2 bg-brand-surface border border-brand-border text-slate-300 font-bold text-xs rounded-xl hover:bg-brand-card transition-all truncate" type="button">
+        Queue for Print
+      </button>
+<button class="flex-1 py-2.5 px-3 bg-brand-gold hover:bg-brand-gold-hover text-brand-navy font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all truncate" type="button">
+<span>Next Non-Core SKU</span>
+<span>→</span>
+</button>
+</div>
+<!-- END: DockedBottomActionBar -->
+<!-- BEGIN: BottomNavigation -->
+<!-- Persistent 5-tab application navigation bar -->
+<nav aria-label="App Navigation" class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-brand-navy border-t border-brand-border px-3 py-1.5 flex items-center justify-around z-40 text-brand-muted">
+<!-- Home Tab -->
+<a class="flex flex-col items-center py-1 px-2 text-brand-muted hover:text-slate-200 transition-colors" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+<span class="text-[9px] mt-0.5">Home</span>
+</a>
+<!-- Walk Tab -->
+<a class="flex flex-col items-center py-1 px-2 text-brand-muted hover:text-slate-200 transition-colors" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+<span class="text-[9px] mt-0.5">Walk</span>
+</a>
+<!-- Boards Tab (Active) -->
+<a class="flex flex-col items-center py-1 px-2 text-brand-gold font-bold transition-colors" href="#">
+<div class="relative">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+<span class="w-1.5 h-1.5 rounded-full bg-brand-gold absolute -top-0.5 -right-0.5"></span>
+</div>
+<span class="text-[9px] mt-0.5">Boards</span>
+</a>
+<!-- Print Tab -->
+<a class="flex flex-col items-center py-1 px-2 text-brand-muted hover:text-slate-200 transition-colors" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+<span class="text-[9px] mt-0.5">Print</span>
+</a>
+<!-- More Tab -->
+<a class="flex flex-col items-center py-1 px-2 text-brand-muted hover:text-slate-200 transition-colors" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24"><path d="M4 6h16M4 12h16m-7 6h7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
+<span class="text-[9px] mt-0.5">More</span>
+</a>
+</nav>
+<!-- END: BottomNavigation -->
+</div>
+<!-- Client-side script handling basic UI feedback -->
+<script data-purpose="interaction-logic">
+    document.addEventListener('DOMContentLoaded', () => {
+      // Toggle / interactive response placeholder for retail quick-sync
+      const stockBtn = document.querySelector('[data-purpose="grocery-generator-card"] button');
+      if (stockBtn) {
+        stockBtn.addEventListener('click', () => {
+          // Visual feedback pulse
+          stockBtn.classList.add('ring-2', 'ring-brand-gold');
+          setTimeout(() => stockBtn.classList.remove('ring-2', 'ring-brand-gold'), 400);
+        });
+      }
+    });
+  </script>
+</body></html>
+
+<!-- Concept A: Signature — Home Dashboard -->

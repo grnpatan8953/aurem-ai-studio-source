@@ -1,0 +1,676 @@
+# AUREM ANDROID — MASTER UPGRADE SPECIFICATION
+
+## CRITICAL: UPGRADE THE EXISTING WORKING APP — DO NOT REBUILD IT
+
+You are working inside my existing, functional AUREM Android application.
+
+This is a real retail operations application, not a demonstration, template, or prototype. It already contains CORE and NON-CORE price-board workflows, REG-STAT imports, ITEM_EANS barcode mappings, floor walks, product editing, stock information, Mall Audit, PDF generation, and additional modules.
+
+The application must continue working exactly as it currently does while receiving the improvements described below.
+
+**Your job is to inspect and upgrade the existing project incrementally. Never replace it with a newly generated application.**
+
+### Absolute protection rules
+
+1. Preserve the current project's actual architecture, Android package ID, application identity, signing compatibility, stored data, and working features.
+2. Preserve all corrected product names, permanent Bansal CODE mappings, imported datasets, barcode aliases, saved floor walks, history, custom boards, and other durable data.
+3. Preserve the original R-Soft-style printed price-board artwork exactly. Do not redesign fonts, dimensions, numbers, borders, ribbons, or layouts.
+4. Preserve existing working PDF generation and printing behavior except for explicitly requested improvements.
+5. Never reset or recreate application storage as a shortcut.
+6. Never require uninstalling the existing installed Android application.
+7. Never modify the separate original Windows AUREM application.
+8. Do not silently substitute a web app, PWA, or completely new Jetpack Compose application for our existing Android project.
+9. If Google AI Studio cannot safely operate on the existing WebView/Kotlin architecture or preserve APK signing identity, clearly identify that limitation and stop rather than rebuilding.
+10. Work in independently testable stages. Never perform all changes in one large rewrite.
+
+---
+
+# STAGE 0 — INSPECT AND PROTECT THE WORKING BASELINE
+
+Before changing any files:
+
+- Inspect the actual project structure, application architecture, build configuration, Android Manifest, persistent storage, JavaScript bridge, HTML/CSS/JS modules, and PDF engine.
+- Identify all existing tabs, nested screens, buttons, data models, storage mechanisms, and working behaviors.
+- Identify the Android package ID and signing requirements for updating the existing installed APK.
+- Determine whether the current Google AI Studio project contains the complete Android wrapper or only the web UI.
+- Identify the current Google Sign-In implementation status.
+- Check how imported REG-STAT, ITEM_EANS, corrected names, and Mall Audit data survive app restarts.
+- Record the current PDF generation/save sequence and any known performance bottlenecks.
+- Preserve a recoverable baseline before editing.
+
+**If anything essential is missing, report it accurately. Do not invent source files, fake Android integration, simulated authentication, or pretend that a web preview proves an APK works.**
+
+Provide a concise baseline inspection report.
+
+---
+
+# STAGE 1 — GOOGLE SIGN-IN (IMPLEMENT THIS FIRST)
+
+Add real Google account sign-in to our existing AUREM Android application.
+
+### Authentication requirements
+
+- Support any valid Google account; do not create an employee-email allowlist.
+- Use Google's supported secure Android authentication approach, such as Credential Manager/Google Identity Services with Firebase Authentication where appropriate for the actual project.
+- Integrate with Google AI Studio's supported Firebase setup if it is compatible with our existing application.
+- Provide a simple Sign in with Google action.
+- Display the signed-in account's name, email address, and profile picture where available.
+- Remember authentication securely across normal app restarts.
+- Provide Sign Out and account-switching support.
+- Handle cancelled login, unavailable internet, expired sessions, authentication errors, and unsupported devices gracefully.
+- Never embed client secrets, service account credentials, private signing keys, or unrestricted Gemini API keys in the APK.
+- Identify any required Firebase project, OAuth configuration, package ID, SHA certificate fingerprints, consent setup, or provider configuration before attempting a real sign-in.
+
+### Most important rule: Login is optional
+
+All existing AUREM retail functions must work **offline and without Google Sign-In**, including:
+
+- CORE and NON-CORE.
+- Product search and scanning.
+- Floor walks.
+- Stock & Retail.
+- Mall Audit.
+- Imported files.
+- Saved product-name corrections.
+- Board generation.
+- PDF preview, saving, and manual printing.
+
+Sign Out must not delete local product data, floor walks, imported datasets, corrections, EAN aliases, or boards.
+
+Authentication must not be confused with authorization for billable AI services. Google Sign-In alone must not grant unlimited Gemini API usage.
+
+### Stage 1 acceptance checks
+
+- New Google account signs in successfully.
+- Existing Google account can sign in.
+- Session survives normal app restart.
+- Sign Out works.
+- User can continue offline without signing in.
+- Existing product records and corrected names remain unchanged.
+- Existing scanner, boards, imports, and PDF generation still work.
+- Existing app package and update compatibility are preserved.
+
+**Implement and verify Stage 1 first. Do not begin the later stages automatically.**
+
+---
+
+# STAGE 2 — FULL APPLICATION UI REDESIGN
+
+## APPROVED DESIGN: OPTION 1 — SIDE-BY-SIDE WORKSPACE
+
+Redesign the entire AUREM Android application using our previously approved compact Option 1 workspace layout.
+
+This design must be applied consistently to **every existing screen and nested module**, not just CORE.
+
+### Visual identity
+
+- Premium dark navy and gold aesthetic.
+- Modern, elegant, compact and smooth.
+- Dark theme as default.
+- Optional light-theme toggle, with locally remembered preference.
+- Consistent typography, cards, search fields, dividers, icons, and action controls.
+- Preserve the AUREM brand identity and emblem.
+- Display "curated by Mahir" subtly in the application UI only.
+- Never add branding to printed boards or PDFs.
+
+### Compact-screen philosophy
+
+- Prioritize useful information and frequently used actions above the fold.
+- Use responsive side-by-side panels and compact grouped rows.
+- Avoid huge stacked cards, redundant titles, excessive empty space, and repeated vertical scrolling.
+- Avoid endless horizontal scrolling.
+- Keep buttons comfortable to tap on real Android phones.
+- Use collapsible or vertically stacked layouts only when the screen is genuinely too narrow.
+- Never shrink form text into unreadable sizes merely to fit columns.
+
+### Scope
+
+Apply the design to:
+
+1. CORE floor walk, scan, boards and product editor.
+2. NON-CORE floor walk, scan, boards and product editor.
+3. IMPORT / UPLOAD and EAN library.
+4. STOCK & RETAIL.
+5. MALL AUDIT.
+6. HISTORY.
+7. Custom Board and Round Boards.
+8. Loose Grocery.
+9. Smart Replica.
+10. AI Board Studio when implemented.
+11. PDF preview, save and sharing.
+12. Settings and all other existing screens.
+
+### Preserve functionality
+
+This is a visual redesign, not permission to remove controls.
+
+Do not remove, rename, disable, merge, or relocate existing functionality in a way that changes what the user can accomplish.
+
+Separately approved functional changes below are permitted, but the visual redesign itself must preserve the existing application behavior.
+
+### CORE / NON-CORE scan layout
+
+Use the approved compact workspace arrangement:
+
+- Barcode or Bansal CODE input with Find and Scan immediately beside it.
+- Compact product identity and price information.
+- Quick Edit panel where appropriate.
+- Save & Scan Next and floor-walk controls easily accessible.
+- Current boards and quantities visible without unnecessary scrolling.
+
+### STOCK & RETAIL layout
+
+Use the approved hybrid design combining previous Options 7 and 10:
+
+- Compact horizontal product identity header.
+- Cost on the left, large prominent gold SP in the center, MRP on the right.
+- Opening and Closing quantities side by side.
+- Compact purchase date, supplier, and other existing details.
+- Search/scan controls remain available.
+- Preserve every current REG-STAT data field and calculation.
+- Do not introduce fake savings, discount, or financial values.
+
+---
+
+# STAGE 3 — HIGHEST PRIORITY PDF SAVE PERFORMANCE
+
+The current Android Save PDF process is slower than desired.
+
+Perform actual performance diagnosis and optimization.
+
+### Requirements
+
+- Measure the PDF process in stages: board preparation, rendering, image encoding if applicable, PDF assembly, and Android storage writing.
+- Identify the real bottleneck rather than guessing.
+- Optimize the bottleneck with minimal changes.
+- Preserve every PDF's visual appearance, board dimensions, fonts, proportions, page layout, artwork, price, orientation, and color separation.
+- Do not reduce PDF resolution or quality to create artificial speed improvements.
+- Do not change how offer values or board sizes are calculated.
+- Keep manual PDF saving and printing working.
+- Support user-visible saving to Downloads/AUREM or the currently approved Android destination.
+- Ensure the saved PDF can be reopened and read after app restart.
+- Provide clear success and failure feedback.
+
+Record before-and-after timing for representative one-page and multi-page outputs.
+
+Do not claim optimization unless measurements demonstrate improvement.
+
+---
+
+# STAGE 4 — WHATSAPP PDF SHARING
+
+In Android's PDF / Print Review screen, replace the obsolete action labeled **"PRINT — Open Windows dialog"** with **"Share on WhatsApp"**.
+
+Requirements:
+
+- Share the actual generated PDF as a file attachment.
+- Support WhatsApp and WhatsApp Business where installed.
+- Use Android's appropriate native share flow, content URI/FileProvider and read permissions.
+- Allow the user to select the chat and manually press Send.
+- Never automatically send messages.
+- Do not merely open WhatsApp without attaching the PDF.
+- Provide graceful fallback through Android sharing when WhatsApp is unavailable.
+- Keep Save PDF, board preview, color filters, and the working manual printing workflow unchanged.
+- Preserve compact mobile UI placement.
+
+---
+
+# STAGE 5 — FLOOR WALK HISTORY AND SESSION SAFETY
+
+Add or repair a top-level HISTORY tab positioned immediately beside MALL AUDIT.
+
+### Finish Floor Walk behavior
+
+For both CORE and NON-CORE:
+
+1. When the user selects Finish Floor Walk, save the complete active session into permanent local history.
+2. Record date and time, session identity, product selections, board sizes, selected print quantities, and other relevant data.
+3. Preserve the associated board preview or the information necessary to reproduce it reliably.
+4. Confirm the archive has been saved successfully.
+5. Only after successful archiving, clear the active floor-walk product list and board preview.
+6. If archiving fails, keep the active floor walk completely intact.
+
+### HISTORY screen
+
+- Show saved sessions in a compact, organized list.
+- Distinguish CORE and NON-CORE sessions.
+- Allow reopening a completed session.
+- Allow reviewing its saved boards and preview.
+- Allow saving or printing the boards again through the existing workflow.
+- Keep history across app restarts and in-place APK updates.
+
+### Clear Floor Walk
+
+Provide a clearly identifiable Clear Floor Walk action for the active session.
+
+It must not delete imported files, corrected names, saved custom boards, or completed history.
+
+Remove obsolete Android paired-PC controls that are no longer part of the approved Android workflow.
+
+---
+
+# STAGE 6 — SCANNER AND CAMERA INTERFACE
+
+## Single Scan button
+
+On both CORE and NON-CORE lookup screens:
+
+- Keep Barcode or Bansal CODE input.
+- Keep Find.
+- Put exactly one Scan button directly beside Find.
+- Remove the two oversized standalone scan buttons.
+
+On tapping Scan, show two camera modes:
+
+- Scan (Barcode)
+- Scan (Numbers)
+
+### Barcode mode
+
+- Preserve reliable barcode scanning.
+- Preserve full EAN digits, including leading zeros.
+- Resolve multiple EAN aliases to the same permanent Bansal CODE.
+- Never create duplicate products because the same product has multiple barcodes.
+
+### Numbers mode
+
+Preserve the existing experimental numeric recognition feature.
+
+- Recognize printed Bansal CODEs accurately.
+- Do not confuse unrelated price labels with product codes.
+- Require appropriate stability and user confirmation.
+- Preserve leading digits.
+- Never silently select an uncertain result.
+- Avoid premature alerts while the camera is still searching.
+
+### Compact confirmation overlay
+
+- Reduce excessive camera-preview height.
+- Minimize redundant explanatory text and padding.
+- Show the recognized number prominently.
+- Display Edit Number and Retake Scan side by side.
+- Keep Confirm permanently visible above bottom navigation.
+- Respect Android safe areas and keyboard visibility.
+- Avoid any need to scroll inside the recognition dialog.
+
+Investigate recognition speed using measured capture, processing and confirmation stages.
+
+**Advanced changes to OCR recognition algorithms remain on hold until additional approved references are available. Do not risk recognition accuracy merely to improve speed.**
+
+---
+
+# STAGE 7 — PERSISTENT REG-STAT AND ITEM_EANS IMPORTS
+
+This is a release-critical data reliability requirement.
+
+Every successfully imported dataset must remain durably available across:
+
+- App restarts and closes.
+- Navigation between screens.
+- Floor walks.
+- Regular imports of other files.
+- Normal app errors.
+- Safe in-place APK updates.
+
+### Import storage
+
+- Persist parsed data in durable app-private storage or a database.
+- Do not depend on temporary file-picker URIs or in-memory arrays.
+- Record dataset file name, import date/time, row count and current status.
+- Show meaningful dataset freshness information.
+- Do not expire datasets automatically.
+- Preserve the last good version when replacement import fails.
+- Do not overwrite unrelated datasets.
+- Do not delete verified product-name corrections during an import.
+
+REG-STAT and ITEM_EANS must remain separate import datasets.
+
+### Permanent product identity
+
+The permanent nine-digit Bansal CODE is the canonical product identity.
+
+Never use an EAN as a replacement for the permanent Bansal CODE.
+
+Preserve leading zeros in all product codes and EANs.
+
+### ITEM_EANS alias library
+
+- Support multiple EAN aliases for one permanent Bansal CODE.
+- Import the initial ITEM_EANS library once and retain it.
+- Later imports must merge new valid aliases rather than replace older mappings.
+- Deduplicate identical mappings.
+- Support manual Add EAN / Associate EAN to Bansal CODE.
+- Keep manually verified associations after future imports.
+- Support many thousands of products and EANs efficiently.
+- Provide export, backup and restore of the accumulated alias library.
+- Preserve the library across floor walks, restarts, and app updates.
+- Keep it device-local unless a future cloud synchronization feature is explicitly authorized.
+
+### Conflict handling — important real examples
+
+Our source files previously contained these cases:
+
+**Conflict A**
+
+EAN `8901058000979` appeared for:
+
+- `002932762` — MAGGI RICH TOM. KETCHUP, 960 g
+- `002001707` — MAGGI RICH TOMATO KETCHUP BOTTLE, 480 g
+
+**Conflict B**
+
+The EAN field for Bansal CODE `002914777` contained `002917711`, which is itself the permanent Bansal CODE of another NIVEA product.
+
+These are test cases, not authorizations to choose a winner.
+
+### Required behavior
+
+- Import all unambiguous, valid mappings.
+- Quarantine conflicting assignments.
+- Present conflicts in a clear review queue.
+- Never guess which product owns a disputed EAN.
+- Never let an EAN alias override another product's canonical Bansal CODE.
+- Allow the user to resolve and save a confirmed association.
+- Preserve all previously trusted associations unless an explicitly reviewed correction changes them.
+- Do not reject an entire otherwise-valid import because of a few conflicting rows.
+- Never remove legitimate products simply because a barcode conflict exists.
+
+The current corrected ITEM_EANS import is working. Preserve that functionality.
+
+---
+
+# STAGE 8 — DATA SAFETY AND CORRECTED PRODUCT NAMES
+
+Persist all manually corrected product names, grammage, PCS counts, undergarment sizes, and other permanent user corrections by canonical Bansal CODE.
+
+Rules:
+
+- Imports must not silently overwrite verified corrections.
+- Floor Walk completion must not delete corrections.
+- Sign In or Sign Out must not delete corrections.
+- Regular REG-STAT updates must refresh relevant stock/pricing data without destroying manual corrections.
+- Use non-destructive database migrations.
+- Preserve data on in-place APK updates.
+- Back up critical local data before risky migrations.
+- Detect migration failure and provide recovery rather than silently initializing empty storage.
+- Do not change Android application ID or signing compatibility.
+
+Intentional uninstall and explicit app-data clearing are outside the guarantee. Normal application operations must never cause silent loss of saved business data.
+
+Provide appropriate user-accessible backup and restore capabilities.
+
+---
+
+# STAGE 9 — CORE AND NON-CORE PRODUCT RULES
+
+## Product classification
+
+In REG-STAT:
+
+- MAIN CODE normalized to exactly `NON CORE` means NON-CORE.
+- Every other MAIN CODE value means CORE.
+
+When scanning or searching in the wrong section:
+
+- Show a clear classification error.
+- Do not add the product.
+- Do not generate its board.
+
+## Board search and editing
+
+In both CORE and NON-CORE product editors:
+
+- Support lookup by permanent Bansal CODE.
+- Support lookup by product name.
+- Allow editing the appropriate existing product details.
+- Retain corrections under the permanent code.
+
+## Floor-walk quantity
+
+- One unique board entry per permanent Bansal CODE.
+- Allow the user to choose the board's physical size.
+- Allow multiple requested physical print copies.
+- Never duplicate a product record solely because multiple boards are needed.
+
+## CORE price-board behavior
+
+Preserve established offer calculations and artwork.
+
+Specific rules include:
+
+- Exact-half MRP/SP triggers BUY 1 GET 1, including decimal values.
+- Exact-third MRP/SP triggers BUY 1 GET 2 and takes the established offer precedence.
+- Only the approved BUY 1 GET 1 and BUY 1 GET 2 variants are supported.
+- Use the appropriate PER PCS formatting only for buy/get board variants.
+- For applicable multipack goods such as pads and diapers use PER NOS, not PER PCS.
+- Calculate total pack contents before determining PER KG or PER LTR eligibility.
+- Show PER KG / PER LTR when total combined quantity is at least 2 kg or 2 litres, including fractional totals.
+- Calculate per-unit prices accurately and truncate to at most two decimals without rounding upward.
+- Preserve established Permanent and Focus precedence.
+- For small Permanent discounts of ₹1–₹3, use ONLY rather than % OFF.
+- Preserve the established behavior when SP exceeds MRP or MRP is missing: require manual validation/correction rather than inventing an offer.
+
+Never change the exact original board typography, giant prices, ₹ symbol, offer labels, ribbon designs, spacing, or physical sizes.
+
+## NON-CORE undergarments
+
+For applicable products, support two separate persistent fields:
+
+- Number of PCS.
+- Garment size, including unit.
+
+Compose the display line in the original approved style, for example:
+
+`(2 PCS SET) (90 CM)`
+
+Keep the PCS count and size together beneath the product name.
+
+For products that only need PCS, do not force a garment size.
+
+Do not force grammage on undergarments.
+
+---
+
+# STAGE 10 — PDF BOARD ARRANGEMENT
+
+Preserve Standard Mode.
+
+Add or retain optional Page Saver Mode only where it has been approved.
+
+### Page Saver requirements
+
+- Arrange different board sizes on A4 pages when they physically fit.
+- Never shrink, crop, overlap, rescale or unpredictably rotate boards to save space.
+- Preserve the exact requested physical board size and print-copy count.
+- Respect real printable margins.
+- Put overflow on additional sheets.
+- Provide per-page preview.
+- Keep Focus products on yellow-paper pages.
+- Keep all non-Focus products on white-paper pages, including Permanent non-Focus items.
+- If a product is both Focus and Permanent, it belongs to yellow paper.
+- Preserve manual print initiation; never print automatically.
+
+Remove the obsolete DESIGN TEST ONLY watermark if it still exists anywhere, without changing any artwork.
+
+---
+
+# STAGE 11 — NON-CORE CUSTOM BOARDS
+
+## Round Boards
+
+Preserve the existing approved oval board appearance exactly.
+
+Provide the simple approved interface:
+
+- Price (₹)
+- Number of boards
+- Add action
+
+Allow multiple price/quantity rows.
+
+- Display the correct total.
+- Arrange exactly 15 oval board positions per A4 page.
+- Print only the requested boards.
+- Never invent filler boards.
+- Preserve approved fonts, oval outline, ONLY label, price typography and layout.
+- Fix the known ₹75 numeral-spacing collision surgically without changing other prices or board appearance.
+- Keep PDF download and manual printing working.
+
+## Loose Grocery
+
+- Accept Bansal CODE, machine code or product-name lookup.
+- Use the imported REG-STAT record to identify the product.
+- Match the correct approved Loose Grocery WordArt-style master design.
+- If multiple designs match, show candidates for confirmation.
+- Save the confirmed master-design mapping permanently by Bansal CODE.
+- Allow a custom selling price.
+- Remember the last custom price per Bansal CODE.
+- Preserve print history.
+- Generate only the requested printable board rather than the entire reference catalog.
+- Support applicable new Loose Grocery products beyond the original reference catalog.
+- Do not flatten editable WordArt and misrepresent it as editable artwork.
+- Preserve approved text geometry, orientation and visual styling.
+
+## Smart Replica
+
+- Accept a photograph of an existing price board.
+- Automatically identify and crop the actual board, excluding cardboard and surrounding objects.
+- Avoid forcing manual corner selection for the normal workflow.
+- Detect real portrait or landscape board orientation.
+- Reconstruct the board appropriately instead of merely rotating the A4 page.
+- Provide clear before/after preview.
+- Where text is uncertain, ask for verification rather than inventing it.
+- Do not replace original source images without permission.
+
+These advanced features may require additional image processing or AI services. Identify technical feasibility and service costs before implementing any billable integration.
+
+---
+
+# STAGE 12 — STOCK & RETAIL AND MALL AUDIT
+
+## Stock & Retail
+
+Retain all existing real REG-STAT fields:
+
+- Permanent Bansal CODE.
+- Product identity.
+- SP, MRP and cost.
+- Opening and closing quantities.
+- Relevant purchase and sales values.
+- Last purchase and supplier information.
+- Existing search and scan behavior.
+- Other already-present information and calculations.
+
+Only modernize the visual layout as specified in Stage 2.
+
+Never invent financial figures or remove important stock fields.
+
+## Mall Audit
+
+- Preserve rack/category and product verification workflows.
+- Support existing search and barcode scan actions.
+- Persist confirmed rack/category information by permanent Bansal CODE.
+- Preserve verification progress across normal restarts.
+- Support multi-rack workflows without destroying previously saved information.
+- Use the approved compact side-by-side mobile layout.
+
+---
+
+# STAGE 13 — AI BOARD STUDIO
+
+This stage must come **after Google Sign-In is working and independently verified**.
+
+Add or improve an AI Board Studio that fits naturally inside AUREM.
+
+### Intended workflow
+
+- Allow image/reference upload.
+- Allow an optional product or offer description.
+- Support creation or improvement of custom promotional-board artwork.
+- Allow the user to review generated artwork before importing.
+- Import approved artwork into AUREM as a local saved project.
+- Provide the choice to leave the artwork unchanged or add editable product-name and price overlays.
+- Preserve the imported original image.
+- Support reopening and editing saved projects.
+
+### AI integration safeguards
+
+- Prefer an optional Gemini/ChatGPT browser-companion workflow when no reliable free native API service is available.
+- Do not pretend an external browser interaction is a fully integrated native AI API.
+- Google Sign-In must not automatically be treated as permission for paid AI calls.
+- If direct Gemini integration is selected later, use secure supported Android authentication/API protections such as Firebase AI Logic and App Check where appropriate.
+- Never embed unrestricted provider API keys in the APK.
+- Explain any usage limits, quota or billing dependency before enabling it.
+- Never add a paid dependency without approval.
+
+Keep AI Board Studio separated from the protected original CORE/NON-CORE printed-board generator.
+
+---
+
+# STAGE 14 — FUTURE CROSS-DEVICE REQUIREMENTS
+
+AUREM is intended to support both Android and Windows with full functional parity over time.
+
+However:
+
+- The current upgrade target is the working Android project.
+- Do not edit the original working Windows project.
+- Do not reintroduce obsolete Android PC-pairing requirements.
+- Do not force cloud synchronization of every local record.
+
+Any future cloud synchronization must be narrowly scoped to user-approved data, such as verified corrected names/grammage, PCS and garment-size details, and Mall Audit rack/category information.
+
+Floor-walk sessions, saved/custom boards, Loose Grocery mappings, AI projects, restored replica artwork, and print history remain local-only unless separately authorized.
+
+REG-STAT and ITEM_EANS imports remain independent per device.
+
+---
+
+# IMPLEMENTATION ORDER AND RELEASE STRATEGY
+
+Use the stages above as a **complete master requirements specification**, but do not attempt to implement the entire project in one pass.
+
+Prioritize:
+
+1. Baseline audit and data protection.
+2. Google Sign-In.
+3. Full app-wide Option 1 compact UI.
+4. Measured PDF saving performance improvements.
+5. WhatsApp PDF attachment sharing.
+6. Floor Walk History reliability.
+7. Scanner UI and approved performance improvements.
+8. Persistent imports, EAN aliases, conflicts and correction safety.
+9. Remaining approved board-editor/custom-board improvements.
+10. AI Board Studio after authentication and infrastructure are proven.
+
+Data-loss prevention is a release blocker throughout all stages.
+
+### Verification requirements for every stage
+
+For each independently completed stage:
+
+- Show the files actually changed.
+- Explain exactly what changed and what remained untouched.
+- Compile/build when supported.
+- Report actual build errors honestly.
+- Run relevant automated tests where possible.
+- Test affected workflows and regression cases.
+- Show realistic app previews/screenshots when supported.
+- Identify features that cannot be verified in AI Studio's emulator.
+- Distinguish simulated success from tested native Android functionality.
+- Verify compatibility with existing app storage and Android signing before recommending installation.
+- Never claim APK upgrade compatibility solely because a build succeeds.
+- Never ask the user to uninstall AUREM to make an incompatible build install.
+- Never modify unrelated modules to solve a focused issue.
+
+### Your immediate task
+
+**First inspect the complete existing AUREM application and report architecture, data persistence, Android package/signing compatibility, and Google Sign-In integration feasibility.**
+
+Then implement **Stage 1 — Google Sign-In only**, provided it can be integrated safely into this same existing Android application.
+
+Do not execute later stages until the current stage is verified and the user approves moving forward.
+
+We want a reliable production-quality AUREM upgrade—not a visually similar replacement app.
+
+**Preserve the existing working AUREM above everything else.**

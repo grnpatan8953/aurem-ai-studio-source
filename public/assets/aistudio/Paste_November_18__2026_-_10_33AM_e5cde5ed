@@ -1,0 +1,992 @@
+
+PROJECT: AUREM ANDROID
+TASK: IMPLEMENT APPROVED FEATURES WITHOUT BREAKING EXISTING FUNCTIONALITY
+
+CRITICAL INSTRUCTIONS — READ COMPLETELY BEFORE MAKING ANY CHANGES
+
+You are working inside an existing, restored, functional Android application called AUREM.
+
+THIS IS NOT A NEW APP DEVELOPMENT TASK.
+
+DO NOT RECREATE, REDESIGN, REWRITE, REPLACE, OR GENERATE A SIMILAR APPLICATION.
+
+You must modify the EXISTING AUREM source code directly.
+
+The existing project uses:
+- Kotlin Android application
+- XML Android layout
+- WebView-based interface
+- JavaScript modules
+- IndexedDB offline persistence
+- Native Android scanner/OCR bridge
+- Existing PDF, printing, and file handling
+- Existing Google Sign-In integration
+- Existing AI Creative Studio integration
+
+The current source contains these important modules:
+
+app/src/main/assets/app.js
+app/src/main/assets/core.js
+app/src/main/assets/noncore.js
+app/src/main/assets/verified.js
+app/src/main/assets/inventory.js
+app/src/main/assets/notebook_boards.js
+app/src/main/assets/xlsx.js
+app/src/main/assets/migration.js
+app/src/main/assets/index.html
+app/src/main/assets/style.css
+
+Other existing modules must remain available.
+
+ABSOLUTE RULE:
+
+DO NOT CHANGE ANY WORKING FEATURE UNLESS A SPECIFIC CHANGE IS REQUESTED BELOW.
+
+Preserve:
+1. Existing AUREM interface and navigation.
+2. Existing CORE board designs.
+3. Existing NON-CORE board designs.
+4. All existing board sizes.
+5. Existing pricing calculations.
+6. MRP, retail SP, discount, and offer calculations.
+7. B1G1 and B1G2 board formatting.
+8. Original R-Soft and Mahir board styles.
+9. White and Yellow paper selection.
+10. Standard and Page Saver PDF layouts.
+11. PDF downloading, printing, and sharing.
+12. Google Login and its existing configuration.
+13. AI Creative Studio and Cloudflare connections.
+14. Stock tab.
+15. Mall Audit tab.
+16. Notebook Boards.
+17. Loose Grocery.
+18. Smart Replica.
+19. Round Boards.
+20. All existing Custom Board features.
+21. Existing floor-walk history.
+22. Existing imported datasets.
+23. Existing EAN Library and barcode mappings.
+24. Existing automatic CAPITAL LETTER functionality.
+25. Existing local data and backups.
+
+IMPORTANT EXISTING BUG FIX:
+
+The restored application includes four necessary optional event-listener checks in noncore.js:
+
+nLooseFind
+nLooseBackup
+nLooseRestore
+nLoosePrint
+
+These are now safely guarded using optional chaining.
+
+DO NOT REMOVE OR REVERT THESE FIXES.
+
+Removing these protections previously caused the Stock tab, Mall Audit tab, and several Custom Board modules to fail.
+
+Do not alter the Android application ID, namespace, signing configuration, Google credentials, OAuth configuration, or AI service endpoints.
+
+Do not change the existing Kotlin bridge unless absolutely required for an approved feature.
+
+BEFORE IMPLEMENTATION:
+
+1. Inspect the existing application.
+2. Identify current implementations before adding code.
+3. Create a recoverable checkpoint or backup.
+4. Preserve the existing architecture.
+5. Make small, targeted changes.
+6. Never clear or reset existing user data.
+7. Never modify pricing logic to implement unrelated features.
+8. Do not remove any existing button, tab, or feature.
+9. Do not introduce duplicate DOM IDs or conflicting event handlers.
+10. Do not introduce new external services or unnecessary dependencies.
+
+IMPLEMENT ALL APPROVED REQUIREMENTS BELOW.
+
+==================================================
+FEATURE 1 — BANSAL BARCODE RECOGNITION
+==================================================
+
+PROBLEM:
+
+Bansal product barcodes sometimes contain additional digits representing the selling price.
+
+Example 1:
+
+Permanent Bansal CODE:
+013014301
+
+Barcode printed on the product:
+0130143010024900
+
+Selling price encoded in barcode:
+249
+
+AUREM must identify the product using:
+013014301
+
+Example 2:
+
+Permanent Bansal CODE:
+013014301
+
+Printed barcode:
+0130143010009900
+
+AUREM must identify:
+013014301
+
+REQUIREMENTS:
+
+1. Detect the known 16-digit Bansal barcode format.
+2. Extract the first nine digits for Bansal CODE lookup.
+3. Preserve leading zeros.
+4. Verify that the extracted Bansal CODE exists in the imported product database.
+5. Preserve existing exact barcode and EAN alias matching.
+6. Do not truncate ordinary EAN-13, UPC, or other non-Bansal barcodes.
+7. If the barcode cannot safely be identified as a Bansal code, preserve the existing unresolved-barcode behavior.
+8. Never guess an unknown product.
+9. Never derive the product's current selling price from the extra barcode digits.
+
+The authoritative MRP and SP must continue coming from the current imported REG-STAT dataset.
+
+IMPLEMENT ACROSS APPLICABLE PRODUCT LOOKUPS:
+
+- CORE Floor Walk
+- NON-CORE Floor Walk
+- Stock
+- Mall Audit
+- Notebook product lookup
+- Other existing product-scanning entry points
+
+Prefer improving the existing centralized barcode resolution logic in core.js rather than introducing separate inconsistent scanners.
+
+The current application has a shared scanner and resolveCode() logic. Inspect these before modification.
+
+Ensure camera scanning, manual entry, and OCR confirmation use compatible product-resolution behavior.
+
+Do not alter raw barcode values when the user is explicitly adding an EAN Library alias.
+
+TEST CASES:
+
+0130143010024900 → 013014301
+0130143010009900 → 013014301
+
+Both must resolve to the same product when that Bansal CODE exists.
+
+Normal EAN-13 scanning must continue working.
+
+==================================================
+FEATURE 2 — FIX SPACEBAR PRODUCT-NAME GLITCH
+==================================================
+
+PROBLEM:
+
+Sometimes, while entering or editing a product name, pressing the Space key makes the text disappear or reset.
+
+EXAMPLE:
+
+User types:
+AMUL GOLD
+
+User presses Space and continues:
+AMUL GOLD MILK
+
+EXPECTED:
+
+The full text must remain visible.
+
+REQUIREMENTS:
+
+1. Investigate the existing input event handlers.
+2. Identify what causes the input value to disappear or reset.
+3. Correct the actual problem.
+4. Preserve cursor position.
+5. Preserve ordinary spacing.
+6. Preserve existing automatic uppercase conversion.
+7. Do not reset the field during normal typing.
+8. Do not prematurely replace user input with saved database values.
+9. Do not save incomplete text as a permanent product preference.
+10. Ensure re-rendering does not destroy an unfinished edit.
+
+Test relevant editable fields in:
+- CORE
+- NON-CORE
+- Mall Audit
+- Board Editor
+- Custom Boards where applicable
+
+Do not rewrite the uppercase feature. It is already working.
+
+==================================================
+FEATURE 3 — PERMANENT PRODUCT PREFERENCE MEMORY
+==================================================
+
+AUREM already has a verified product register using IndexedDB.
+
+Inspect:
+verified.js
+app.js
+noncore.js
+
+Existing database:
+AUREM_Offline_Data
+
+Existing product register:
+auremVerifiedProductsV7
+
+EXTEND THE EXISTING IMPLEMENTATION.
+
+Do not create a separate competing database unnecessarily.
+
+Every remembered preference must belong to the correct permanent nine-digit Bansal CODE.
+
+IMPORTANT RULE:
+
+Permanent preferences are updated only after the user explicitly saves the board or product details.
+
+Temporary typing must not overwrite permanent preferences.
+
+-------------------------
+A. CORE PRODUCT MEMORY
+-------------------------
+
+Remember:
+
+1. User-corrected product name.
+2. Last SAVED board size.
+
+EXAMPLE:
+
+Product:
+012345678
+
+User saves:
+Name = AMUL GOLD MILK 500 ML
+Board size = 1/4
+
+Next time the product is scanned, including during a new floor walk:
+
+Name defaults to:
+AMUL GOLD MILK 500 ML
+
+Board size defaults to:
+1/4
+
+The user can still change both.
+
+If the user saves a new board size, that becomes the remembered size.
+
+IMPORTANT:
+
+Currently, CORE may store a verified size but its initialChoice() logic does not consistently use the saved size.
+
+Inspect and correct that behavior.
+
+Ensure all existing CORE board-save entry points consistently update the verified size, including the main editor and the existing quick editor.
+
+For products without saved preferences, retain AUREM's existing default board-size rules.
+
+DO NOT REMEMBER PHYSICAL COPY COUNT AS A PERMANENT PRODUCT PREFERENCE.
+
+Physical copies must remain editable for the current board.
+
+DO NOT persist temporary MRP or SP overrides as permanent preferences.
+
+-------------------------
+B. NON-CORE PRODUCT MEMORY
+-------------------------
+
+Remember these product-specific preferences:
+
+1. Corrected product name.
+2. Last SAVED board size.
+3. Last SAVED board header.
+4. PCS SET enabled/disabled.
+5. PCS SET value.
+6. Undergarment size option and value.
+7. Home/doormat size option and value.
+8. Warranty enabled/disabled.
+9. Warranty duration.
+10. Warranty unit and corresponding display text.
+11. Other existing relevant product-specific board-detail preferences, provided they are explicitly saved and do not represent temporary prices or physical copy counts.
+
+NON-CORE HEADER OPTIONS:
+
+A. FINAL PRICE ON THE PRODUCT
+B. MRP / SAVE
+
+Remember the selected header separately for each product.
+
+EXAMPLE:
+
+Product:
+013014301
+
+Saved settings:
+Name = MENS COTTON SHIRT
+Board size = 1/4
+Header = MRP / SAVE
+PCS SET = 2 PCS
+Warranty = 1 YEAR WARRANTY
+
+Next scan must restore these defaults.
+
+The user can still modify anything.
+
+If the header changes to FINAL PRICE ON THE PRODUCT and the board is saved, remember the new header.
+
+TECHNICAL NOTE:
+
+The existing NON-CORE editor uses the values:
+final
+save
+
+Use a separate, clearly named verified preference field for the saved NON-CORE header.
+
+Do not confuse the board-header value with the product's CORE/NON-CORE classification.
+
+IMPORTANT:
+
+DO NOT permanently remember physical copy counts.
+
+For a new product selection in a new floor walk, use the normal existing default copy count.
+
+The user must still be able to select and print multiple physical copies for the active board.
+
+DO NOT permanently save manual selling-price or MRP corrections as product defaults.
+
+Current stock prices must remain authoritative.
+
+==================================================
+FEATURE 4 — RELIABLE PERSISTENCE AFTER RESTART
+==================================================
+
+PROBLEM:
+
+AUREM sometimes forgets previously saved names and settings after the app closes.
+
+THIS MUST BE FIXED.
+
+REQUIREMENTS:
+
+1. Inspect existing IndexedDB save/load operations.
+2. Inspect verified product loading during startup.
+3. Inspect CORE and NON-CORE state initialization.
+4. Inspect interactions between the session database and verified product records.
+5. Inspect possible save/load timing issues.
+6. Ensure completed database writes are awaited where necessary.
+7. Prevent failed loading from silently overwriting saved data with empty values.
+8. Display meaningful errors if offline storage fails.
+9. Ensure existing audit locations and saved product names are not lost.
+10. Keep the existing database and preserve existing records.
+
+AFTER EXPLICIT SAVE:
+
+The saved product preferences must survive:
+- Closing AUREM.
+- Reopening AUREM.
+- Android force-stop followed by reopening.
+- Phone restart.
+- Starting a new floor walk.
+- Importing a new REG-STAT dataset, provided the Bansal CODE still matches.
+- Normal compatible app updates that preserve the same app identity and data storage.
+
+Do not promise that clearing Android app data or uninstalling the app will retain local records.
+
+That is handled through the export/import feature.
+
+IMPORTANT:
+
+Never clear IndexedDB during normal startup.
+
+Never use destructive database migration or automatic reset as a shortcut.
+
+==================================================
+FEATURE 5 — EXPORT/IMPORT REMEMBERED PRODUCT DATA
+==================================================
+
+Create a portable backup feature specifically for permanent remembered product preferences.
+
+This is separate from:
+- Floor Walk History
+- Stock dataset imports
+- Mall Audit backup
+- Full AUREM migration backup
+
+Add clear options such as:
+
+EXPORT REMEMBERED PRODUCT DATA
+
+IMPORT REMEMBERED PRODUCT DATA
+
+EXPORT FORMAT:
+
+Use a portable, versioned JSON file.
+
+Example filename:
+
+AUREM_PRODUCT_MEMORY_BACKUP_2026-11-18.json
+
+Include:
+- Format identifier
+- Version
+- Export date
+- Product records indexed by Bansal CODE
+- Approved remembered fields
+- Enough metadata to validate imports
+
+Do not export passwords, tokens, Google credentials, or service secrets.
+
+Do not include obsolete MRP/SP values as remembered product preferences.
+
+IMPORT RULE — USER CONFIRMED:
+
+Imported preferences OVERRIDE existing preferences for matching Bansal CODEs.
+
+Products not present in the imported file must remain untouched.
+
+EXAMPLE:
+
+Phone A:
+013014301
+Name = MENS COTTON SHIRT
+Size = 1/4
+
+Phone B:
+013014301
+Name = SHIRT
+Size = 1/8
+
+After importing Phone A's file into Phone B:
+
+013014301
+Name = MENS COTTON SHIRT
+Size = 1/4
+
+Unrelated saved products on Phone B remain unchanged.
+
+SECURITY AND DATA SAFETY:
+
+1. Validate the backup version and structure.
+2. Validate nine-digit product identifiers.
+3. Validate board sizes and header values.
+4. Reject malformed or incompatible files.
+5. Show the number of products that will be imported.
+6. Ask for confirmation before overwriting preferences.
+7. Create or offer a backup of existing preferences before import.
+8. Never erase unrelated records.
+9. Preserve Mall Audit locations, stock datasets, and floor-walk history.
+10. Preserve leading zeros in Bansal CODEs.
+11. Report import success or failure accurately.
+
+Use the existing product register where practical.
+
+Avoid replacing entire verified records when only product preference fields should be updated.
+
+==================================================
+FEATURE 6 — BOARD EDITOR ACCESS IN FLOOR WALK
+==================================================
+
+GOAL:
+
+After scanning a product, the user must be able to edit its board directly from FLOOR WALK.
+
+CORE:
+
+The existing CORE Floor Walk already has a board-details editor.
+
+Preserve this functionality.
+
+Ensure it provides the approved name and board-size controls.
+
+NON-CORE:
+
+The current NON-CORE Floor Walk has a quick editor, while the complete board editor is under NON-CORE Boards.
+
+Make the existing complete editing functionality accessible directly from the NON-CORE Floor Walk screen after scanning a product.
+
+The user should be able to modify:
+
+- Product name
+- Board size
+- Board header
+- PCS SET
+- Applicable garment/home-size details
+- Warranty
+- Other existing editing controls as appropriate
+
+Reuse the existing editor logic.
+
+DO NOT create a second independent board engine.
+
+DO NOT duplicate element IDs.
+
+DO NOT remove the editor from the existing Boards subtab.
+
+The existing Boards subtab must continue working.
+
+Keep all existing save, preview, print, PDF, and sharing functionality.
+
+After saving, the updated board must appear correctly in the existing board list and preview.
+
+==================================================
+FEATURE 7 — MALL AUDIT EXCEL EXPORT AND IMPORT
+==================================================
+
+CURRENT BEHAVIOR:
+
+Mall Audit has a working JSON backup and restore system.
+
+PRESERVE IT COMPLETELY.
+
+NEW REQUIREMENT:
+
+Add genuine Microsoft Excel .xlsx export and import.
+
+Add controls such as:
+
+EXPORT AUDIT TO EXCEL
+
+IMPORT AUDIT FROM EXCEL
+
+The Excel file must be readable and editable in Microsoft Excel.
+
+The file must also be importable back into AUREM.
+
+PRESERVE THE COMPLETE AUDIT DATA MODEL.
+
+The existing system allows a product to have multiple rack locations.
+
+Do not flatten the data in a way that loses those relationships.
+
+RECOMMENDED WORKBOOK STRUCTURE:
+
+Worksheet 1:
+AUDIT PRODUCTS
+
+Columns covering applicable stored product/audit information, including:
+- Bansal CODE
+- Corrected product name
+- CORE / NON-CORE classification
+- Other necessary editable audit product fields
+
+Worksheet 2:
+PRODUCT LOCATIONS
+
+Columns:
+- Bansal CODE
+- Rack
+- Category / Section
+
+Allow repeated Bansal CODE rows for multiple locations.
+
+Worksheet 3:
+RACKS AND CATEGORIES
+
+Preserve the saved rack and category lists.
+
+Include version information and other validation metadata where appropriate.
+
+IMPORTANT:
+
+The workbook must be capable of restoring the audit information represented by the export.
+
+Leading zeros must be preserved.
+
+Example:
+013014301
+
+Must remain:
+013014301
+
+Never:
+13014301
+
+Use text-formatted identifiers in Excel.
+
+IMPORT REQUIREMENTS:
+
+1. Read and validate workbook structure.
+2. Reject unsupported or malformed workbooks.
+3. Validate product codes.
+4. Validate racks and categories.
+5. Preserve multiple locations.
+6. Confirm before applying updates.
+7. Show an import summary.
+8. Preserve unrelated existing data.
+9. Apply the supported audit restore semantics safely.
+10. Avoid partially corrupting the database if validation fails.
+
+Inspect the existing xlsx.js module.
+
+It currently supports reading XLSX files.
+
+Reuse existing parsing where practical.
+
+Add minimal offline-capable XLSX writing functionality if needed.
+
+Do not use a CDN or require internet access.
+
+DO NOT REMOVE OR REPLACE:
+
+Download Audit Backup
+Restore Audit Backup
+
+The existing JSON-based backup must remain available.
+
+==================================================
+FEATURE 8 — NOTEBOOK BOARD OVERLAP
+==================================================
+
+IMPORTANT CORRECTION FROM USER:
+
+The main reported overlap is associated with the YOUVA BRAND lettering.
+
+DO NOT assume the notebook's center product name is the main problem.
+
+Inspect:
+notebook_boards.js
+
+Focus on the brand rendering area, especially YOUVA.
+
+REQUIREMENTS:
+
+1. Inspect brand position and font measurements.
+2. Identify overlap with nearby content or board boundaries.
+3. Fix only the necessary brand layout calculations.
+4. Keep YOUVA clearly visible and bold.
+5. Preserve the existing notebook design.
+6. Preserve the center product name positioning unless an actual overlap is confirmed.
+7. Preserve notebook size/page information.
+8. Preserve 1 PCS, 3 PCS, 6 PCS, and 12 PCS pricing.
+9. Preserve all existing mathematical calculations.
+10. Preserve original board dimensions and aspect ratio.
+
+Test different notebook names, brands, and supported board sizes.
+
+Verify both live previews and exported/printed PDFs.
+
+Do not redesign Notebook Boards.
+
+==================================================
+FEATURE 9 — WARRANTY AT TOP WITHOUT OVERLAP
+==================================================
+
+The current NON-CORE code already attempts to place warranty text at the top of the board.
+
+PRESERVE THAT POSITION.
+
+USER REQUIREMENT:
+
+WARRANTY MUST APPEAR AT THE TOP OF THE BOARD.
+
+EXAMPLE:
+
+(1 YEAR WARRANTY)
+
+It must not appear at the bottom.
+
+CURRENT PROBLEM:
+
+Warranty text may overlap other elements.
+
+REQUIREMENTS:
+
+1. Inspect existing warranty SVG placement.
+2. Preserve the top warranty position.
+3. Prevent collision with board borders.
+4. Prevent collision with the price.
+5. Prevent collision with Focus stars.
+6. Prevent collision with header and other board details.
+7. Preserve readable font size and bold styling.
+8. Do not change existing board dimensions.
+9. Do not alter the warranty wording or duration logic.
+
+Test:
+1 YEAR WARRANTY
+2 YEARS WARRANTY
+6 MONTHS WARRANTY
+Other supported warranty durations
+
+Test with:
+FINAL PRICE ON THE PRODUCT
+MRP / SAVE
+
+Verify preview, PDF export, and printing layouts.
+
+Use targeted spacing adjustments only.
+
+==================================================
+FEATURE 10 — EXISTING CAPITAL LETTER FUNCTION
+==================================================
+
+The user confirms that automatic uppercase typing is already working.
+
+DO NOT REBUILD OR REPLACE THIS FEATURE.
+
+Preserve existing uppercase behavior.
+
+Ensure the Spacebar bug fix does not interfere with uppercase conversion.
+
+Ordinary spaces must continue working.
+
+Do not apply uppercase transformation to credentials, technical tokens, file contents, or case-sensitive identifiers.
+
+==================================================
+STRICT REGRESSION PROTECTION
+==================================================
+
+THE USER HAS PREVIOUSLY EXPERIENCED SERIOUS REGRESSIONS.
+
+Stock and Mall Audit became blank.
+
+Custom Boards disappeared except for Round Boards.
+
+These problems were corrected.
+
+YOU MUST NOT REINTRODUCE THEM.
+
+IMPORTANT:
+
+Check that all current JavaScript modules initialize correctly.
+
+Do not introduce new errors that stop later module initialization.
+
+Do not remove existing null-safe event handling.
+
+Do not remove original script imports.
+
+Do not remove original HTML mount points.
+
+Do not rename existing module exports without updating their consumers.
+
+Do not change the original pricing engine.
+
+Do not change board templates unless necessary for the specifically approved overlap corrections.
+
+Do not replace the Android WebView architecture.
+
+Do not generate a React or another replacement application.
+
+Do not modify Google Sign-In or AI Creative Studio configuration.
+
+Do not change the application ID.
+
+Do not clear existing user databases.
+
+==================================================
+MANDATORY IMPLEMENTATION PROCESS
+==================================================
+
+Even though these requirements are provided in one master prompt, implement them carefully in controlled internal steps.
+
+STEP 1:
+Inspect the original project and create a recoverable checkpoint.
+
+STEP 2:
+Fix the Spacebar glitch and permanent storage reliability.
+
+STEP 3:
+Complete CORE and NON-CORE product preference remembering.
+
+STEP 4:
+Implement safe Bansal barcode resolution.
+
+STEP 5:
+Add remembered-product export/import.
+
+STEP 6:
+Add Mall Audit Excel export/import.
+
+STEP 7:
+Improve Floor Walk editor access.
+
+STEP 8:
+Fix the YOUVA brand and warranty overlaps.
+
+STEP 9:
+Run the complete regression tests.
+
+After each step, verify that existing modules still initialize and the application still builds.
+
+Do not proceed past a newly introduced failure without correcting it.
+
+If a requirement cannot be safely implemented without changing unrelated functionality, stop and explain the specific conflict before modifying that functionality.
+
+==================================================
+MANDATORY ACCEPTANCE TESTS
+==================================================
+
+TEST 1 — APP STARTUP
+
+AUREM opens normally.
+
+Original home screen and navigation remain unchanged.
+
+TEST 2 — STOCK
+
+Stock opens and displays its existing interface.
+
+Search and scan work.
+
+TEST 3 — MALL AUDIT
+
+Mall Audit opens and displays its existing interface.
+
+Rack selection and product saving work.
+
+Existing JSON backup/restore still works.
+
+New Excel export/import works.
+
+TEST 4 — CUSTOM BOARDS
+
+All original Custom Board modules remain available.
+
+Check at least:
+- Notebook Boards
+- Loose Grocery
+- Smart Replica
+- Round Boards
+- AI Creative Studio
+
+TEST 5 — CORE MEMORY
+
+Save product name and size.
+
+Start a new floor walk.
+
+Scan again.
+
+Verify remembered name and size appear.
+
+Verify both remain editable.
+
+TEST 6 — NON-CORE MEMORY
+
+Save:
+- Name
+- Board size
+- MRP / SAVE header
+- PCS SET
+- Warranty
+
+Start a new floor walk.
+
+Scan again.
+
+Verify all approved preferences return.
+
+Verify physical copies do NOT permanently carry over from the previous board.
+
+TEST 7 — RESTART PERSISTENCE
+
+Save a product preference.
+
+Close and reopen the app.
+
+Verify it is still saved.
+
+Repeat after a simulated fresh application initialization.
+
+TEST 8 — IMPORT CONFLICTS
+
+Export product preferences.
+
+Modify an existing preference.
+
+Import the exported file.
+
+Verify matching products are updated and unrelated products remain intact.
+
+TEST 9 — BANSAL CODE
+
+0130143010024900
+0130143010009900
+
+Both resolve to 013014301 when present in stock data.
+
+Normal EAN scanning still works.
+
+TEST 10 — SPACEBAR
+
+Type:
+AMUL GOLD MILK 500 ML
+
+Verify text remains visible and editable throughout typing.
+
+TEST 11 — BOARD EDITORS
+
+CORE editor works in Floor Walk.
+
+NON-CORE full editing functionality is accessible in Floor Walk.
+
+Existing Boards tab editing still works.
+
+TEST 12 — PDF AND PRICING
+
+Check existing:
+- CORE boards
+- NON-CORE boards
+- B1G1
+- B1G2
+- 1/20 styles
+- Other board sizes
+- Page Saver
+- PDF generation
+- Print functionality
+
+Confirm calculations and designs remain unchanged.
+
+TEST 13 — NOTEBOOK
+
+YOUVA brand has no overlap.
+
+Existing notebook pricing remains unchanged.
+
+TEST 14 — WARRANTY
+
+Warranty remains at the top.
+
+No overlap in either supported NON-CORE header mode.
+
+TEST 15 — EXTERNAL INTEGRATIONS
+
+Verify that existing Google Sign-In and AI Creative Studio code/configuration remain intact.
+
+Do not claim live authentication or external service success unless actually tested.
+
+If those require physical-device or authenticated testing, report that limitation clearly.
+
+==================================================
+FINAL RESPONSE REQUIRED
+==================================================
+
+After implementing and testing, provide:
+
+1. List of modified files.
+2. Exact purpose of each modification.
+3. Features implemented.
+4. Tests performed and their results.
+5. Confirmation of preserved existing functionality.
+6. Any unresolved issues.
+7. Any tests requiring a real Android device.
+
+Do not simply claim everything works.
+
+Provide actual evidence from the build and tests.
+
+Do not report untested features as verified.
+
+FINAL PRINCIPLE:
+
+THIS IS THE ORIGINAL AUREM APPLICATION.
+
+PRESERVE ITS IDENTITY, DESIGN, PRICING, DATA, AND WORKING FUNCTIONALITY.
+
+IMPLEMENT ONLY THE APPROVED IMPROVEMENTS.
+
+DO NOT BUILD A DIFFERENT APP.
+
+BEGIN BY INSPECTING THE CURRENT SOURCE AND CREATING A SAFE CHECKPOINT, THEN IMPLEMENT THE REQUIREMENTS CAREFULLY.

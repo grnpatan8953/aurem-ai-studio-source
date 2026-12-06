@@ -1,0 +1,65 @@
+AUREM LOOSE GROCERY MASTER — PASTE INTO EXISTING GOOGLE AI STUDIO PROJECT
+Source: LOOSE_MACHINE_CODE_NAMES_COMPLETED(1).xlsx, Sheet1 (cached cell values; not recalculated external VLOOKUP formulas).
+Original 5 columns preserved below. This is SOURCE DATA, not a request to build a new app.
+Existing AUREM REG-STAT/ITEM_EANS logic is the authority for current SP; no stock price is included here.
+Use MACHINE CODE or BANSAL CODE to find a row. Keep MACHINE CODE as two-character display (e.g., 05).
+NAME is the REG-STAT-style name; GUJRATI NAME and ENGLISH NAME are board texts. Do not retranslate populated cells.
+No automatic assignment of absent machine keys. Confirm missing or suspicious Gujarati text rather than guessing.
+Values of BANSAL CODE below are the workbook's saved/cached numeric values from externally linked formula cells, not live recalculations.
+
+MACHINE CODE | NAME | BANSAL CODE | GUJRATI NAME | ENGLISH NAME
+01 | L.SUGAR BULK-1 kg | 2000102 | છૂટક ખાંડ | LOOSE SUGAR
+02 | L.POHA BULK-1 kg | 2017959 | પૌવા | POHA
+03 | L.NAYLON POHA BULK-1 kg | 2017960 | નાયલોન પૌવા | NAYLON POHA
+04 | L.CHUR POHA BULK-1 kg | 2026251 | ચુર પૌવા | CHUR POHA
+05 | L.ATTA BULK-1 nos | 2019980 | ઘઉં નો લોટ | WHEAT FLOUR
+06 | L.BAJARI ATAA BULK-1 kg | 2030011 | બાજરી નો લોટ | BAJARI FLOUR
+07 | L.BESAN BULK-1 kg | 2019981 | છૂટક બેસન | BESAN
+08 | L.MAIDA BULK-1 kg | 2020987 | છૂટક મેંદો | MAIDA
+09 | L.SOOJI BULK-1 kg | 2020988 | છૂટક સોજી | SOOJI
+10 | L.CHANA DALL BULK-1 kg | 2019214 | છૂટક ચણા દાળ | L.CHANA DALL
+11 | L.MASUR DALL BULK-1 kg | 2019217 | છૂટક મસૂર દાળ | L.MASUR DALL
+12 | L.MOONG DALL BULK-1 kg | 2017954 | છૂટક મગ દાળ | L.MOONG DALL
+13 | L.MOONG FADA BULK-1 kg | 2017958 | છૂટક મગ ફાડા | L.MOONG FADA
+14 | L.TOOR DALL KORI BULK-1 kg | 2019224 | છૂટક તુવેર દાળ કોરી | L.TOOR DALL KORI
+15 | L.TOOR DALL OILY DESHI BULK-1 kg | 2019221 | છૂટક તુવેર દાળ તેલયુક્ત | L.TOOR DALL OILY DESHI
+16 | L.TUVERDALL OILY {IM}BULK-1 kg | 2023176 | L.JUVAR DHANI | L.TOOR DALL OILY [IMP]
+17 | L.URAD DALL BULK-1 kg | 2019234 | છૂટક અડદ દાળ | L.URAD DALL
+18 | L. CHORA WHITE BULK-1 kg | 2004745 | છુટક ચોરા સફેદ | L.CHORA WHITE
+19 | L.MIX KATHOD BULK-1 kg | 2023252 | છૂટક મિક્ષ કઠોળ | L.MIX KATHOD
+20 | L.BASMATI BIRYANI BULK-1 kg | 2023177 | [BLANK IN SOURCE] | BASMATI BIRYANI RICE
+21 | L.BASMATI PULAVE RICE BULK-1 kg | 2019016 | બાસમતી પુલાવ ચોખા | BASMATI PULAV RICE
+22 | L.KANKI BULK-1 kg | 2019963 | છૂટક કણકી | KANAKI RICE
+23 | L.RICE BOIL BASMATI BULK-1 kg | 2019778 | ચોખા બોઇલ બાસમતી | L.RICE BOIL BASMATI
+24 | L.RICE BOIL KOLAM BULK-1 kg | 2019777 | ચોખા બોઇલ કોલમ | L.RICE BOIL KOLAM
+25 | L.RICE JIRASAR BULK-1 kg | 2017965 | ચોખા જીરાસર | L.RICE JIRASAR
+26 | L.RICE LACHKARI BULK-1 kg | 2017966 | ચોખા લચકારી | L.RICE LACHKARI
+27 | L.RICE LONG GRAIN BULK-1 kg | 2023602 | ચોખા લોન્ગ ગ્રેન | L.RICE LONG GRAIN
+28 | L.RICE MASOORI BULK-1 kg | 2026400 | ચોખા મસૂરી | L.RICE MASOORI
+29 | L.RICE PARIMAL BULK-1 kg | 2019226 | ચોખા પરીમલ | L.RICE PARIMAL
+30 | L.RICE SHREE RAM WADA KOLAM BULK-1 kg | 2003169 | ચોખા શ્રી રામ વડા કોલમ | L.RICE SHREE RAM WADA KOLAM
+31 | L.RICE STEAM LACHKARI KOLAM BULK-1 kg | 2019776 | ચોખા સ્ટીમ લચકારી કોલમ | L.RICE STEAM LACHKARI KOLAM
+32 | L.JEERA BULK-1 kg | 2003282 | છૂટક જીરા | L.JEERA
+33 | L.WHEAT SHARBATI BULK-1 kg | 2019229 | ઘઉં શરબતી | L.WHEAT SHARBATI
+34 | L.BAJARI BULK-1 kg | 2023591 | છૂટક બાજરી | L.BAJARI
+35 | L.JUVAR BULK-1 kg | 2023590 | છૂટક જુવાર | L.JUVAR
+36 | L.SABUDANA BULK-1 kg | 2019106 | છૂટક સાબુદાણા | L.SABUDANA
+37 | L.GROUDNUT BULK-1 kg | 2019227 | છૂટક સીંગદાણા | L.GROUDNUT
+38 | L.CHANA BROWN BULK-1 kg | 2019216 | છૂટક ચણા | L.CHANA
+39 | L.KABULI CHANA BULK-1 kg | 2019215 | છૂટક કાબુલી ચણા | L.CHANA KABULI
+40 | L.GREEN PEAS BULK-1 kg | 2019219 | છૂટક લીલા વટાણા | L.GREEN PEAS
+41 | L.MOONG BULK-1 kg | 2017952 | છૂટક મગ | L.MOONG
+42 | L.SOYABEAN WADI BULK-1 kg | 2023589 | સોયાબીન વડી | L.SOYABEAN WADI
+43 | L.MIXDAL BULK-1 kg | 2008253 | છૂટક મિક્ષ દાળ | L.MIX DALL
+44 | L.PASTA ALBOW BULK-1 kg | 2023896 | છૂટક પાસ્તા એલ્બો | L.PASTA ELBOW
+45 | L.FRARI POTATO WFR BULK-1 kg | 2021839 | ફરાળી બટાકા વેફર | L.FARARI POTATO WAFFER
+46 | L.FRYMS BULK-1 kg | 2021602 | છૂટક ફ્રાયમ્સ | L.FRYMS
+47 | L.PASTA SPRING BULK-1 kg | 2021838 | છૂટક પાસ્તા | L.PASTA
+48 | L.PIPE FRYUMS BULLK BULK-1 kg | 2002870 | પાઇપ ફ્રાયમ્સ | L.PIPE FRYUMS
+49 | L.RICE PAPDI BULK-1 kg | 2024000 | ચોખા પાપડી | L.RICE PAPDI
+50 | L.MAKHANA BULK-1 kg | 2022644 | છૂટક મખાના | L.MAKHANA
+51 | L.VATANA WHITE BULK-1 kg | 2004722 | છુટક વટાણા સફેદ | LOOSE VATANA WHITE
+52 | JUVAR DHANI BULK-1 kg | 2022835 | છૂટક જુવાર ધાણી | L.JUVAR DHANI
+53 | L.MAKAI DHANI BULK-1 kg | 2022062 | છૂટક મકાઈ ધાણી | L.MAKAI DHANI
+
+END OF MASTER — 53 assigned products; remaining machine codes are unassigned until the owner assigns them.

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>AUREM OWNER CONTROL</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <div class="eyebrow">EXECUTIVE SECURITY CONSOLE</div>
+        <h1>AUREM OWNER CONTROL</h1>
+      </div>
+      <div class="header-right">
+        <span id="globalPill" class="status-pill neutral">SIGN IN REQUIRED</span>
+        <div id="ownerAuthBadge" class="owner-auth-badge hidden">
+          <span id="ownerEmailText"></span>
+          <span id="sessionExpiryBadge" class="tag">7d session</span>
+          <button type="button" id="ownerSignOutBtn" class="btn ghost small">Sign Out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="card setup-card">
+      <div class="card-head">
+        <div>
+          <h2>Owner Session</h2>
+          <p class="muted">Authorized Owner: <b>mindforge8953@gmail.com</b></p>
+        </div>
+        <button type="button" id="refreshOverviewBtn" class="btn ghost small hidden">Refresh Data</button>
+      </div>
+      <div id="gsiAuthContainer" class="auth-row">
+        <div id="gsiButtonSlot"></div>
+      </div>
+      <details id="connectionDetails" class="connection-details" open>
+        <summary>Worker &amp; OAuth Connection Settings</summary>
+        <div class="grid-two">
+          <label class="field">Owner Control Worker URL (HTTPS)
+            <input id="workerUrlInput" type="url" placeholder="https://aurem-ai-studio-latest.grnpatan8953.workers.dev" autocomplete="off">
+          </label>
+          <label class="field">Google Web Client ID (Public OAuth Client)
+            <input id="clientIdInput" type="text" value="119004603451-bnmu5tolkta41d5fgas0geueekpmf8bj.apps.googleusercontent.com" autocomplete="off">
+          </label>
+        </div>
+        <div class="auth-row">
+          <button type="button" id="saveConfigBtn" class="btn ghost">Save &amp; Test Worker URL</button>
+        </div>
+      </details>
+      <p id="statusNotice" class="notice">Sign in with Mahir's authorized Google account to manage AUREM devices.</p>
+    </section>
+
+    <section id="dashboardContent" class="hidden">
+      <section class="card global-card">
+        <div class="card-head">
+          <div>
+            <h2>Global Access &amp; Overview</h2>
+            <p class="muted">Controls all enforcement-enabled AUREM Android devices.</p>
+          </div>
+          <span id="policyRevisionTag" class="tag">Policy Rev #1</span>
+        </div>
+
+        <div class="counters-mini">
+          <div><b id="cntTotal">0</b><span>Total</span></div>
+          <div><b id="cntApproved">0</b><span>Approved</span></div>
+          <div><b id="cntPermanent">0</b><span>Permanent</span></div>
+          <div><b id="cntPending">0</b><span>Pending</span></div>
+          <div><b id="cntDisabled">0</b><span>Disabled</span></div>
+          <div><b id="cntRestricted">0</b><span>Restricted Accts</span></div>
+          <div><b id="cntBarcodePending">0</b><span>Barcode Reqs</span></div>
+        </div>
+
+        <div class="global-actions">
+          <button type="button" id="enableAllBtn" class="btn success">ENABLE ALL DEVICES</button>
+          <button type="button" id="disableAllBtn" class="btn danger">DISABLE ALL DEVICES</button>
+        </div>
+        <p id="globalMetaText" class="muted"></p>
+
+        <div class="recent-activity-strip">
+          <div class="recent-strip-head">
+            <span>Recent Activity</span>
+            <button type="button" id="jumpHistoryBtn" class="btn ghost small">View Full History</button>
+          </div>
+          <div id="recentActivityPreview" class="recent-preview-list"><span class="muted">No recent events recorded yet.</span></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Pending Approval Requests</h2>
+          <span id="pendingTag" class="tag">0</span>
+        </div>
+        <div id="pendingList" class="device-list"><p class="muted">No pending devices.</p></div>
+      </section>
+
+      <section class="card" id="barcodePermissionsSection">
+        <div class="card-head">
+          <div>
+            <h2>Barcode Generator Permissions (STOCK → Generate Barcode)</h2>
+            <p class="muted">Verified Owner (<b>mindforge8953@gmail.com</b>) has automatic access when authorized. Employees require explicit approval. Revoking Barcode Generator leaves AUREM access active.</p>
+          </div>
+          <span id="barcodePermissionsTag" class="tag">0</span>
+        </div>
+        <div id="barcodePermissionsList" class="device-list"><p class="muted">No employee Barcode Generator permissions or requests yet.</p></div>
+      </section>
+
+      <section class="card" id="permanentDevicesSection">
+        <div class="card-head">
+          <div>
+            <h2>Permanently Approved Devices</h2>
+            <p class="muted">Durable trust without timer expiry; online authorization &amp; Keystore binding still apply and can be revoked anytime.</p>
+          </div>
+          <span id="permanentTag" class="tag">0</span>
+        </div>
+        <div id="permanentList" class="device-list"><p class="muted">No permanently approved devices.</p></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Approved Devices</h2>
+          <span id="approvedTag" class="tag">0</span>
+        </div>
+        <div id="approvedList" class="device-list"><p class="muted">No approved devices.</p></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Disabled / Rejected Devices</h2>
+          <span id="disabledTag" class="tag">0</span>
+        </div>
+        <div id="disabledList" class="device-list"><p class="muted">No disabled devices.</p></div>
+      </section>
+
+      <section class="card" id="restrictedAccountsSection">
+        <div class="card-head">
+          <div>
+            <h2>RESTRICTED GOOGLE ACCOUNTS</h2>
+            <p class="muted">Block accounts directly by email or manage cascaded restrictions.</p>
+          </div>
+          <span id="restrictedAccountsTag" class="tag">0</span>
+        </div>
+        <form id="directRestrictForm" class="account-restrict-form">
+          <input id="restrictEmailInput" type="email" placeholder="Google email (e.g. user@gmail.com)" autocomplete="off">
+          <input id="restrictReasonInput" type="text" placeholder="Restriction reason (optional)" autocomplete="off">
+          <button type="submit" id="restrictAccountBtn" class="btn danger">RESTRICT ACCOUNT</button>
+        </form>
+        <div id="restrictedAccountsList" class="device-list"><p class="muted">No restricted Google accounts.</p></div>
+      </section>
+
+      <section class="card" id="accessHistorySection">
+        <div class="card-head">
+          <div>
+            <h2>ACCESS HISTORY</h2>
+            <p class="muted">Durable Object audit log (`AuremOwnerControlDO`).</p>
+          </div>
+          <div class="history-controls">
+            <select id="historyFilterSelect" aria-label="Filter Access History">
+              <option value="">All Events</option>
+              <option value="APPROV">Approvals</option>
+              <option value="BARCODE">Barcode Generator</option>
+              <option value="FCM">Firebase Push / ACK</option>
+              <option value="REJECT">Rejections</option>
+              <option value="REVOKE">Revocations &amp; Cascades</option>
+              <option value="RESTORE">Restorations</option>
+              <option value="ACCOUNT">Google Accounts</option>
+              <option value="GLOBAL">Global Access</option>
+              <option value="DENIED">Denied / Security</option>
+            </select>
+            <button type="button" id="loadFullHistoryBtn" class="btn ghost small">Load Full History</button>
+            <span id="historyTag" class="tag">0</span>
+          </div>
+        </div>
+        <div id="historyList" class="history-list"><p class="muted">No access history recorded yet.</p></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="disableAllModal" class="confirm-modal">
+    <form method="dialog" id="disableAllForm">
+      <h3>Confirm Global Disable</h3>
+      <p class="modal-warning">
+        <strong>WARNING:</strong> Every authorized AUREM installation enforcing Owner Control will be locked with
+        <strong>AUREM ACCESS DISABLED</strong> on its next check and before printing, PDF export, or sharing.
+        No device records, product memory, or floor walk data will be deleted.
+      </p>
+
+      <div class="reauth-box">
+        <div class="reauth-step-title">Step 1 · Fresh Interactive Owner Confirmation</div>
+        <p class="muted">Complete a fresh Google confirmation below specifically for this Disable All request (existing login sessions are never accepted automatically).</p>
+        <div id="disableAllReauthSlot" class="reauth-btn-slot"></div>
+        <div id="disableAllReauthStatus" class="notice warn">Awaiting fresh Google confirmation…</div>
+      </div>
+
+      <label class="field">Step 2 · Reason (optional)
+        <input id="disableAllReasonInput" type="text" placeholder="e.g. Temporary security pause">
+      </label>
+      <label class="field">Step 3 · Type <strong>DISABLE ALL DEVICES</strong> exactly to confirm
+        <input id="disableAllConfirmInput" type="text" placeholder="DISABLE ALL DEVICES" autocomplete="off">
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="cancelDisableAllBtn" class="btn ghost">Cancel</button>
+        <button type="submit" id="confirmDisableAllBtn" class="btn danger" disabled>DISABLE ALL DEVICES</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="revokeCascadeModal" class="confirm-modal">
+    <form method="dialog" id="revokeCascadeForm">
+      <h3>Revoke Device + Linked Google Accounts</h3>
+      <p id="revokeCascadeSummary" class="muted"></p>
+      <div id="revokeCascadeAccountsPreview" class="cascade-preview-box"></div>
+      <div id="revokeCascadeStaleNotice" class="notice warn hidden"></div>
+      <label class="field">Reason (optional)
+        <input id="revokeCascadeReasonInput" type="text" placeholder="e.g. Former staff / lost device">
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="cancelRevokeCascadeBtn" class="btn ghost">Cancel</button>
+        <button type="submit" id="confirmRevokeCascadeBtn" class="btn danger">Revoke Device + Linked Accounts</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

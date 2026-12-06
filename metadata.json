@@ -1,0 +1,10 @@
+{
+  "name": "AUREM",
+  "description": "Imported from GitHub: grnpatan8953/mindforge",
+  "requestFramePermissions": [
+    "android.permission.CAMERA"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

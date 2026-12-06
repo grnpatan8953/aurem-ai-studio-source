@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport"/>
+<title>AUREM Signature - Retail Floor Walk Dashboard</title>
+<!-- Tailwind CSS CDN with forms and container queries plugins -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Google Fonts: Inter and JetBrains Mono -->
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet"/>
+<!-- Tailwind Configuration -->
+<script data-purpose="tailwind-config">
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            aurem: {
+              bg: '#090E18',
+              card: '#111B2E',
+              subcard: '#0D1525',
+              surface: '#17243B',
+              border: 'rgba(226, 183, 85, 0.22)',
+              borderSubtle: 'rgba(255, 255, 255, 0.08)',
+              gold: '#E2B755',
+              goldLight: '#F5CE74',
+              goldDark: '#D4A338',
+              goldMuted: 'rgba(226, 183, 85, 0.15)',
+              blueAccent: '#1E3A8A',
+              textMain: '#E8ECF2',
+              textMuted: '#94A3B8'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          },
+          boxShadow: {
+            'gold-glow': '0 0 16px -2px rgba(226, 183, 85, 0.28)',
+            'subtle-card': '0 4px 18px 0 rgba(0, 0, 0, 0.45)'
+          }
+        }
+      }
+    }
+  </script>
+<style data-purpose="custom-layout">
+    /* Prevent rubber-banding and ensure native app feel */
+    body {
+      background-color: #090E18;
+      color: #E8ECF2;
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    /* Hide default scrollbars for mobile cleaner viewport */
+    ::-webkit-scrollbar {
+      display: none;
+    }
+  </style>
+<style data-purpose="status-badges">
+    .badge-gold {
+      background: linear-gradient(135deg, rgba(226,183,85,0.2) 0%, rgba(212,163,56,0.1) 100%);
+      border: 1px solid rgba(226, 183, 85, 0.35);
+      color: #E2B755;
+    }
+    .badge-emerald {
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #34D399;
+    }
+    .pill-active {
+      background-color: #E2B755;
+      color: #090E18;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body class="flex justify-center min-h-screen bg-black font-sans antialiased">
+<!-- Mobile Device Constraint Canvas (390px Standard iOS/Android Device Frame) -->
+<div class="w-full max-w-[412px] bg-aurem-bg min-h-screen flex flex-col justify-between relative shadow-2xl overflow-x-hidden pb-20 border-x border-slate-900/60" data-purpose="mobile-viewport-container">
+<!-- BEGIN: TopBar -->
+<header class="sticky top-0 z-40 bg-aurem-bg/95 backdrop-blur-md pt-3 pb-2.5 px-3 border-b border-aurem-borderSubtle">
+<!-- Top Row: Brand & Status Indicators -->
+<div class="flex items-center justify-between gap-1.5 mb-2">
+<div class="flex items-center space-x-2">
+<!-- AUREM Logo & Diamond Icon -->
+<div class="w-6 h-6 rounded-md bg-gradient-to-br from-aurem-gold to-aurem-goldDark flex items-center justify-center shadow-gold-glow">
+<svg class="w-3.5 h-3.5 text-aurem-bg" fill="currentColor" viewbox="0 0 24 24">
+<path d="M12 2L2 9.5l10 12.5 10-12.5L12 2zm0 3.7L18.4 10 12 18.2 5.6 10 12 5.7z"></path>
+</svg>
+</div>
+<div class="flex items-baseline space-x-1.5">
+<span class="text-base font-extrabold tracking-wider text-white">AUREM</span>
+<span class="text-[10px] font-mono font-semibold tracking-widest text-aurem-gold">SIGNATURE</span>
+</div>
+</div>
+<!-- Store Identifier & Active Sync Pill -->
+<div class="flex items-center space-x-1.5">
+<span class="px-2 py-0.5 rounded-full text-[10px] font-medium tracking-tight bg-slate-800/80 border border-slate-700 text-slate-300">
+            Store #01
+          </span>
+<span class="badge-emerald px-2 py-0.5 rounded-full text-[10px] font-mono flex items-center gap-1 font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            11,170 SKUs
+          </span>
+</div>
+</div>
+<!-- Quick Breadcrumb Context / System Mode Bar -->
+<div class="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800/50">
+<div class="flex items-center space-x-1 text-slate-400 font-mono text-[10px]">
+<span class="text-aurem-gold font-bold">AUREM</span>
+<span>/</span>
+<span>V2.4</span>
+<span>/</span>
+<span class="text-slate-200">OPS FLOOR</span>
+</div>
+<div class="text-[10px] font-medium text-amber-300/80 flex items-center gap-1">
+<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          Hypermarket Audit
+        </div>
+</div>
+</header>
+<!-- END: TopBar -->
+<!-- BEGIN: MainContent -->
+<main class="px-3 pt-3 space-y-3.5 flex-1">
+<!-- BEGIN: ShiftMetricRibbon -->
+<section class="grid grid-cols-3 gap-2" data-purpose="shift-metric-ribbon">
+<!-- Metric 1: Core Focus -->
+<div class="bg-aurem-card rounded-lg p-2 border border-aurem-border/60 flex flex-col justify-between relative overflow-hidden">
+<div class="text-[10px] text-slate-400 font-medium truncate uppercase tracking-wider">Core Focus</div>
+<div class="flex items-baseline space-x-1 mt-0.5">
+<span class="text-xl font-bold font-mono text-aurem-gold">52</span>
+<span class="text-[10px] text-slate-400">Boards</span>
+</div>
+<div class="w-full bg-slate-800 h-1 rounded-full mt-1.5 overflow-hidden">
+<div class="bg-aurem-gold h-full w-[85%] rounded-full"></div>
+</div>
+</div>
+<!-- Metric 2: Print Queue -->
+<div class="bg-aurem-card rounded-lg p-2 border border-slate-800 flex flex-col justify-between">
+<div class="text-[10px] text-slate-400 font-medium truncate uppercase tracking-wider">Print Queue</div>
+<div class="flex items-baseline space-x-1 mt-0.5">
+<span class="text-xl font-bold font-mono text-white">4</span>
+<span class="text-[10px] text-slate-400">A4 Sheets</span>
+</div>
+<div class="w-full bg-slate-800 h-1 rounded-full mt-1.5 overflow-hidden">
+<div class="bg-blue-400 h-full w-[40%] rounded-full"></div>
+</div>
+</div>
+<!-- Metric 3: Non-Core -->
+<div class="bg-aurem-card rounded-lg p-2 border border-slate-800 flex flex-col justify-between">
+<div class="text-[10px] text-slate-400 font-medium truncate uppercase tracking-wider">Non-Core</div>
+<div class="flex items-baseline space-x-1 mt-0.5">
+<span class="text-xl font-bold font-mono text-slate-200">124</span>
+<span class="text-[10px] text-slate-400">Items</span>
+</div>
+<div class="w-full bg-slate-800 h-1 rounded-full mt-1.5 overflow-hidden">
+<div class="bg-amber-500/70 h-full w-[65%] rounded-full"></div>
+</div>
+</div>
+</section>
+<!-- END: ShiftMetricRibbon -->
+<!-- BEGIN: FloorWalkDocks -->
+<section class="grid grid-cols-2 gap-2.5" data-purpose="quick-floor-walk-launch">
+<!-- Dock 1: CORE Floor Walk -->
+<div class="bg-gradient-to-b from-aurem-card to-aurem-subcard p-3 rounded-xl border border-aurem-border relative shadow-subtle-card flex flex-col justify-between group cursor-pointer active:scale-[0.98] transition-transform">
+<div class="flex items-start justify-between">
+<span class="badge-gold text-[9px] font-mono font-bold px-1.5 py-0.5 rounded tracking-wide">
+              MANDATORY
+            </span>
+<span class="w-2 h-2 rounded-full bg-aurem-gold shadow-gold-glow"></span>
+</div>
+<div class="my-2.5">
+<h3 class="text-sm font-bold text-white tracking-tight flex items-center gap-1.5">
+<span>CORE Walk</span>
+</h3>
+<p class="text-[11px] text-slate-400 mt-0.5">High-impact daily retail pricing checks</p>
+</div>
+<button class="w-full py-1.5 px-2 bg-gradient-to-r from-aurem-gold to-aurem-goldDark hover:from-aurem-goldLight hover:to-aurem-gold text-aurem-bg font-extrabold text-[11px] rounded-lg flex items-center justify-center space-x-1 shadow-md" type="button">
+<span>Start Daily Walk</span>
+<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewbox="0 0 24 24">
+<path d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</button>
+</div>
+<!-- Dock 2: NON-CORE Floor Walk -->
+<div class="bg-aurem-card p-3 rounded-xl border border-slate-800 relative shadow-subtle-card flex flex-col justify-between cursor-pointer active:scale-[0.98] transition-transform">
+<div class="flex items-start justify-between">
+<span class="bg-slate-800 text-slate-300 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded">
+              SUPPLEMENTARY
+            </span>
+<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+</div>
+<div class="my-2.5">
+<h3 class="text-sm font-bold text-slate-200 tracking-tight">NON-CORE</h3>
+<p class="text-[11px] text-slate-400 mt-0.5">Endcaps, loose items &amp; seasonal bins</p>
+</div>
+<button class="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-[11px] rounded-lg flex items-center justify-center space-x-1 transition-colors" type="button">
+<span>Inspect 124 Items</span>
+<svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M8.25 4.5l7.5 7.5-7.5 7.5" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</button>
+</div>
+</section>
+<!-- END: FloorWalkDocks -->
+<!-- BEGIN: FocusBoardsBanner -->
+<section class="bg-gradient-to-br from-aurem-card via-aurem-subcard to-slate-900 rounded-xl p-3 border border-aurem-border relative overflow-hidden" data-purpose="focus-boards-master-action">
+<div class="flex items-center justify-between mb-2">
+<div class="flex items-center space-x-2">
+<div class="w-7 h-7 rounded-lg bg-aurem-gold/15 border border-aurem-gold/30 flex items-center justify-center text-aurem-gold">
+<svg class="w-4 h-4" fill="currentColor" viewbox="0 0 24 24">
+<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2z"></path>
+</svg>
+</div>
+<div>
+<h2 class="text-xs font-bold text-white uppercase tracking-wider">A4 Board Engine</h2>
+<p class="text-[10px] text-slate-400 font-mono">52 Available • Core V2 Standard</p>
+</div>
+</div>
+<!-- Layout Preference Toggle Pill -->
+<div class="bg-slate-900/90 p-0.5 rounded-lg border border-slate-700/80 flex items-center text-[10px] font-medium" data-purpose="layout-toggle">
+<button class="pill-active px-2 py-0.5 rounded-md transition-all" type="button">Standard V2</button>
+<button class="text-slate-400 hover:text-slate-200 px-2 py-0.5 rounded-md transition-all" type="button">Page Saver</button>
+</div>
+</div>
+<p class="text-[11px] text-slate-300 mb-2.5 leading-relaxed">
+          Queue every monthly Focus product in one-click. Automatically resolves sizes, barcodes, and prints cleanly on Yellow Stock.
+        </p>
+<!-- Main Trigger CTA Button -->
+<button class="w-full py-2.5 px-3 bg-gradient-to-r from-aurem-gold via-aurem-goldLight to-aurem-gold text-slate-950 font-black text-xs uppercase tracking-wide rounded-lg flex items-center justify-center space-x-2 shadow-gold-glow active:scale-[0.99] transition-transform" type="button">
+<svg class="w-4 h-4 fill-current text-slate-950" viewbox="0 0 24 24">
+<path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"></path>
+</svg>
+<span>Add ALL 52 Focus Boards to Queue</span>
+</button>
+</section>
+<!-- END: FocusBoardsBanner -->
+<!-- BEGIN: SKUQueryModule -->
+<section class="bg-aurem-card rounded-xl p-3 border border-slate-800" data-purpose="sku-price-lookup">
+<div class="flex items-center justify-between mb-2">
+<span class="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
+<svg class="w-3.5 h-3.5 text-aurem-gold" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM14.625 3.75c-.621 0-1.125.504-1.125 1.125v4.5c0 .621.504 1.125 1.125 1.125h4.5c.621 0 1.125-.504 1.125-1.125v-4.5c0-.621-.504-1.125-1.125-1.125h-4.5z" stroke-linecap="round" stroke-linejoin="round"></path>
+<path d="M14.625 14.625h6.75v6.75h-6.75z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+            Instant SKU Price Lookup
+          </span>
+<span class="text-[10px] text-slate-400 font-mono">100% Offline DB</span>
+</div>
+<!-- Input Bar with Find Action -->
+<div class="flex items-center space-x-1.5 mb-2.5">
+<div class="relative flex-1">
+<input class="w-full bg-slate-900 border border-slate-700/80 rounded-lg py-1.5 pl-8 pr-2 text-xs font-mono text-slate-100 placeholder-slate-500 focus:ring-1 focus:ring-aurem-gold focus:border-aurem-gold outline-none" placeholder="Scan barcode or enter PLU..." type="text" value="890123400192"/>
+<svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M3.75 4.5v15m4.5-15v15m3-15v15m4.5-15v15m3-15v15m3-15v15" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</div>
+<button class="bg-aurem-gold hover:bg-aurem-goldLight text-aurem-bg font-bold text-xs px-3.5 py-1.5 rounded-lg transition-colors" type="button">
+            Find
+          </button>
+</div>
+<!-- Instant SKU Result Preview Card -->
+<div class="bg-slate-900/90 rounded-lg p-2.5 border border-slate-800/90 text-xs">
+<div class="flex justify-between items-start mb-1.5">
+<div>
+<span class="text-[9px] font-mono text-aurem-gold bg-aurem-gold/10 px-1 py-0.5 rounded border border-aurem-gold/20">BARCODE MATCH</span>
+<h4 class="font-bold text-slate-100 text-xs mt-1">Wagh Bakari Green Tulsi Tea</h4>
+<p class="text-[10px] text-slate-400">Pack: 25 Pcs • Machine Code: 14</p>
+</div>
+<button class="text-[10px] text-aurem-gold hover:underline font-semibold flex items-center gap-0.5">
+<span>Edit</span>
+<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24"><path d="M8.25 4.5l7.5 7.5-7.5 7.5"></path></svg>
+</button>
+</div>
+<!-- Pricing Triplets -->
+<div class="grid grid-cols-3 gap-1 pt-1.5 border-t border-slate-800 text-center font-mono">
+<div class="bg-slate-950/60 p-1 rounded">
+<div class="text-[9px] text-slate-400">COST (CP)</div>
+<div class="text-xs text-slate-300 font-bold">₹73.67</div>
+</div>
+<div class="bg-slate-950/60 p-1 rounded border border-emerald-500/20">
+<div class="text-[9px] text-emerald-400 font-medium">RETAIL (SP)</div>
+<div class="text-xs text-emerald-300 font-bold">₹100.00</div>
+</div>
+<div class="bg-slate-950/60 p-1 rounded">
+<div class="text-[9px] text-slate-400">MRP</div>
+<div class="text-xs text-slate-400 font-medium line-through">₹200.00</div>
+</div>
+</div>
+</div>
+</section>
+<!-- END: SKUQueryModule -->
+<!-- BEGIN: CompactToolsGrid -->
+<section data-purpose="utility-tools-grid">
+<div class="flex items-center justify-between mb-2">
+<h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Operational Engines</h3>
+<span class="text-[10px] text-slate-500">4 Tools Active</span>
+</div>
+<div class="grid grid-cols-2 gap-2">
+<!-- Tool 1: AI Board Studio -->
+<div class="bg-aurem-card p-2.5 rounded-xl border border-slate-800 hover:border-aurem-border/60 transition-all cursor-pointer group">
+<div class="flex items-center justify-between mb-1.5">
+<div class="w-7 h-7 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 group-hover:scale-105 transition-transform">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</div>
+<span class="text-[9px] font-mono text-cyan-400 bg-cyan-950/60 px-1 py-0.5 rounded border border-cyan-800/40">AI OCR</span>
+</div>
+<div class="font-bold text-xs text-white">AI Board Studio</div>
+<div class="text-[10px] text-slate-400 mt-0.5 truncate">Auto-warp &amp; HD clean</div>
+</div>
+<!-- Tool 2: Loose Grocery PLU -->
+<div class="bg-aurem-card p-2.5 rounded-xl border border-slate-800 hover:border-aurem-border/60 transition-all cursor-pointer group">
+<div class="flex items-center justify-between mb-1.5">
+<div class="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-aurem-gold group-hover:scale-105 transition-transform">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</div>
+<span class="text-[9px] font-mono text-amber-300 bg-amber-950/60 px-1 py-0.5 rounded border border-amber-800/40">PLU 01-53</span>
+</div>
+<div class="font-bold text-xs text-white">Loose Grocery</div>
+<div class="text-[10px] text-slate-400 mt-0.5 truncate">Bilingual Gujarati Boards</div>
+</div>
+<!-- Tool 3: Round Wobblers -->
+<div class="bg-aurem-card p-2.5 rounded-xl border border-slate-800 hover:border-aurem-border/60 transition-all cursor-pointer group">
+<div class="flex items-center justify-between mb-1.5">
+<div class="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<circle cx="12" cy="12" r="9"></circle>
+<path d="M12 8v8m-4-4h8" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</div>
+<span class="text-[9px] font-mono text-emerald-400 bg-emerald-950/60 px-1 py-0.5 rounded border border-emerald-800/40">15 / A4</span>
+</div>
+<div class="font-bold text-xs text-white">Round Wobblers</div>
+<div class="text-[10px] text-slate-400 mt-0.5 truncate">Circular promotional tags</div>
+</div>
+<!-- Tool 4: Notebook OCR / Audit -->
+<div class="bg-aurem-card p-2.5 rounded-xl border border-slate-800 hover:border-aurem-border/60 transition-all cursor-pointer group">
+<div class="flex items-center justify-between mb-1.5">
+<div class="w-7 h-7 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:scale-105 transition-transform">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</div>
+<span class="text-[9px] font-mono text-purple-300 bg-purple-950/60 px-1 py-0.5 rounded border border-purple-800/40">Handwritten</span>
+</div>
+<div class="font-bold text-xs text-white">Notebook OCR</div>
+<div class="text-[10px] text-slate-400 mt-0.5 truncate">Convert paper checklists</div>
+</div>
+</div>
+</section>
+<!-- END: CompactToolsGrid -->
+</main>
+<!-- END: MainContent -->
+<!-- BEGIN: DockedBottomNav -->
+<nav class="fixed bottom-0 max-w-[412px] w-full bg-[#0B1220]/95 backdrop-blur-lg border-t border-slate-800/90 py-1.5 px-3 z-50 flex items-center justify-around" data-purpose="docked-navigation-bar">
+<!-- Nav Item 1: Home (Active) -->
+<a class="flex flex-col items-center group py-1" href="#">
+<div class="text-aurem-gold">
+<svg class="w-5 h-5" fill="currentColor" viewbox="0 0 24 24">
+<path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"></path>
+</svg>
+</div>
+<span class="text-[10px] font-bold text-aurem-gold mt-0.5">Home</span>
+</a>
+<!-- Nav Item 2: Floor Walk -->
+<a class="flex flex-col items-center group py-1 text-slate-400 hover:text-slate-200" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span class="text-[10px] font-medium mt-0.5">Floor Walk</span>
+</a>
+<!-- Nav Item 3: Boards (With Badge) -->
+<a class="flex flex-col items-center group py-1 text-slate-400 hover:text-slate-200 relative" href="#">
+<div class="relative">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span class="absolute -top-1.5 -right-2 bg-aurem-gold text-aurem-bg text-[8px] font-black rounded-full w-3.5 h-3.5 flex items-center justify-center">
+            52
+          </span>
+</div>
+<span class="text-[10px] font-medium mt-0.5">Boards</span>
+</a>
+<!-- Nav Item 4: Print A4 -->
+<a class="flex flex-col items-center group py-1 text-slate-400 hover:text-slate-200" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M6.72 13.829c-.24-1.076-.672-2.106-1.272-3.047a9.006 9.006 0 01-1.398-4.992c0-5.022 4.028-9.09 9-9.09 4.972 0 9 4.068 9 9.09 0 1.8-.528 3.51-1.44 4.98-.6 1.008-1.032 2.04-1.272 3.12" stroke-linecap="round" stroke-linejoin="round"></path>
+<path d="M6 18h12v3a1 1 0 01-1 1H7a1 1 0 01-1-1v-3z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span class="text-[10px] font-medium mt-0.5">Print A4</span>
+</a>
+<!-- Nav Item 5: History -->
+<a class="flex flex-col items-center group py-1 text-slate-400 hover:text-slate-200" href="#">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24">
+<path d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+<span class="text-[10px] font-medium mt-0.5">History</span>
+</a>
+</nav>
+<!-- END: DockedBottomNav -->
+</div>
+</body></html>
+
+<!-- Concept B: Neo — Home Dashboard -->

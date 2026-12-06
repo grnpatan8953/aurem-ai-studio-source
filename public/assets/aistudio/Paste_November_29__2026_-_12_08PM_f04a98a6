@@ -1,0 +1,1042 @@
+# AUREM — MASTER SMART WORKFLOW & MINIMAL UI UPGRADE
+
+## IMPLEMENTATION INSTRUCTION — READ FIRST
+
+You are working on my EXISTING, WORKING AUREM Android application.
+
+**This is an implementation task, not a request to create a new app, a standalone prototype, or another theoretical proposal.**
+
+Study the complete existing project before editing anything. Trace the real functions, state management, Android integrations, IndexedDB storage, rendering engines, and authentication implementation.
+
+Then implement the requirements below within the existing source code.
+
+### ABSOLUTE NON-NEGOTIABLE RULES
+
+1. **DO NOT rebuild AUREM from scratch.**
+2. Preserve all currently working features, source architecture, layouts, state and user data.
+3. Preserve CORE Floor Walk, NON-CORE Floor Walk, Stock, Mall Audit, Custom Boards, AI Board Studio, Notebook Boards, Loose Grocery, Round Boards, scanners, OCR, Google Login, Owner Control, Product Memory, Excel imports, History, PDF generation, Android Print Spooler and WhatsApp sharing.
+4. Do not replace the existing board-rendering engines or redesign actual printed board artwork.
+5. Maintain exact A4 sizing, board dimensions, landscape orientations where applicable, paper-colour separation, Standard and Page Saver arrangements, physical copies and Gujarati shaping.
+6. Do not destroy or reset IndexedDB, existing local databases, imported datasets, remembered products, saved sessions, print history or approved-device information.
+7. Preserve existing Google account quotas, AI generation integration and backend settings.
+8. Do not touch unrelated Cloudflare Workers, endpoints or secrets.
+9. Do not alter ownership, authentication or device-revocation security to make login problems disappear.
+10. Do not substitute fake functionality, simulated buttons or placeholder data for real features.
+11. Implement with full mobile-width responsiveness and **no horizontal page scrolling**.
+12. Reuse existing components, handlers, data models and renderers wherever possible.
+
+**Design philosophy:**
+
+AUREM is a professional supermarket productivity application.
+
+The new interface must be:
+
+**MINIMAL · COMPACT · FAST · EFFICIENT · PROFESSIONAL · EASY TO OPERATE**
+
+Reduce unnecessary scrolling, repeated information, oversized buttons and wasted space.
+
+AUREM's existing navy, gold and premium dark/light visual identity must remain recognizable.
+
+---
+
+# PART 1 — NON-CORE QUICK MANUAL BOARD WITHOUT BARCODE
+
+## Current problem
+
+NON-CORE board creation currently depends on scanning or entering a product code.
+
+Sometimes I need boards for products that do not have a code in REG-STAT.
+
+Example:
+
+A customer or staff member requests:
+
+- LADIES JEANS — SP ₹499 — 4 physical copies
+- LADIES JEANS — SP ₹699 — 6 physical copies
+
+I must be able to prepare both sets immediately, without entering or scanning any barcode.
+
+## Required implementation
+
+Add a compact **Quick Manual Board** action within the existing NON-CORE workflow.
+
+It must allow:
+
+- Manual product/board name
+- Custom selling price
+- Optional MRP
+- Board size selection
+- Physical copies
+- Existing NON-CORE board type selection where applicable
+- Applicable existing NON-CORE editing options, including Gujarati name, PCS SET, undergarment size, doormat size, warranty and new volume/unit features
+
+If MRP is not provided, use a valid existing Final Price/ONLY board presentation that does not require inventing an MRP or discount.
+
+Use the existing NON-CORE renderer.
+
+**Never invent a Bansal CODE, barcode, EAN or stock record.**
+
+Manual boards must have their own stable local identity separate from product-code memory.
+
+### Duplicate function
+
+After saving the first manual board, allow a quick Duplicate action.
+
+Example:
+
+1. Create LADIES JEANS, ₹499, 4 copies.
+2. Tap Duplicate.
+3. The editor copies the name, size and relevant details.
+4. Change selling price to ₹699 and copies to 6.
+5. Save as a separate board.
+
+Duplicating must not accidentally add extra copies or overwrite the first board.
+
+### Storage and printing
+
+Manual boards must support the existing preview, queue, PDF generation, printing, WhatsApp sharing, session persistence and History workflows.
+
+Keep manually created boards separate from code-linked Product Memory.
+
+**CORE must remain code-based. Do not introduce code-free CORE board generation.**
+
+---
+
+# PART 2 — CORE SMALL DECIMAL DISCOUNT RULE FIX
+
+## Confirmed business rule
+
+For CORE:
+
+**If MRP − Selling Price is a positive amount less than or equal to ₹2.00, produce the existing ONLY board instead of an OFF/SAVE board.**
+
+Examples:
+
+| MRP | SP | Difference | Expected |
+|---|---|---|---|
+| ₹10.00 | ₹9.50 | ₹0.50 | ONLY |
+| ₹10.00 | ₹9.00 | ₹1.00 | ONLY |
+| ₹50.00 | ₹48.50 | ₹1.50 | ONLY |
+| ₹100.00 | ₹98.00 | ₹2.00 | ONLY |
+| ₹100.00 | ₹97.50 | ₹2.50 | Existing OFF/SAVE logic |
+
+The observed problem was a ₹10.00 MRP and ₹9.50 SP product generating a ₹0.50 OFF board.
+
+That is incorrect under our rules.
+
+## Technical requirements
+
+- Find the actual CORE pricing/board-type decision logic.
+- Correct decimal calculations reliably using integer paise or equivalent decimal-safe arithmetic.
+- Apply the fix consistently to CORE scanning, editing, Excel imports and other workflows that choose the CORE board type.
+- Preserve the actual SP, including decimal values.
+- Do not round ₹9.50 to ₹9 or ₹10.
+- Do not modify other existing discount policies, exception rules or valid board-selection preferences.
+- For zero/negative differences or invalid prices, follow existing handling rather than automatically classifying them as qualifying discounts.
+- Keep historical saved-board behavior consistent with the user's chosen historical/current-price reprint mode.
+
+This is a **business-rule fix, not a printed-template redesign**.
+
+---
+
+# PART 3 — NON-CORE VOLUME / CAPACITY FEATURE
+
+## Required interface
+
+Do NOT introduce an additional dropdown called "Size / Product Detail Type" or "Volume / Capacity Type."
+
+I only want:
+
+**Amount + Unit + Add Unit**
+
+Example:
+
+Amount: 250
+
+Unit: ML
+
+Generated product detail: **250 ML**
+
+Other examples:
+
+- 1 LTR
+- 500 ML
+- 750 GM
+- 2 KG
+
+Provide a compact unit dropdown with standard units and an **Add Unit** option for custom values.
+
+Custom units should persist appropriately so they can be selected again.
+
+## Integration requirements
+
+- Integrate into the existing NON-CORE editor.
+- Use the application's existing product-detail text styling and size-fitting logic.
+- Preserve all existing NON-CORE board designs.
+- Store the remembered amount/unit for real products using existing code-based Product Memory where appropriate.
+- Allow the feature in code-free Manual NON-CORE Boards.
+- Support the same values through Advanced Excel-to-Boards.
+- Ensure long custom units do not overlap price, product name or other content.
+
+Do not add unnecessary controls or new unrelated board templates.
+
+---
+
+# PART 4 — FIX REPEATED ANDROID GOOGLE LOGIN / OWNER AUTHENTICATION
+
+## Serious current problem
+
+An AUREM device gets approved by the owner, but on later app launches the user repeatedly encounters Google Login and/or device authentication screens.
+
+**An already approved device should not require a fresh interactive Google login and owner approval on every normal app launch.**
+
+I want the device to open AUREM smoothly after its first successful login and approval, while all security enforcement remains active.
+
+## Mandatory investigation
+
+Inspect the real current Android implementation, including the corresponding files/components for:
+
+- MainActivity and Android startup
+- Google Sign-In / Credential Manager
+- OwnerAccessManager or equivalent
+- Stored verified Google account identity
+- Android Keystore device binding
+- Access lease/session persistence
+- Authorization state transitions
+- Backend approval responses
+- Foreground and background revalidation
+
+Do not assume the cause without inspecting the code.
+
+Find whether the repeated screen is caused by:
+
+- Failed silent session restoration
+- Lost or incorrectly persisted identity
+- Token expiry being confused with device approval expiry
+- Repeated pending-approval state
+- Incorrect startup-state handling
+- Race conditions
+- Backend response/status misinterpretation
+- Other confirmed problems
+
+## Expected behavior
+
+**First-time new device:**
+
+Google Login → Device approval request → Owner approves → AUREM opens.
+
+**Subsequent normal launches:**
+
+Restore verified identity silently when supported → Revalidate device authorization → Open AUREM automatically when authorization is valid.
+
+**After genuine account sign-out or unrecoverable authentication failure:**
+
+Show an appropriate login screen.
+
+**After owner revokes device:**
+
+Block access according to the existing server-side policy.
+
+## Critical security preservation
+
+Keep:
+
+- Mandatory Google Sign-In
+- Every new device requiring manual owner approval
+- Device-primary authorization
+- Linked Google account restrictions
+- Cross-device restrictions
+- Revocation and restore behavior
+- Server-authoritative checks
+- Existing offline grace/fail-closed policy
+- Revalidation requirements
+- Clock-tamper and replay/reinstall protections
+
+Do not make approval permanent in a way that bypasses current owner revocation.
+
+Do not store sensitive tokens insecurely.
+
+Distinguish authentication expiration from actual device rejection.
+
+**Do not modify the separate Owner Dashboard authentication unless investigation demonstrates an actual shared cause.**
+
+If a backend deployment is necessary, provide exact deployment instructions without claiming an undeployed change is live.
+
+---
+
+# PART 5 — ADVANCED EXCEL-TO-BOARDS 2.0
+
+## Main goal
+
+Excel must become a way to populate actual CORE and NON-CORE board-editor settings automatically.
+
+I want to fill Excel once, import it, and generate all required boards without individually opening every product editor.
+
+**Extend the EXISTING Excel-to-Boards importer. Do not build a disconnected replacement.**
+
+## Preferred NON-CORE Excel format
+
+Use these column headers, matching my proposed spreadsheet:
+
+| Column | Header |
+|---|---|
+| A | CODE |
+| B | CORRECTED NAME |
+| C | ITEM NAME |
+| D | BOARD SIZE |
+| E | PHYSICAL COPIES |
+| F | SELLING PRICE |
+| G | MRP |
+| H | ONLY BOARD TYPE |
+| I | PCS SET |
+| J | UNDERGARMENT SIZE |
+| K | DOORMAT SIZE |
+| L | VOLUME AMOUNT |
+| M | WARRANTY |
+
+Example values:
+
+- PCS SET: `5+1`
+- UNDERGARMENT SIZE: `90 CM`
+- DOORMAT SIZE: `225 X 250 CM`
+- VOLUME AMOUNT: `250 ML`
+- WARRANTY: `1 YEAR`
+
+**WARRANTY is ONE combined column.**
+
+Do not use separate WARRANTY DURATION and WARRANTY UNIT columns.
+
+Likewise, do not force separate columns for ML/LTR or doormat units when the spreadsheet already contains the complete value.
+
+Parse these values into the existing editor settings automatically.
+
+### Name precedence
+
+If CORRECTED NAME contains text, use it as the board name.
+
+Otherwise use ITEM NAME, falling back to applicable existing product naming and memory rules when supported.
+
+Do not modify the master REG-STAT product name just because a board uses a corrected display name.
+
+### CODE PROVIDED
+
+When a valid CODE exists:
+
+1. Look up the product using existing data.
+2. Determine CORE or NON-CORE using existing classifications.
+3. Retrieve applicable latest REG-STAT values when overrides are blank.
+4. Apply explicit Excel values.
+5. Reuse the actual corresponding editor settings and renderer.
+6. Add the resulting board to the existing queue.
+
+### CODE BLANK — CONFIRMED NEW BEHAVIOR
+
+**A blank CODE means create a manual NON-CORE board.**
+
+Example:
+
+| CODE | ITEM NAME | SELLING PRICE | BOARD SIZE | PHYSICAL COPIES |
+|---|---|---|---|---|
+| *(blank)* | LADIES JEANS | 499 | 1/8 | 4 |
+| *(blank)* | LADIES JEANS | 699 | 1/8 | 6 |
+
+The importer must create two separate manual NON-CORE board entries.
+
+Rules:
+
+- No invented product code
+- No stock lookup requirement
+- No REG-STAT requirement
+- Require a usable board name and valid selling price
+- Default blank copies to 1
+- Use existing board-size default when omitted
+- Use valid NON-CORE board templates
+- Never classify blank-code rows as CORE
+
+Manual rows must support the same relevant NON-CORE detail options.
+
+### CORE Excel support
+
+CORE should support all editable options that its actual existing editor permits.
+
+Do not copy NON-CORE-only functionality into CORE.
+
+Inspect CORE editor behavior and map only legitimate CORE settings.
+
+### Backward compatibility
+
+The existing four-column import format must keep working:
+
+`CODE | ITEM NAME | BOARD SIZE | PHYSICAL COPIES`
+
+The new importer must support both the original four-column format and the new extended format.
+
+Use header-name/alias mapping rather than assuming old and new workbooks have identical column positions.
+
+Support Excel 2010-compatible XLSX files.
+
+Preserve Bansal CODE leading zeros and existing EAN/16-digit barcode behavior.
+
+Do not derive prices from Bansal barcode digits.
+
+### Blank values and memory
+
+Follow these principles:
+
+- Explicit Excel value takes priority for that batch.
+- Blank selling price or MRP retrieves applicable REG-STAT values for a recognized real product.
+- Blank copies defaults to 1.
+- Optional product-specific settings may use applicable remembered preferences.
+- Blank manual-board detail fields should not invent irrelevant details.
+- Explicit OFF/NO values should disable optional features when supported.
+- Invalid, ambiguous or unsupported values must produce a clear validation warning.
+
+Provide an optional import-level setting:
+
+**Remember imported product settings**
+
+When enabled, persist applicable real-product settings into existing Product Memory.
+
+When disabled, treat them as batch-specific overrides.
+
+Do not automatically write code-free manual boards into real-product memory.
+
+### Import validation
+
+Display a compact report:
+
+- Valid boards
+- Warning rows
+- Invalid rows
+
+Allow valid rows to proceed while identifying invalid rows by Excel row number.
+
+Do not discard a complete batch because one row has a problem.
+
+Avoid generating duplicate boards from repeated import attempts without clear user action.
+
+Preserve existing CORE/NON-CORE classification, pricing rules and paper-colour handling.
+
+---
+
+# PART 6 — SMALL MINI PREVIEW AFTER SAVING A BOARD
+
+## Requirement
+
+After a board is saved or added to the queue, show a **small, dismissible mini preview**.
+
+The preview must:
+
+- Render the actual board using the existing AUREM board renderer.
+- Reflect the chosen size, price, name and relevant details.
+- Be small enough not to obstruct the workflow.
+- Provide a clear Close control.
+- Optionally provide Edit and Full Preview.
+- Avoid requiring another save action.
+- Avoid replacing the existing full A4 preview screen.
+
+This applies to relevant CORE, NON-CORE and manual board workflows.
+
+Keep the mini preview responsive and lightweight.
+
+Do not repeatedly generate expensive PDFs merely to display the mini preview.
+
+---
+
+# PART 7 — SELECT SPECIFIC BOARDS FROM COMPLETED FLOOR WALKS
+
+## Existing problem
+
+When a Floor Walk is completed and saved, I may later need to print only selected boards from that saved session.
+
+I do not want to rescan products or load an entire Floor Walk every time.
+
+## New workflow
+
+**History → Select Date → Open Saved Floor Walk → Search/Select Boards → Print Selected**
+
+Required capabilities:
+
+- Search saved boards by product name or CODE.
+- Select one board or multiple boards.
+- Adjust copies when appropriate.
+- Reprint only selected boards.
+- Optionally restore selected boards to the active print queue.
+- Preserve the original completed Floor Walk.
+- Preserve paper-colour selection and relevant board settings.
+
+When the user selects a historical saved configuration, use that saved configuration if available.
+
+When selecting a latest-price refresh, clearly indicate the price-refresh behavior.
+
+Do not silently change saved historical prices.
+
+For older sessions with incomplete snapshots, use only information genuinely available, and handle missing details gracefully.
+
+---
+
+# PART 8 — APPLY FAST PDF PROCESSING THROUGHOUT AUREM
+
+## Current problem
+
+CORE PDF generation has become noticeably faster, but other workflows are still slower.
+
+Investigate why CORE performs better.
+
+Apply compatible optimizations to:
+
+- NON-CORE Boards
+- Manual NON-CORE Boards
+- Advanced Excel-generated Boards
+- Notebook Boards
+- Loose Grocery Boards
+- Custom/Round Boards
+- Other compatible AUREM PDF workflows
+
+### Technical approach
+
+Inspect the actual current PDF rendering pipeline.
+
+Identify opportunities to share optimized rendering or avoid redundant work.
+
+Possible optimizations, when supported by the current architecture:
+
+- Avoid unnecessary repeated DOM/SVG generation.
+- Reuse safe static rendering assets.
+- Cache board rendering results when inputs are identical.
+- Reduce duplicate rasterization work.
+- Avoid serial processing where parallelism is safe.
+- Avoid repeated layout and font initialization.
+- Optimize image handling without degrading final output.
+- Preserve cancellation and memory limits for large batches.
+
+**Do not force all board categories through a renderer that cannot accurately reproduce their existing output.**
+
+### Performance verification
+
+Benchmark equivalent output jobs before and after.
+
+Include representative 10-page jobs where appropriate.
+
+Report:
+
+- Before time
+- After time
+- Board type
+- Page count
+- Output validation
+
+The objective is major speed improvement without quality loss.
+
+Do not claim an arbitrary speed target was achieved unless measured.
+
+### Mandatory preservation
+
+- Exact A4 physical sizing
+- Standard / Page Saver
+- White / Yellow paper selection
+- Gujarati text rendering
+- Custom artwork and reference images
+- Physical copies
+- Android Print Spooler
+- PDF saving and WhatsApp sharing
+
+---
+
+# PART 9 — AUREM MINIMAL & CONVENIENCE UI OVERHAUL
+
+## Global design objective
+
+The existing application shows too much nonessential information.
+
+Many areas use large green messages, long explanations, oversized cards, redundant status text, and repeated Edit/Delete controls.
+
+These make everyday operations slower.
+
+**Make AUREM minimal and task-focused while keeping every useful action available.**
+
+This is a UI simplification, not a feature-removal exercise.
+
+## 9A — Remove unnecessary instruction and status blocks
+
+Remove or compact the routine informational paragraphs and banners, including:
+
+- Large green REG-STAT success result blocks
+- Long Saved Datasets statistics
+- Long Remembered Product Data counts and explanations
+- Stock "Found: CODE — PRODUCT NAME" banner when the result is already shown below
+- AI Board Studio engine-description paragraph
+- Paper-colour instructional box
+- "Preview is ready" banners
+- Repeated board-size and physical-print explanatory messages
+- Repeated PDF print-review reminder boxes
+
+Keep useful status visibility through concise indicators.
+
+When detailed information might still help, expose it through a professional small **(i)** information icon, tooltip, popover or expandable details panel.
+
+Do not remove necessary warnings for:
+
+- Data loss
+- Import failures
+- Invalid prices
+- Printing failures
+- Authentication/security restrictions
+
+Routine successful operations should use compact and nonintrusive feedback.
+
+## 9B — DATASETS: SIDE-BY-SIDE CARDS
+
+The four dataset import cards must be compact.
+
+Required arrangement:
+
+**Row 1:**
+
+REG-STAT | ITEM_EANS
+
+**Row 2:**
+
+CORE Focus/Permanent | NON-CORE Focus
+
+Each card uses approximately half the available phone width.
+
+Keep:
+
+- Dataset name
+- Compact file chooser
+- Small Loaded/Not Loaded status
+- Optional information icon
+- Access to the full loaded filename when needed
+
+The large current cards, repeated explanations and wasted vertical space must be removed.
+
+Retain the existing import/update action and partial-import safety.
+
+Updating REG-STAT must not erase ITEM_EANS or Focus datasets.
+
+Preserve existing CORE Focus/Permanent workbook parsing and independent NON-CORE Focus import behavior.
+
+## 9C — AI BOARD STUDIO: TWO DROPDOWNS PER ROW
+
+Currently, four large dropdowns are arranged vertically.
+
+Change them into a compact 2×2 layout.
+
+**Row 1:**
+
+Actual Board Orientation | Creative Direction
+
+**Row 2:**
+
+AI Generation Engine | Concepts
+
+Use shorter visible descriptions when useful, but preserve all actual options and selection values.
+
+Example visible values:
+
+- Landscape
+- Free Style
+- FLUX.2 Klein 4B
+- 3 Concepts
+
+Do not rename or replace actual AI providers, models or configuration identifiers in code.
+
+Remove the explanatory engine paragraph.
+
+Preserve artwork generation, reference photos, prompt handling, quotas and AI backend integration.
+
+## 9D — NOTEBOOK BOARDS: FOUR COMPACT ROWS
+
+**This layout is explicitly confirmed and must not revert to stacked full-width controls.**
+
+### Row 1
+
+Take Photo | Choose from Gallery
+
+### Row 2
+
+Brand | Number of Pages
+
+### Row 3
+
+Notebook Center Name | Dimensions
+
+### Row 4
+
+Include A4 Checkbox | Generated Specification Preview
+
+Use two side-by-side controls on each row, approximately half-width each.
+
+The Notebook Center Name and Dimensions fields must ALSO be side by side. This was specifically corrected after the first interactive prototype.
+
+Keep the fields readable on phone screens.
+
+Use compact input heights, reasonable spacing, wrapping/fitting where required, and no horizontal scrolling.
+
+### Remove unnecessary Notebook barcode UI
+
+Completely remove these visible Notebook controls:
+
+- Barcode / EAN or Bansal CODE
+- Lookup Stock button
+- Their redundant helper text
+
+Do not remove the global scanner or barcode-related functionality elsewhere in AUREM.
+
+Preserve Notebook camera, gallery, photo processing, OCR, brand selection, page count, dimensions, A4 option, specification generation, and board creation.
+
+If existing Notebook pricing currently depends on a removed lookup control, inspect that dependency and preserve a valid usable pricing workflow without forcing the unwanted CODE input back into the editor.
+
+## 9E — COMPACT CORE AND NON-CORE BOARD LISTS
+
+### Current problem
+
+Existing scanned and prepared-board lists waste space.
+
+Examples include:
+
+- Large repeated Edit Board buttons
+- Large repeated Delete Board buttons
+- Repeated product metadata
+- MRP and SP text for every product
+- Repeated ONLY/OFF badges
+- Repeated board size and copies text
+- Excessive vertical separators and spacing
+
+### New design
+
+Use a compact searchable product list.
+
+**Default collapsed row:**
+
+PRODUCT NAME + small expand/menu control
+
+Do not automatically show every piece of metadata.
+
+**When expanded:**
+
+Show relevant details such as:
+
+- CODE
+- MRP
+- SP
+- Board type
+- Board size
+- Copies
+
+And contextual actions:
+
+- Edit
+- Preview
+- Remove
+
+Use small contextual controls rather than enormous permanent buttons.
+
+A product may also be selected directly from a search result to open its existing editor.
+
+### Scope
+
+Apply consistently to:
+
+- CORE Scan subtab
+- CORE Boards subtab
+- NON-CORE Scan subtab
+- NON-CORE Boards subtab
+- Scanned product lists
+- Boards to Prepare lists
+
+Avoid redundant search bars performing the same function.
+
+If a search control already exists, reuse or consolidate it.
+
+Keep rapid barcode scanning and the ability to edit specific boards intact.
+
+Do not discard information from stored board objects merely because it is hidden visually.
+
+## 9F — HISTORY: REPLACE LARGE PRINT HISTORY CARDS
+
+### Current problem
+
+The current CORE Print History uses large repeated cards and large actions such as:
+
+- Load full job using latest prices
+- Reprint just ONE board from this job
+
+This occupies excessive screen space.
+
+### Required redesign
+
+Do not display those large print-history sections in the normal CORE/NON-CORE workspace.
+
+Instead, use the existing global HISTORY area.
+
+Provide:
+
+- Date selector
+- Compact CORE/NON-CORE filter
+- Compact saved-job list
+- Small summary: time, type, board count
+- Tap-to-open selected session
+- Search and selected-board reprint inside session
+
+The user should be able to choose a date and find the session quickly.
+
+**Important: remove the bulky presentation, not saved historical records or the reprinting capabilities.**
+
+Retain stored print histories, saved Floor Walk sessions and existing recovery behavior.
+
+The new date-based History experience should integrate with Part 7.
+
+## 9G — CONSISTENT MOBILE DENSITY
+
+Across all affected screens:
+
+- Compact two-column layouts where useful
+- Short labels
+- Minimum practical input height
+- No unnecessary explanatory paragraphs
+- No giant repeated buttons
+- No horizontal scrolling
+- No text collisions
+- No clipped important values
+- Professional navy/gold styling
+- Dark/light theme compatibility
+- Accessible touch targets (approximately 44–48 CSS px minimum for interactive tap surfaces)
+- Clear visible focus and error states
+
+Where long content cannot fit into a half-width field, use proper truncation, wrapping, compact display labels or an expandable detail view without hiding the actual value.
+
+Don't achieve minimal design merely by making text unreadably small.
+
+**The objective is reducing screen clutter and scrolling—not sacrificing usability.**
+
+---
+
+# IMPLEMENTATION ORDER
+
+Implement carefully in the following sequence.
+
+## PHASE A — SOURCE AUDIT AND BASELINE
+
+Before modifying code:
+
+1. Identify current project entry points and all relevant modules.
+2. Locate authentication, rendering, PDF, board-editor, Excel import, History and product-memory systems.
+3. Document important data dependencies and persistence.
+4. Identify the existing CORE pricing decision.
+5. Identify possible backward-compatibility risks.
+6. Preserve the existing working baseline.
+
+Do not invent file names, functions or APIs.
+
+## PHASE B — SECURITY AND PRICING CORRECTIONS
+
+Implement:
+
+- Android repeated-login/root-cause correction
+- CORE decimal small-discount correction
+
+Preserve existing security and pricing behavior beyond the requested fixes.
+
+## PHASE C — BOARD CREATION & AUTOMATION
+
+Implement:
+
+- Manual NON-CORE Board
+- Duplicate Board
+- Amount + Unit + Add Unit
+- Advanced Excel-to-Boards
+- Blank-CODE manual NON-CORE Excel rows
+- Small save-time board preview
+
+Connect these features to existing real board generation and persistence.
+
+## PHASE D — HISTORY & PERFORMANCE
+
+Implement:
+
+- Selected-board retrieval from saved Floor Walk
+- Date-based compact History
+- Existing print-history action migration
+- Compatible PDF optimizations
+
+## PHASE E — MINIMAL UI
+
+Apply the confirmed screenshot-based compact layouts:
+
+- Datasets 2×2
+- AI Studio dropdowns 2×2
+- Notebook four two-column rows
+- Compact CORE/NON-CORE product lists
+- Compact History
+- Remove redundant messages and instructions
+- Small professional information icons where appropriate
+
+Ensure the UI remains usable in both Android WebView and supported screen sizes.
+
+---
+
+# REQUIRED REGRESSION TESTS
+
+Test the following rather than merely checking that the app compiles.
+
+### Authentication tests
+
+- First Google login
+- New device pending approval
+- Owner approval
+- Normal reopen after approval
+- Reopen after token expiration with silent renewal when possible
+- App foreground/background transition
+- Device revocation
+- Linked-account restriction
+- New-device approval requirement
+- Offline and revalidation policy behavior
+- Reinstall/device-binding protections
+
+### CORE tests
+
+- ₹10 MRP / ₹9.50 SP → ONLY
+- ₹10 / ₹9 → ONLY
+- ₹50 / ₹48.50 → ONLY
+- ₹100 / ₹98 → ONLY
+- ₹100 / ₹97.50 → existing OFF/SAVE policy
+- Decimal formatting
+- CORE scan, editor, queue and PDF
+- Existing focus/printing rules
+
+### NON-CORE tests
+
+- Normal CODE-based board
+- Manual board without CODE
+- Duplicate manual board with different SP and copies
+- Final Price/ONLY presentation without MRP
+- PCS SET
+- Under garment size
+- Doormat dimensions and units
+- New volume/unit option
+- Custom unit persistence
+- Warranty details
+- Gujarati product name
+- Board-size and copies persistence
+
+### Excel tests
+
+- Existing four-column CORE import
+- Existing four-column NON-CORE import
+- Extended CORE format
+- Extended NON-CORE format
+- Blank CODE → manual NON-CORE
+- Two blank-CODE rows with same name and different prices
+- Leading-zero CODE preservation
+- Missing/invalid values
+- Corrected Name precedence
+- Warranty `1 YEAR`
+- Volume `250 ML`
+- Doormat `225 X 250 CM`
+- PCS SET `5+1`
+- Price fallback to REG-STAT
+- Import without unrelated data loss
+- Optional Product Memory updates
+
+### UI tests
+
+- Actual mobile-width Android WebView layout
+- Both light and dark themes
+- Two-column Datasets
+- Two-column AI Board Studio controls
+- Notebook four paired rows, including Name + Dimensions
+- No Notebook barcode lookup UI
+- Compact board rows in CORE and NON-CORE
+- Contextual Edit/Preview/Remove
+- Search by name and CODE
+- Date-based History
+- Small board mini preview
+- No unintended horizontal scrolling
+
+### Data and output tests
+
+- IndexedDB persistence
+- Product Memory export/import
+- Saved historical Floor Walks
+- Print History persistence
+- Stock and Mall Audit
+- REG-STAT, ITEM_EANS and Focus imports
+- Barcode and OCR behavior outside removed Notebook controls
+- PDF save
+- Standard/Page Saver
+- Correct paper colour
+- Physical copies
+- Exact board dimensions
+- Gujarati font/shaping
+- Android Print Spooler
+- WhatsApp sharing
+- PDF performance comparison
+
+If an Android phone is unavailable, explicitly report which checks were automated and which still require physical-device testing.
+
+Do not claim Android UI, OAuth or printing tests passed without real evidence.
+
+---
+
+# STRICT DESIGN AND DATA PROTECTION
+
+**Do not turn this upgrade into a redesign of all existing business logic.**
+
+Implement narrowly and reuse existing code.
+
+No unnecessary dependencies.
+
+No change to application identity, package name or persistent database identity.
+
+If schema changes are necessary, use backward-compatible migrations.
+
+Do not delete existing saved sessions or histories.
+
+Do not silently reset user preferences.
+
+Do not modify actual printed templates except for the requested new optional detail rendering and CORE board-type selection fix.
+
+Keep Google authentication mandatory and Owner Control enforcement secure.
+
+Preserve AI Board Studio's actual functionality even though its UI becomes compact.
+
+Preserve Notebook OCR and camera access even though unnecessary manual barcode fields are removed.
+
+Preserve all existing Custom, Round and Loose Grocery behaviors while optimizing compatible PDF processing.
+
+---
+
+# FINAL DELIVERY REQUIREMENTS
+
+When implementation is complete, provide:
+
+1. A clear summary of all nine workstreams.
+2. Exact files/components changed.
+3. Confirmed root cause of repeated Android authentication, supported by the code investigation.
+4. Details of the CORE decimal-price rule correction.
+5. Explanation of code-free manual NON-CORE board persistence.
+6. Exact Advanced Excel header mapping and supported variants.
+7. Explanation of the new History/selected-board workflow.
+8. PDF performance measurements before and after.
+9. Automated tests run, their results and any failures.
+10. Features still requiring physical Android verification.
+11. Any backend updates requiring external deployment.
+12. Any known limitations or unfinished items.
+
+Do not say an item is complete merely because its UI appears.
+
+Do not silently omit difficult requirements.
+
+Do not claim success if there are build errors, missing handlers, broken storage or untested security changes.
+
+**EXPECTED RESULT:**
+
+The existing AUREM Android application becomes noticeably more compact, faster and easier to use.
+
+Users can prepare manual NON-CORE boards, import detailed Excel board settings, reopen approved devices without unnecessary repeated login, reprint selected historical boards, and work with fewer taps and less scrolling.
+
+CORE and NON-CORE printed output, existing data, scanners, Owner Control and all established working features remain protected.
+
+**IMPLEMENT THESE IMPROVEMENTS IN THE CURRENT AUREM SOURCE. DO NOT REBUILD THE APP.**

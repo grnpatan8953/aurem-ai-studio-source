@@ -1,0 +1,234 @@
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // AUREM AI TEST PAGE
+    if (request.method === "GET" && url.pathname === "/") {
+      return new Response(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AUREM AI Board Studio Test</title>
+<style>
+* { box-sizing: border-box; }
+
+body {
+  background: #0b1423;
+  color: #ffffff;
+  font-family: Arial, sans-serif;
+  max-width: 750px;
+  margin: 0 auto;
+  padding: 25px;
+}
+
+h1 {
+  color: #d9b978;
+  font-size: 30px;
+}
+
+.subtitle {
+  color: #b8c2d0;
+}
+
+.card {
+  background: #172336;
+  padding: 22px;
+  border-radius: 18px;
+  border: 1px solid #34465d;
+  margin-top: 25px;
+}
+
+textarea {
+  width: 100%;
+  height: 230px;
+  padding: 16px;
+  background: #101a2a;
+  color: white;
+  border: 1px solid #52647e;
+  border-radius: 12px;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+button {
+  width: 100%;
+  background: #d9b978;
+  color: #101010;
+  border: none;
+  padding: 18px;
+  margin-top: 20px;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #f0d392;
+}
+
+.note {
+  color: #9faec1;
+  font-size: 13px;
+  margin-top: 18px;
+}
+</style>
+</head>
+<body>
+
+<h1>AUREM AI BOARD STUDIO</h1>
+<p class="subtitle">
+FLUX.2 Klein 4B — Image Generation Quality Test
+</p>
+
+<div class="card">
+
+<h3>Describe your board artwork</h3>
+
+<form action="/generate" method="POST">
+
+<textarea name="prompt" maxlength="3000" required>Ultra-premium commercial advertising photography for a modern Indian supermarket campaign. A dramatic three-dimensional arrangement of fresh fruits, premium chocolates, gourmet groceries and elegant product displays on glossy black and burgundy podiums. Deep crimson and midnight-black background. Beautiful cinematic spotlights, realistic reflections, warm golden rim lighting, sophisticated luxury retail advertising composition, stunning photorealistic details. Portrait advertisement. Keep generous empty central space for adding a headline and editable price later. No captions, no typography, no signs, no watermarks.</textarea>
+
+<button type="submit">
+GENERATE AI IMAGE
+</button>
+
+</form>
+
+<p class="note">
+Model: FLUX.2 Klein 4B<br>
+Image size: 1024 x 1024<br>
+One click requests one image.<br>
+Temporary test service only.
+</p>
+
+</div>
+</body>
+</html>
+`, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      });
+    }
+
+    // IMAGE GENERATION ENDPOINT
+    if (
+      request.method !== "POST" ||
+      url.pathname !== "/generate"
+    ) {
+      return new Response("Not Found", {
+        status: 404
+      });
+    }
+
+    try {
+      if (!env.AI) {
+        throw new Error(
+          "Workers AI binding is missing. Add binding named AI."
+        );
+      }
+
+      const input = await request.formData();
+
+      const prompt = String(
+        input.get("prompt") || ""
+      ).trim();
+
+      if (!prompt || prompt.length > 3000) {
+        return new Response("Invalid prompt.", {
+          status: 400
+        });
+      }
+
+      // FLUX.2 Klein requires multipart input.
+      const form = new FormData();
+
+      form.append("prompt", prompt);
+      form.append("width", "1024");
+      form.append("height", "1024");
+
+      const serialized = new Response(form);
+
+      const result = await env.AI.run(
+        "@cf/black-forest-labs/flux-2-klein-4b",
+        {
+          multipart: {
+            body: serialized.body,
+            contentType: serialized.headers.get(
+              "content-type"
+            )
+          }
+        }
+      );
+
+      // Cloudflare returns Base64 image data.
+      if (
+        !result ||
+        typeof result.image !== "string"
+      ) {
+        throw new Error(
+          "AI model did not return image data."
+        );
+      }
+
+      const binary = atob(result.image);
+      const bytes = new Uint8Array(binary.length);
+
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+
+      // Detect image format.
+      let contentType = "application/octet-stream";
+
+      if (
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47
+      ) {
+        contentType = "image/png";
+      } else if (
+        bytes[0] === 0xff &&
+        bytes[1] === 0xd8
+      ) {
+        contentType = "image/jpeg";
+      } else if (
+        bytes.length > 12 &&
+        String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" &&
+        String.fromCharCode(...bytes.slice(8, 12)) === "WEBP"
+      ) {
+        contentType = "image/webp";
+      }
+
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": contentType,
+          "Content-Disposition": "inline",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff"
+        }
+      });
+
+    } catch (error) {
+      return new Response(
+        "AI generation failed: " +
+        (error instanceof Error ? error.message : "Unknown error"),
+        {
+          status: 500,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8"
+          }
+        }
+      );
+    }
+  }
+};
