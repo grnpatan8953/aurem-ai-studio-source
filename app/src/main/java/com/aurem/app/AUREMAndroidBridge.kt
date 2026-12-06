@@ -1470,4 +1470,20 @@ class AUREMAndroidBridge(private val activity: Activity) {
     fun openInstallPermissionSettings() {
         runOnMainActivity { it.openUnknownSourcesSettings() }
     }
+
+    @JavascriptInterface
+    fun isScannerSoundEnabled(): Boolean {
+        return (activity as? MainActivity)?.isScannerSoundEnabled() ?: ScanSoundPlayer.DEFAULT_ENABLED
+    }
+
+    @JavascriptInterface
+    fun setScannerSoundEnabled(enabled: Boolean): Boolean {
+        val mainAct = activity as? MainActivity ?: return enabled
+        return mainAct.setScannerSoundEnabled(enabled)
+    }
+
+    @JavascriptInterface
+    fun playScanSuccessSound(): Boolean {
+        return (activity as? MainActivity)?.playScanSuccessSound() ?: false
+    }
 }

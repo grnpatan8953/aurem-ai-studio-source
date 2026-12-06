@@ -2541,4 +2541,70 @@ body[data-theme="light"] .mini-preview-stage {
     min-width: 40px;
     justify-content: center;
   }
+  .sound-btn-prefix {
+    display: none;
+  }
+  .sound-header-btn {
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+}
+
+/* Scanner Sound Feedback Toggle */
+.sound-header-btn {
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--txt);
+  border-radius: 100px;
+  min-height: 40px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.sound-header-btn:hover {
+  border-color: var(--accent-border);
+}
+
+.sound-header-btn.active {
+  border-color: var(--accent-border);
+}
+
+.sound-header-btn .sound-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.sound-header-btn.is-muted {
+  opacity: 0.78;
+}
+
+.sound-header-btn.is-muted .sound-icon {
+  color: var(--muted);
+}
+
+.sound-header-btn:not(.is-muted) .sound-mute-line {
+  display: none;
+}
+
+.sound-header-btn.is-muted .sound-waves {
+  display: none;
+}
+
+.scanner-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scanner-head-actions .compact-action {
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
 }

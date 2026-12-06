@@ -235,22 +235,22 @@ async function blobToBase64(blob){
  return btoa(bin);
 }
 
-let sharedScannerStream=null,sharedBarcodeActive=false,sharedOcrBusy=false,scannerMode='barcode',scannerCallback=null,scannerLoopTimer=0,ocrSamples=[],manualEntryAvailableAt=0;
+let sharedScannerStream=null,sharedBarcodeActive=false,sharedOcrBusy=false,scannerMode='barcode',scannerCallback=null,scannerLoopTimer=0,ocrSamples=[],manualEntryAvailableAt=0,scannerCandidateFromManual=false,lastConfirmedScanWasManual=false;
 window.onAuremOcrResult=(id,text)=>{const pending=window._auremOcrPending;if(!pending||pending.id!==id)return;pending.resolve(String(text||''));window._auremOcrPending=null};
 function scannerStatus(text){const el=$('sharedScannerStatus');if(el)el.textContent=text}
 function showScannerCandidate(number='',uncertain=false,note=''){const panel=$('scannerCandidate');panel?.classList.remove('hidden');$('scannerCandidateInput').value=number;$('scannerCandidateUncertainty').textContent=uncertain?'Review carefully: recognition is uncertain. Edit or retake before lookup.':note;$('scannerCandidateInput').readOnly=true;$('scannerEditNumber').textContent='Edit Number';$('scannerCandidateInput').focus({preventScroll:true})}
-function hideScannerCandidate(){ $('scannerCandidate')?.classList.add('hidden');$('scannerCandidateInput').value='';$('scannerCandidateInput').readOnly=true;$('scannerEditNumber').textContent='Edit Number'}
+function hideScannerCandidate(){ $('scannerCandidate')?.classList.add('hidden');$('scannerCandidateInput').value='';$('scannerCandidateInput').readOnly=true;$('scannerEditNumber').textContent='Edit Number';scannerCandidateFromManual=false}
 function ean13Valid(s){if(!/^\d{13}$/.test(s))return false;let sum=0;for(let i=0;i<12;i++)sum+=Number(s[i])*(i%2?3:1);return(10-sum%10)%10===Number(s[12])}
 function closeSharedScanner(){sharedBarcodeActive=false;sharedOcrBusy=false;clearTimeout(scannerLoopTimer);scannerLoopTimer=0;if(sharedScannerStream){sharedScannerStream.getTracks().forEach(t=>t.stop());sharedScannerStream=null}const v=$('sharedScannerVideo');if(v){v.pause();v.srcObject=null}const d=$('sharedScannerDialog');if(d?.open)d.close();hideScannerCandidate();cameraActive=false;if($('cameraBtn'))$('cameraBtn').textContent='Scan';if($('nScanCamera'))$('nScanCamera').textContent='Scan'}
-async function openSharedCamera(defaultMode='barcode',callback=()=>{}){if(sharedScannerStream){closeSharedScanner();return}if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera permission or secure camera access is unavailable.');const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});sharedScannerStream=stream;scannerCallback=callback;scannerMode=defaultMode;ocrSamples=[];const d=$('sharedScannerDialog'),v=$('sharedScannerVideo');if(d&&!d.open)d.showModal();v.srcObject=stream;await v.play();$('scannerModeBarcode').classList.toggle('active',scannerMode==='barcode');$('scannerModeNumbers').classList.toggle('active',scannerMode==='numbers');$('scannerModeHint').textContent=scannerMode==='barcode'?'Scan (Barcode)':'Scan (Numbers)';$('scannerManual').classList.add('hidden');hideScannerCandidate();runScannerMode();return v}
+async function openSharedCamera(defaultMode='barcode',callback=()=>{}){if(sharedScannerStream){closeSharedScanner();return}if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera permission or secure camera access is unavailable.');const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});sharedScannerStream=stream;scannerCallback=callback;scannerMode=defaultMode;ocrSamples=[];scannerCandidateFromManual=false;lastConfirmedScanWasManual=false;const d=$('sharedScannerDialog'),v=$('sharedScannerVideo');if(d&&!d.open)d.showModal();v.srcObject=stream;await v.play();$('scannerModeBarcode').classList.toggle('active',scannerMode==='barcode');$('scannerModeNumbers').classList.toggle('active',scannerMode==='numbers');$('scannerModeHint').textContent=scannerMode==='barcode'?'Scan (Barcode)':'Scan (Numbers)';$('scannerManual').classList.add('hidden');hideScannerCandidate();runScannerMode();return v}
 window.auremStopScanner=closeSharedScanner;window.auremScannerActive=()=>!!sharedScannerStream;
-function runScannerMode(){$('scannerModeBarcode').classList.toggle('active',scannerMode==='barcode');$('scannerModeNumbers').classList.toggle('active',scannerMode==='numbers');$('scannerModeHint').textContent=scannerMode==='barcode'?'Scan (Barcode)':'Scan (Numbers) · Experimental, on-device recognition';clearTimeout(scannerLoopTimer);sharedBarcodeActive=scannerMode==='barcode';if(scannerMode==='barcode'){hideScannerCandidate();scannerStatus('Looking for barcode…');runBarcodeLoop()}else{sharedBarcodeActive=false;scannerStatus('Looking for barcode…');ocrSamples=[];manualEntryAvailableAt=Date.now()+9000;runNumbersLoop()}}
-async function runBarcodeLoop(){if(!sharedScannerStream||scannerMode!=='barcode')return;if(!('BarcodeDetector'in window)){scannerStatus('Barcode decoder is unavailable. Choose Scan (Numbers) or enter the code manually.');$('scannerManual').classList.remove('hidden');return}try{const formats=(await BarcodeDetector.getSupportedFormats()).filter(x=>['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf'].includes(x));if(!formats.length)throw Error('No supported linear barcode types.');const detector=new BarcodeDetector({formats}),v=$('sharedScannerVideo');let busy=false;const tick=async()=>{if(!sharedScannerStream||scannerMode!=='barcode'||busy)return;try{if(v.readyState>=2){busy=true;const hits=await detector.detect(v);if(hits.length){const value=String(hits[0].rawValue||'');closeSharedScanner();scannerCallback?.(value);return}}}catch(e){scannerStatus('Looking for barcode… '+e.message)}finally{busy=false}if(sharedScannerStream&&scannerMode==='barcode')scannerLoopTimer=setTimeout(tick,220)};tick()}catch(e){scannerStatus('Barcode scanning unavailable: '+e.message);$('scannerManual').classList.remove('hidden')}}
+function runScannerMode(){$('scannerModeBarcode').classList.toggle('active',scannerMode==='barcode');$('scannerModeNumbers').classList.toggle('active',scannerMode==='numbers');$('scannerModeHint').textContent=scannerMode==='barcode'?'Scan (Barcode)':'Scan (Numbers) · Experimental, on-device recognition';clearTimeout(scannerLoopTimer);sharedBarcodeActive=scannerMode==='barcode';scannerCandidateFromManual=false;lastConfirmedScanWasManual=false;if(scannerMode==='barcode'){hideScannerCandidate();scannerStatus('Looking for barcode…');runBarcodeLoop()}else{sharedBarcodeActive=false;scannerStatus('Looking for barcode…');ocrSamples=[];manualEntryAvailableAt=Date.now()+9000;runNumbersLoop()}}
+async function runBarcodeLoop(){if(!sharedScannerStream||scannerMode!=='barcode')return;if(!('BarcodeDetector'in window)){scannerStatus('Barcode decoder is unavailable. Choose Scan (Numbers) or enter the code manually.');$('scannerManual').classList.remove('hidden');return}try{const formats=(await BarcodeDetector.getSupportedFormats()).filter(x=>['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf'].includes(x));if(!formats.length)throw Error('No supported linear barcode types.');const detector=new BarcodeDetector({formats}),v=$('sharedScannerVideo');let busy=false;const tick=async()=>{if(!sharedScannerStream||scannerMode!=='barcode'||busy)return;try{if(v.readyState>=2){busy=true;const hits=await detector.detect(v);if(hits.length){const value=String(hits[0].rawValue||'');lastConfirmedScanWasManual=false;closeSharedScanner();scannerCallback?.(value);return}}}catch(e){scannerStatus('Looking for barcode… '+e.message)}finally{busy=false}if(sharedScannerStream&&scannerMode==='barcode')scannerLoopTimer=setTimeout(tick,220)};tick()}catch(e){scannerStatus('Barcode scanning unavailable: '+e.message);$('scannerManual').classList.remove('hidden')}}
 async function readLocalizedOcrFrame(video){if(!window.AUREMNative?.recognizeDigits)throw Error('On-device OCR is unavailable in this Android build.');const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;if(!c.width||!c.height)return'';c.getContext('2d').drawImage(video,0,0);const b64=c.toDataURL('image/jpeg',.88).split(',')[1],id='ocr-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{if(window._auremOcrPending?.id===id)window._auremOcrPending=null;reject(Error('OCR took too long.'))},12000);window._auremOcrPending={id,resolve:t=>{clearTimeout(timer);resolve(t)}};window.AUREMNative.recognizeDigits(b64,id)})}
-async function runNumbersLoop(){if(!sharedScannerStream||scannerMode!=='numbers'||sharedOcrBusy)return;sharedOcrBusy=true;try{const raw=await readLocalizedOcrFrame($('sharedScannerVideo')),uncertain=raw.includes('UNSURE'),digits=[...new Set((raw.replace(/UNSURE/g,'').match(/\d{5,18}/g)||[]))];ocrSamples.push({digits,uncertain});if(ocrSamples.length>4)ocrSamples.shift();const all=ocrSamples.flatMap(x=>x.digits),stable=[...new Set(all)].map(n=>({n,count:all.filter(x=>x===n).length,good:ocrSamples.filter(x=>!x.uncertain&&x.digits.includes(n)).length})).sort((a,b)=>b.good-a.good||b.count-a.count||b.n.length-a.n.length)[0];if(stable&&stable.count>=2&&stable.good>=2){const bad13=stable.n.length===13&&!ean13Valid(stable.n),uncertainRead=bad13||ocrSamples.slice(-2).some(x=>x.uncertain);showScannerCandidate(stable.n,uncertainRead,bad13?'EAN-13 checksum does not match; no digit was changed. Retake or edit the complete printed number.':stable.n.length===12?'12 digits detected. If the label is EAN-13, check for a separately printed leading digit.':'Digits detected near a linear barcode.');scannerStatus('Digits are stable. Confirm or edit the printed number.');return}scannerStatus(uncertain?'Looking for barcode… hold the barcode in view.':'Looking for barcode…');if(Date.now()>manualEntryAvailableAt)$('scannerManual').classList.remove('hidden')}catch(e){scannerStatus('Looking for barcode… '+e.message);if(Date.now()>manualEntryAvailableAt)$('scannerManual').classList.remove('hidden')}finally{sharedOcrBusy=false}if(sharedScannerStream&&scannerMode==='numbers'&&$('scannerCandidate').classList.contains('hidden'))scannerLoopTimer=setTimeout(runNumbersLoop,850)}
+async function runNumbersLoop(){if(!sharedScannerStream||scannerMode!=='numbers'||sharedOcrBusy)return;sharedOcrBusy=true;try{const raw=await readLocalizedOcrFrame($('sharedScannerVideo')),uncertain=raw.includes('UNSURE'),digits=[...new Set((raw.replace(/UNSURE/g,'').match(/\d{5,18}/g)||[]))];ocrSamples.push({digits,uncertain});if(ocrSamples.length>4)ocrSamples.shift();const all=ocrSamples.flatMap(x=>x.digits),stable=[...new Set(all)].map(n=>({n,count:all.filter(x=>x===n).length,good:ocrSamples.filter(x=>!x.uncertain&&x.digits.includes(n)).length})).sort((a,b)=>b.good-a.good||b.count-a.count||b.n.length-a.n.length)[0];if(stable&&stable.count>=2&&stable.good>=2){const bad13=stable.n.length===13&&!ean13Valid(stable.n),uncertainRead=bad13||ocrSamples.slice(-2).some(x=>x.uncertain);scannerCandidateFromManual=false;showScannerCandidate(stable.n,uncertainRead,bad13?'EAN-13 checksum does not match; no digit was changed. Retake or edit the complete printed number.':stable.n.length===12?'12 digits detected. If the label is EAN-13, check for a separately printed leading digit.':'Digits detected near a linear barcode.');scannerStatus('Digits are stable. Confirm or edit the printed number.');return}scannerStatus(uncertain?'Looking for barcode… hold the barcode in view.':'Looking for barcode…');if(Date.now()>manualEntryAvailableAt)$('scannerManual').classList.remove('hidden')}catch(e){scannerStatus('Looking for barcode… '+e.message);if(Date.now()>manualEntryAvailableAt)$('scannerManual').classList.remove('hidden')}finally{sharedOcrBusy=false}if(sharedScannerStream&&scannerMode==='numbers'&&$('scannerCandidate').classList.contains('hidden'))scannerLoopTimer=setTimeout(runNumbersLoop,850)}
 window.auremOpenScanner=async(callback,mode='barcode')=>{try{await openSharedCamera(mode,callback)}catch(e){closeSharedScanner();throw e}};window.auremStartBarcodeScan=callback=>window.auremOpenScanner(callback,'barcode');window.auremScanNumbers=callback=>window.auremOpenScanner(callback,'numbers');
-function confirmScannerCandidate(){const value=$('scannerCandidateInput').value.trim();if(!/^\d{5,18}$/.test(value)){scannerStatus('Enter 5–18 digits, or retake the scan.');return}const cb=scannerCallback;closeSharedScanner();cb?.(value)}
-function chooseScannerManual(){showScannerCandidate('',true,'Manual entry. Type the complete printed barcode or Bansal CODE; nothing is guessed.');$('scannerCandidateInput').readOnly=false;$('scannerCandidateInput').focus()}
+function confirmScannerCandidate(){const value=$('scannerCandidateInput').value.trim();if(!/^\d{5,18}$/.test(value)){scannerStatus('Enter 5–18 digits, or retake the scan.');return}const wasManual=!!scannerCandidateFromManual;lastConfirmedScanWasManual=wasManual;const cb=scannerCallback;closeSharedScanner();try{cb?.(value)}finally{lastConfirmedScanWasManual=false}}
+function chooseScannerManual(){showScannerCandidate('',true,'Manual entry. Type the complete printed barcode or Bansal CODE; nothing is guessed.');scannerCandidateFromManual=true;$('scannerCandidateInput').readOnly=false;$('scannerCandidateInput').focus()}
 function resetScannerNumbers(){hideScannerCandidate();ocrSamples=[];$('scannerManual').classList.remove('hidden');scannerStatus('Looking for barcode…')}
 $('scannerModeBarcode')?.addEventListener('click',()=>{scannerMode='barcode';runScannerMode()});$('scannerModeNumbers')?.addEventListener('click',()=>{scannerMode='numbers';runScannerMode()});$('sharedScannerClose')?.addEventListener('click',closeSharedScanner);$('scannerCandidateConfirm')?.addEventListener('click',confirmScannerCandidate);$('scannerCandidateRetake')?.addEventListener('click',resetScannerNumbers);$('scannerEditNumber')?.addEventListener('click',()=>{const input=$('scannerCandidateInput');input.readOnly=false;input.focus();$('scannerEditNumber').textContent='Editing number'});$('scannerManual')?.addEventListener('click',chooseScannerManual);$('sharedScannerDialog')?.addEventListener('cancel',closeSharedScanner);
 async function startCoreOcr(){if(!ready())return toast('Import stock first.');window.auremOpenScanner(value=>findScan(value,true),'numbers')}
@@ -411,7 +411,7 @@ function findScan(raw,fromCamera=false){
 
   editorCode=result.code;editorDirty=false;
 
-  if(fromCamera)stopCamera();
+  if(fromCamera){stopCamera();window.auremPlayScanSuccessSound?.();}
 
   setMessage('scanResult',`${existed?'ALREADY ON LIST':'PRODUCT FOUND'} — ${state.selected[result.code].name} • ${result.code}`,'good');
 
@@ -1472,6 +1472,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
    const resolved=res.status==='MATCH'?res.code:cleanBarcode;
    const matchEntry=Object.entries(state.selected||{}).find(([k,c])=>k===resolved||baseKeyOf(k,c)===resolved);
    if(!matchEntry)return toast(`Scanned product (${resolved}) is not in Boards to prepare.`);
+    window.auremPlayScanSuccessSound?.();
    const [matchKey,matchChoice]=matchEntry;
    coreBoardsListOpen=true;
    if($('coreBoardSearch'))$('coreBoardSearch').value=baseKeyOf(matchKey,matchChoice);
@@ -1585,7 +1586,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('miniPreviewEdit')?.addEventListener('click',()=>{const cur=(miniPreviewHandlers.variants||[])[miniPreviewHandlers.index||0]||null;const fn=miniPreviewHandlers.onEdit;hideMiniPreview(false);fn?.(cur);});
  $('miniPreviewFull')?.addEventListener('click',()=>{const cur=(miniPreviewHandlers.variants||[])[miniPreviewHandlers.index||0]||null;const fn=miniPreviewHandlers.onFullPreview;hideMiniPreview(false);fn?.(cur);});
 
- $('importBoth').addEventListener('click',importReports);for(const id of ['regFile','eanFile','monthlyFile','focusFile','permanentFile','nonCoreFocusFile'])$(id)?.addEventListener('change',()=>updateSelectedFileName(id));$('addBarcode').addEventListener('click',()=>findScan($('barcodeInput').value));$('barcodeInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findScan(e.currentTarget.value)}});$('cameraBtn').addEventListener('click',camera);$('removeRegDataset').addEventListener('click',removeRegDataset);$('removeEanDataset')?.addEventListener('click',removeEanAliases);$('eanProductSearch')?.addEventListener('input',()=>renderEanProductMatches());$('eanProductCode')?.addEventListener('input',renderEanLibrary);$('eanProductResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-ean-code]');if(b)selectEanProduct(b.dataset.eanCode)});$('eanAddMapping')?.addEventListener('click',()=>addEanAlias());$('eanAliasInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addEanAlias()}});$('eanScanButton')?.addEventListener('click',()=>window.auremOpenScanner?.(raw=>{if($('eanAliasInput'))$('eanAliasInput').value=raw;eanNotice('Scanned barcode '+raw+'. Confirm the Bansal CODE before saving.','good')},'barcode').catch(e=>eanNotice('Scanner could not open: '+e.message,'error')));$('eanExport')?.addEventListener('click',exportEanLibrary);$('eanRestoreFile')?.addEventListener('change',e=>restoreEanLibrary(e.target.files?.[0]));$('exportProductMemoryBtn')?.addEventListener('click',exportProductMemory);$('importProductMemoryFile')?.addEventListener('change',e=>importProductMemory(e.target.files?.[0]));
+ $('importBoth').addEventListener('click',importReports);for(const id of ['regFile','eanFile','monthlyFile','focusFile','permanentFile','nonCoreFocusFile'])$(id)?.addEventListener('change',()=>updateSelectedFileName(id));$('addBarcode').addEventListener('click',()=>findScan($('barcodeInput').value));$('barcodeInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findScan(e.currentTarget.value)}});$('cameraBtn').addEventListener('click',camera);$('removeRegDataset').addEventListener('click',removeRegDataset);$('removeEanDataset')?.addEventListener('click',removeEanAliases);$('eanProductSearch')?.addEventListener('input',()=>renderEanProductMatches());$('eanProductCode')?.addEventListener('input',renderEanLibrary);$('eanProductResults')?.addEventListener('click',e=>{const b=e.target.closest('[data-ean-code]');if(b)selectEanProduct(b.dataset.eanCode)});$('eanAddMapping')?.addEventListener('click',()=>addEanAlias());$('eanAliasInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addEanAlias()}});$('eanScanButton')?.addEventListener('click',()=>window.auremOpenScanner?.(raw=>{if(raw){if($('eanAliasInput'))$('eanAliasInput').value=raw;window.auremPlayScanSuccessSound?.();eanNotice('Scanned barcode '+raw+'. Confirm the Bansal CODE before saving.','good')}},'barcode').catch(e=>eanNotice('Scanner could not open: '+e.message,'error')));$('eanExport')?.addEventListener('click',exportEanLibrary);$('eanRestoreFile')?.addEventListener('change',e=>restoreEanLibrary(e.target.files?.[0]));$('exportProductMemoryBtn')?.addEventListener('click',exportProductMemory);$('importProductMemoryFile')?.addEventListener('change',e=>importProductMemory(e.target.files?.[0]));
 
  $('pendingList').addEventListener('click',e=>{const b=e.target.closest('[data-resolve]');if(!b)return;const inp=[...$('pendingList').querySelectorAll('[data-code-for]')].find(x=>x.dataset.codeFor===b.dataset.resolve);resolveIssue(b.dataset.resolve,inp?.value||'')});
 
@@ -2282,10 +2283,99 @@ function initUpdater() {
   }
 }
 
+/* Scanner Sound Feedback Setting (ON/OFF, persisted locally in SharedPreferences) */
+let scannerSoundEnabled = true;
+let lastJsBeepAtMs = 0;
+
+function readInitialScannerSoundPref() {
+  if (typeof window.AUREMNative?.isScannerSoundEnabled === 'function') {
+    try {
+      return !!window.AUREMNative.isScannerSoundEnabled();
+    } catch (_) {}
+  }
+  try {
+    const saved = localStorage.getItem('aurem-scanner-sound');
+    if (saved === '0' || saved === 'false') return false;
+    if (saved === '1' || saved === 'true') return true;
+  } catch (_) {}
+  return true;
+}
+
+function syncScannerSoundUi() {
+  const on = !!scannerSoundEnabled;
+  const label = on ? 'Scanner Sound: ON' : 'Scanner Sound: OFF';
+  const btn = $('scannerSoundToggle');
+  if (btn) {
+    btn.classList.toggle('active', on);
+    btn.classList.toggle('is-muted', !on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+  }
+  if ($('scannerSoundState')) $('scannerSoundState').textContent = on ? 'ON' : 'OFF';
+  const modalBtn = $('scannerSoundModalToggle');
+  if (modalBtn) {
+    modalBtn.textContent = on ? 'Sound: ON' : 'Sound: OFF';
+    modalBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    modalBtn.setAttribute('aria-label', label);
+  }
+}
+
+function setScannerSoundPreference(nextEnabled) {
+  const desired = !!nextEnabled;
+  let persisted = desired;
+  if (typeof window.AUREMNative?.setScannerSoundEnabled === 'function') {
+    try {
+      persisted = !!window.AUREMNative.setScannerSoundEnabled(desired);
+    } catch (_) {}
+  }
+  try {
+    localStorage.setItem('aurem-scanner-sound', persisted ? '1' : '0');
+  } catch (_) {}
+  scannerSoundEnabled = persisted;
+  syncScannerSoundUi();
+  toast(persisted ? 'Scanner Sound: ON' : 'Scanner Sound: OFF');
+  return persisted;
+}
+
+window.onAuremScannerSoundChanged = (enabled) => {
+  scannerSoundEnabled = !!enabled;
+  try {
+    localStorage.setItem('aurem-scanner-sound', scannerSoundEnabled ? '1' : '0');
+  } catch (_) {}
+  syncScannerSoundUi();
+};
+
+window.auremPlayScanSuccessSound = () => {
+  if (!scannerSoundEnabled) return false;
+  if (lastConfirmedScanWasManual) return false;
+  const now = Date.now();
+  if (now - lastJsBeepAtMs < 260) return false;
+  lastJsBeepAtMs = now;
+  if (typeof window.AUREMNative?.playScanSuccessSound === 'function') {
+    try {
+      return !!window.AUREMNative.playScanSuccessSound();
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+};
+
+$('scannerSoundToggle')?.addEventListener('click', () => {
+  setScannerSoundPreference(!scannerSoundEnabled);
+});
+
+$('scannerSoundModalToggle')?.addEventListener('click', () => {
+  setScannerSoundPreference(!scannerSoundEnabled);
+});
+
+function initScannerSound() {
+  scannerSoundEnabled = readInitialScannerSoundPref();
+  syncScannerSoundUi();
+}
+
 init();
 initAuth();
 initUpdater();
-
-
-
-
+initScannerSound();

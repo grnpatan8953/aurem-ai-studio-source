@@ -811,6 +811,7 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
         status.textContent = `Photo matched · SP ₹${p.retail || '—'} · MRP ₹${p.mrp || '—'}`;
         status.className = 'notice good';
       }
+      window.auremPlayScanSuccessSound?.();
       nToast(`Found stock product: ₹${p.retail}`);
       renderPreview();
     } else if (exact.status === 'AMBIGUOUS') {

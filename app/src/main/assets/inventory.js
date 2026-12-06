@@ -411,14 +411,14 @@ export function mountInventory({getContext}){
  if($('invName'))$('invName').value=v.name||p.name;if($('invQty'))$('invQty').value=v.qty||'';if($('invUnit'))$('invUnit').value=v.unit||'';
  if($('invPcsOn'))$('invPcsOn').checked=!!v.infoPcs;if($('invUnderOn'))$('invUnderOn').checked=!!v.infoUnder;if($('invHomeOn'))$('invHomeOn').checked=!!v.infoHome;if($('invPcs'))$('invPcs').value=v.pcs||'';if($('invUnder'))$('invUnder').value=v.underSize||'';if($('invHome'))$('invHome').value=v.homeSize||'';
  if($('invLocations'))$('invLocations').textContent=(v.locations||[]).length?'Saved locations: '+v.locations.map(l=>l.rack+' / '+l.category).join(' · '):'Not yet audited in any rack';if($('invCandidates'))$('invCandidates').textContent='';if(mode==='stock')status('','hidden');else status('Ready: '+code,'good')}
- function find(){const ctx=getContext();if(!ctx.master?.products)return status('Import REG-STAT and ITEM_EANS first.','warn');const q=$('invSearch').value.trim();if(!q)return status('Scan or type a barcode, Bansal CODE, or product name.','warn');
- const exact=resolveCode(q,ctx.master,{});if(exact.status==='MATCH'){select(exact.code,exact.barcode);return}
+ function find(fromCamera=false){const ctx=getContext();if(!ctx.master?.products)return status('Import REG-STAT and ITEM_EANS first.','warn');const q=$('invSearch').value.trim();if(!q)return status('Scan or type a barcode, Bansal CODE, or product name.','warn');
+ const exact=resolveCode(q,ctx.master,{});if(exact.status==='MATCH'){if(fromCamera)window.auremPlayScanSuccessSound?.();select(exact.code,exact.barcode);return}
 
  if(exact.status==='AMBIGUOUS'){status('Barcode matches multiple Bansal CODEs. Select the correct product manually; never guess.','warn');showCandidates(exact.candidates);return}
 
  const terms=q.toLowerCase();const codes=Object.keys(ctx.master.products).filter(c=>productMatches(ctx.master,c,terms,[verifiedName(c,ctx.master.products[c].name)])).slice(0,45);
 
- if(!codes.length){status('UNKNOWN BARCODE / no matching product. Nothing added.','warn');$('invCandidates').textContent='';return}if(codes.length===1){select(codes[0]);return}status(`${codes.length} matching products — select the correct one.`);showCandidates(codes)}
+ if(!codes.length){status('UNKNOWN BARCODE / no matching product. Nothing added.','warn');$('invCandidates').textContent='';return}if(codes.length===1){if(fromCamera)window.auremPlayScanSuccessSound?.();select(codes[0]);return}status(`${codes.length} matching products — select the correct one.`);showCandidates(codes)}
 
  function liveNameSearch(){const ctx=getContext(),q=$('invSearch').value.trim().toLocaleLowerCase();if(!q){$('invCandidates').innerHTML='';return;}if(!ctx.master?.products){$('invCandidates').innerHTML='';return;}const codes=Object.keys(ctx.master.products).filter(code=>{const p=ctx.master.products[code];return productMatches(ctx.master,code,q,[verifiedName(code,p.name)]);}).slice(0,45);if(!codes.length){$('invCandidates').innerHTML='<p class="quiet">No matching product name. Nothing selected.</p>';return;}status(`${codes.length} matches`);showCandidates(codes);} function showCandidates(codes){$('invCandidates').innerHTML=codes.map(code=>`<button type="button" class="inv-result inv-result-btn" data-inv-code="${esc(code)}"><strong>${esc(verifiedName(code,product(code)?.name))}</strong><span class="inv-help">${esc(code)} · ${isNonCoreProduct(product(code))?'NON-CORE':'CORE'}</span></button>`).join('')}
 
@@ -440,7 +440,7 @@ export function mountInventory({getContext}){
 
  $('invAddRack').addEventListener('click',()=>create('racks').catch(e=>status(e.message,'error')));$('invAddCategory').addEventListener('click',()=>create('categories').catch(e=>status(e.message,'error')));
 
- $('invScan').addEventListener('click',()=>{if(window.auremScannerActive?.())return window.auremStopScanner?.();window.auremOpenScanner?.(raw=>{$('invSearch').value=raw;find();$('invProductCard').scrollIntoView({behavior:'smooth',block:'start'})},'barcode').catch(e=>status('Camera scan failed: '+e.message,'error'))});let invSearchTimer;$("invSearch").addEventListener("input",()=>{clearTimeout(invSearchTimer);invSearchTimer=setTimeout(liveNameSearch,100)});$('invFind').addEventListener('click',find);$('invSearch').addEventListener('keydown',e=>{if(e.key==='Enter')find()});$('invCandidates').addEventListener('click',e=>{const b=e.target.closest('[data-inv-code]');if(b)select(b.dataset.invCode)});
+ $('invScan').addEventListener('click',()=>{if(window.auremScannerActive?.())return window.auremStopScanner?.();window.auremOpenScanner?.(raw=>{$('invSearch').value=raw;find(true);$('invProductCard').scrollIntoView({behavior:'smooth',block:'start'})},'barcode').catch(e=>status('Camera scan failed: '+e.message,'error'))});let invSearchTimer;$("invSearch").addEventListener("input",()=>{clearTimeout(invSearchTimer);invSearchTimer=setTimeout(liveNameSearch,100)});$('invFind').addEventListener('click',()=>find(false));$('invSearch').addEventListener('keydown',e=>{if(e.key==='Enter')find(false)});$('invCandidates').addEventListener('click',e=>{const b=e.target.closest('[data-inv-code]');if(b)select(b.dataset.invCode)});
 
  $('invUnderOn').addEventListener('change',()=>{if($('invUnderOn').checked)$('invHomeOn').checked=false});$('invHomeOn').addEventListener('change',()=>{if($('invHomeOn').checked)$('invUnderOn').checked=false});
  attachAutoUppercase($('invName'));
@@ -521,6 +521,7 @@ export function mountInventory({getContext}){
    return;
   }
   if($('invBcCode'))$('invBcCode').value=extracted;
+  window.auremPlayScanSuccessSound?.();
   // Never copy SP from scanned barcode or REG-STAT; keep SP manual.
   bcNotice(`Bansal CODE ${extracted} ready. Enter Selling Price (SP) manually.`,'good');
   setTimeout(()=>$('invBcSp')?.focus(),40);

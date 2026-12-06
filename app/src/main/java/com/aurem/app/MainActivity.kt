@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var credentialManager: CredentialManager
     private lateinit var ownerAccessManager: OwnerAccessManager
     private lateinit var appUpdaterManager: AppUpdaterManager
+    private lateinit var scanSoundPlayer: ScanSoundPlayer
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private var pendingNotebookCapturePath: String? = null
@@ -754,6 +755,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    fun isScannerSoundEnabled(): Boolean {
+        return if (::scanSoundPlayer.isInitialized) {
+            scanSoundPlayer.isEnabled()
+        } else {
+            ScanSoundPlayer.DEFAULT_ENABLED
+        }
+    }
+
+    fun setScannerSoundEnabled(enabled: Boolean): Boolean {
+        val next = if (::scanSoundPlayer.isInitialized) {
+            scanSoundPlayer.setEnabled(enabled)
+        } else {
+            enabled
+        }
+        runOnUiThread {
+            if (::webView.isInitialized && isWebPageFinished) {
+                webView.evaluateJavascript(
+                    "window.onAuremScannerSoundChanged && window.onAuremScannerSoundChanged($next)",
+                    null
+                )
+            }
+        }
+        return next
+    }
+
+    fun playScanSuccessSound(): Boolean {
+        return if (::scanSoundPlayer.isInitialized) {
+            scanSoundPlayer.playScanSuccess()
+        } else {
+            false
+        }
+    }
+
     companion object {
         const val PERMANENT_WEB_CLIENT_ID = "119004603451-bnmu5tolkta41d5fgas0geueekpmf8bj.apps.googleusercontent.com"
     }
@@ -1032,6 +1066,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        scanSoundPlayer = ScanSoundPlayer(applicationContext)
         AuremFirebaseMessagingService.attachActivity(this) { getGoogleIdToken() }
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -1091,6 +1126,7 @@ class MainActivity : AppCompatActivity() {
                 view?.evaluateJavascript("window.onAuremAuthChanged && window.onAuremAuthChanged($authJson)", null)
                 view?.evaluateJavascript("window.onAuremOwnerAccessChanged && window.onAuremOwnerAccessChanged($ownerJson)", null)
                 view?.evaluateJavascript("window.onAuremUpdateStateChanged && window.onAuremUpdateStateChanged($updateJson)", null)
+                view?.evaluateJavascript("window.onAuremScannerSoundChanged && window.onAuremScannerSoundChanged(${isScannerSoundEnabled()})", null)
                 if (::appUpdaterManager.isInitialized) {
                     appUpdaterManager.maybeAutoCheckOnStartup()
                 }
@@ -1231,6 +1267,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         ownerCheckHandler.removeCallbacksAndMessages(null)
+        if (::scanSoundPlayer.isInitialized) {
+            scanSoundPlayer.shutdown()
+        }
         AuremFirebaseMessagingService.detachActivity(this)
         if (networkCallbackRegistered) {
             try {
