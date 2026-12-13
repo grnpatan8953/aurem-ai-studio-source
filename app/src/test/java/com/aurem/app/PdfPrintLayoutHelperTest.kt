@@ -156,5 +156,26 @@ class PdfPrintLayoutHelperTest {
                 requestedMediaHeightPts = null
             )
         )
+
+        // PDF A4 pages truncated by PdfDocument integer rounding (595x841 vs ISO_A4 595x842)
+        // must still passthrough at exact 1:1 physical scale without OEM fit-shrink
+        val truncatedA4 = listOf(595 to 841)
+        assertTrue(
+            PdfPrintLayoutHelper.canPassthroughDirectly(
+                pageSizesPts = truncatedA4,
+                selectedIndices = listOf(0),
+                totalPages = 1,
+                requestedMediaWidthPts = PdfPrintLayoutHelper.A4_PORTRAIT_WIDTH_PTS,
+                requestedMediaHeightPts = PdfPrintLayoutHelper.A4_PORTRAIT_HEIGHT_PTS
+            )
+        )
+        val planTruncated = PdfPrintLayoutHelper.planPage(
+            pageIndex = 0,
+            srcWidthPts = 595,
+            srcHeightPts = 841,
+            requestedMediaWidthPts = PdfPrintLayoutHelper.A4_PORTRAIT_WIDTH_PTS,
+            requestedMediaHeightPts = PdfPrintLayoutHelper.A4_PORTRAIT_HEIGHT_PTS
+        )
+        assertEquals(1.0f, planTruncated.scale, 0.005f)
     }
 }

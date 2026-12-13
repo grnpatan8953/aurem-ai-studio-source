@@ -22,7 +22,7 @@ import {initTutorials} from './tutorials.js';
 
 const $=id=>document.getElementById(id);
 
-const clean=()=>({master:null,stockFile:'',eanFile:'',importedAt:null,selected:{},issues:{},overrides:{},totalScans:0,duplicates:0,permanent:[],focus:[],nonCoreFocus:[],nonCoreFocusFile:'',nonCoreFocusAt:null,monthlyFile:'',monthlyAt:null,nameOverrides:{},theme:'dark',walkId:'',walkStatus:'in-progress',pairedPc:null,printMode:'standard',saverMargin:0,paperSelection:'ALL',printHistory:[],walkHistory:[]});
+const clean=()=>({master:null,stockFile:'',eanFile:'',importedAt:null,selected:{},issues:{},overrides:{},totalScans:0,duplicates:0,permanent:[],focus:[],nonCoreFocus:[],nonCoreFocusFile:'',nonCoreFocusAt:null,monthlyFile:'',monthlyAt:null,nameOverrides:{},theme:'dark',walkId:'',walkStatus:'in-progress',pairedPc:null,printMode:'standard',saverMargin:3,paperSelection:'ALL',printHistory:[],walkHistory:[]});
 
 let quickEditCode=null,historyReturnState=null,historyReturnMode='core',historyViewRecord=null,historyViewIndex=-1;
 let expandedRecentCodes=new Set(),expandedCoreBoardCodes=new Set(),coreHistorySelectedCodes=new Set(),coreHistoryPriceMode='snapshot',historyDateFilterVal='';
@@ -1111,7 +1111,7 @@ async function reusePrintJob(id,onlyCode=null){
 
  state.selected=next;state.issues={};state.totalScans=available.length;state.duplicates=0;state.walkStatus='in-progress';state.walkId='FW-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
 
- state.printMode=job.mode==='saver'?'saver':'standard';state.saverMargin=[0,1,2,3].includes(job.margin)?job.margin:0;state.paperSelection=['WHITE','YELLOW','ALL'].includes(job.paper)?job.paper:'ALL';
+ state.printMode=job.mode==='saver'?'saver':'standard';state.saverMargin=[0,1,2,3].includes(job.margin)?(job.margin||3):3;state.paperSelection=['WHITE','YELLOW','ALL'].includes(job.paper)?job.paper:'ALL';
 
  for(const item of available){const manual=!!(item.isManual||item.choice?.isManual);if(manual)continue;const bc=baseKeyOf(item.code,item.choice),name=next[item.code].name;if(name!==state.master.products[bc].name)state.nameOverrides[bc]=name;else delete state.nameOverrides[bc]}
 
@@ -1162,7 +1162,7 @@ function renderBoards(){
 
  try{
 
-  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
+  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
 
   $('previewProduct').textContent=`${page.paper} paper · ${page.mode==='saver'?'Page Saver':page.size+' Standard'} · ${page.items.length} boards on this sheet`;
 
@@ -1685,7 +1685,7 @@ async function init(){connect();let verifiedLoadErr=null;await loadVerified().ca
 
  document.querySelectorAll('input[name=paperSelection]').forEach(x=>x.checked=x.value===(state.paperSelection||'ALL'));
 
- $('saverMargin').value=String(state.saverMargin||0);$('marginGroup').classList.toggle('hidden',state.printMode!=='saver');
+ $('saverMargin').value=String(state.saverMargin??3);$('marginGroup').classList.toggle('hidden',state.printMode!=='saver');
 
 window.auremAddBulkCoreBoards=async(entries,{mode='merge'}={})=>{
  if(!Array.isArray(entries)||!entries.length)return{added:0,updated:0};

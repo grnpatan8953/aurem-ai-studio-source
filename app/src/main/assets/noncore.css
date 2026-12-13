@@ -59,13 +59,11 @@
 }
 
 .nsection .sheet-stage {
-  max-height: 760px;
+  overflow: hidden;
 }
 
 .nsection .sheet-stage svg {
   max-width: 100%;
-  max-height: 700px;
-  width: auto;
   height: auto;
 }
 
@@ -836,8 +834,8 @@ body[data-theme="light"] .nb-stage {
     font-size: 11px;
     line-height: 1.25;
   }
-  .nsection .sheet-stage svg {
-    max-height: 540px;
+  .nsection .sheet-stage svg[viewBox="0 0 210 297"] {
+    width: min(100%, 430px);
   }
 }
 

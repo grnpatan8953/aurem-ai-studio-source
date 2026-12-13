@@ -11,6 +11,16 @@ const FONT_FOOT="'DejaVu Serif','Georgia','Times New Roman',serif";
 const FONT_FOOT_DIGITS="'Arial Black','DejaVu Sans','Liberation Sans',Arial,sans-serif";
 export const FORMAT_SIZE={'1/20':{cols:4,rows:5,portrait:false},'1/9':{cols:3,rows:3,portrait:false},'1/8':{cols:2,rows:4,portrait:true},'1/4':{cols:2,rows:2,portrait:false},'1/3':{cols:1,rows:3,portrait:true},'1/2':{cols:1,rows:2,portrait:true},'1/1':{cols:1,rows:1,portrait:false}};
 export const sizeSpec=size=>FORMAT_SIZE[size]||FORMAT_SIZE['1/8'];
+export const SAFE_PAGE_INSET_MM=3;
+export const REDUCED_BOARD_SCALE=0.90;
+export const REDUCED_BOARD_SIZES=new Set(['1/1','1/4','1/8','1/20']);
+export const boardSizeScale=size=>REDUCED_BOARD_SIZES.has(size)?REDUCED_BOARD_SCALE:1;
+export const sheetDimensionsMm=portrait=>({w:portrait?210:297,h:portrait?297:210});
+export function safeAreaGuideSvg(pwmm,phmm,insetMm=SAFE_PAGE_INSET_MM){
+ const m=Math.max(0,Number(insetMm)||0);
+ if(m<=0||pwmm<=2*m||phmm<=2*m)return '';
+ return `<g data-preview-guide="safe-area" pointer-events="none"><rect x="${m}" y="${m}" width="${(pwmm-2*m).toFixed(2)}" height="${(phmm-2*m).toFixed(2)}" fill="none" stroke="#64748b" stroke-opacity="0.55" stroke-width="0.4" stroke-dasharray="2.4 1.6"/></g>`;
+}
 let ctx;
 function measure(text,fontSize,fontFamily=FONT_NAME){try{ctx??=document.createElement('canvas').getContext('2d');ctx.font=`900 ${fontSize}px ${fontFamily}`;return ctx.measureText(String(text)).width}catch{return String(text).length*fontSize*.64}}
 function txt(text,x,y,size,opts={}){
@@ -226,20 +236,53 @@ export function pagePlan(selections){
  const groups=new Map();for(const item of selections){const size=item.choice.size||'1/8';if(!FORMAT_SIZE[size])throw Error('Unknown board size');const n=Number(item.choice.copies);if(!Number.isInteger(n)||n<1||n>300)throw Error('Copies must be a whole number 1 to 300');if(!groups.has(size))groups.set(size,[]);for(let i=0;i<n;i++)groups.get(size).push(item)}
  const pages=[];for(const[size,items]of groups){const g=sizeSpec(size);for(let j=0;j<items.length;j+=g.cols*g.rows)pages.push({...g,size,items:items.slice(j,j+g.cols*g.rows)})}return pages;
 }
-export function a4Svg(page,{watermark=false}={}){
- const W=page.portrait?210:297,H=page.portrait?297:210,cw=W/page.cols,ch=H/page.rows;let art=`<rect width="${W}" height="${H}" fill="white"/>`;
- page.items.forEach((item,i)=>{const b=boardSvg(item.product,item.format,item.choice,{watermark});const x=page.mode==='saver'?item.x:(i%page.cols)*cw,y=page.mode==='saver'?item.y:Math.floor(i/page.cols)*ch;const sw=page.mode==='saver'?item.w:cw,sh=page.mode==='saver'?item.h:ch;
- art+=b.svg.replace(/^<svg[^>]+>/,`<svg x="${x}" y="${y}" width="${sw}" height="${sh}" viewBox="0 0 ${b.width} ${b.height}" preserveAspectRatio="none">`);
- });return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}" aria-label="A4 printable layout">${art}</svg>`;
+export function computePageBoardPlacements(page,safeInsetMm=SAFE_PAGE_INSET_MM){
+ const {w:W,h:H}=sheetDimensionsMm(!!page.portrait);
+ if(page.mode==='saver'||page.saver){
+  return (page.items||[]).map(item=>{
+   const r=item.rect||item;
+   return {x:Number(r.x)||0,y:Number(r.y)||0,w:Number(r.w)||0,h:Number(r.h)||0};
+  });
+ }
+ const cols=Math.max(1,Number(page.cols)||1),rows=Math.max(1,Number(page.rows)||1);
+ const size=page.size||'1/8';
+ const scale=boardSizeScale(size);
+ const rawW=(W/cols)*scale,rawH=(H/rows)*scale;
+ const inset=Math.max(0,Number(safeInsetMm)||0);
+ const safeW=Math.max(1,W-2*inset),safeH=Math.max(1,H-2*inset);
+ const reqW=cols*rawW,reqH=rows*rawH;
+ const EPS=1e-6;
+ // Apply at most ONE uniform aspect-preserving fit factor, and only when the grid exceeds the safe area.
+ const fit=(reqW>safeW+EPS||reqH>safeH+EPS)?Math.min(safeW/reqW,safeH/reqH):1;
+ const bw=rawW*fit,bh=rawH*fit;
+ const slotW=safeW/cols,slotH=safeH/rows;
+ return (page.items||[]).map((_,i)=>{
+  const col=i%cols,row=Math.floor(i/cols);
+  const x=inset+col*slotW+(slotW-bw)*0.5;
+  const y=inset+row*slotH+(slotH-bh)*0.5;
+  return {x,y,w:bw,h:bh};
+ });
 }
-// Page Saver operates on complete physical board rectangles; it never scales or rotates artwork.
-// It is deliberately separate from Standard Mode, which remains the V2 arrangement.
-export function boardPhysicalSize(size){
- const g=sizeSpec(size),W=g.portrait?210:297,H=g.portrait?297:210;
- return{w:W/g.cols,h:H/g.rows,portrait:!!g.portrait};
+export function a4Svg(page,{watermark=false,showSafeGuide=false}={}){
+ const {w:W,h:H}=sheetDimensionsMm(!!page.portrait);
+ const rects=computePageBoardPlacements(page);
+ let art=`<rect width="${W}" height="${H}" fill="white"/>`;
+ (page.items||[]).forEach((item,i)=>{
+  const b=boardSvg(item.product,item.format,item.choice,{watermark});
+  const r=rects[i]||{x:0,y:0,w:W,h:H};
+  art+=b.svg.replace(/^<svg[^>]+>/,`<svg x="${r.x.toFixed(4)}" y="${r.y.toFixed(4)}" width="${r.w.toFixed(4)}" height="${r.h.toFixed(4)}" viewBox="0 0 ${b.width} ${b.height}" preserveAspectRatio="none">`);
+ });
+ if(showSafeGuide)art+=safeAreaGuideSvg(W,H);
+ return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}" aria-label="A4 printable layout">${art}</svg>`;
+}
+// Page Saver operates on complete physical board rectangles; it never distorts or rotates artwork.
+export function boardPhysicalSize(size,specOverride=null){
+ const g=specOverride||sizeSpec(size),{w:W,h:H}=sheetDimensionsMm(!!g.portrait);
+ const scale=boardSizeScale(size);
+ return{w:(W/g.cols)*scale,h:(H/g.rows)*scale,portrait:!!g.portrait,scale};
 }
 export function paperGroup(item){return item.format.focus?'YELLOW':'WHITE';}
-export function planByPaper(items,mode='standard',margin=0){
+export function planByPaper(items,mode='standard',margin=SAFE_PAGE_INSET_MM){
  const out=[];
  for(const color of ['WHITE','YELLOW']){
   const group=items.filter(x=>paperGroup(x)===color);if(!group.length)continue;
@@ -248,9 +291,9 @@ export function planByPaper(items,mode='standard',margin=0){
  }
  return out;
 }
-export function packMixedBoardsA4(entries,margin=0){
+export function packMixedBoardsA4(entries,margin=SAFE_PAGE_INSET_MM){
  if(![0,1,2,3].includes(Number(margin)))throw Error('Unsupported printer margin');
- const m=Number(margin),EPS=1e-6;
+ const safeInset=Math.max(SAFE_PAGE_INSET_MM,Number(margin)||0),EPS=1e-6;
  const items=entries.map((entry,idx)=>({
   entry,
   w:entry.phys.w,
@@ -258,18 +301,24 @@ export function packMixedBoardsA4(entries,margin=0){
   portrait:!!entry.phys.portrait,
   idx
  }));
+ let hasEdgeToEdgeItem=false;
  for(const it of items){
-  const fitsPort=it.w<=210-2*m+EPS&&it.h<=297-2*m+EPS;
-  const fitsLand=it.w<=297-2*m+EPS&&it.h<=210-2*m+EPS;
-  if(!fitsPort&&!fitsLand){
+  const fitsSafePort=it.w<=210-2*safeInset+EPS&&it.h<=297-2*safeInset+EPS;
+  const fitsSafeLand=it.w<=297-2*safeInset+EPS&&it.h<=210-2*safeInset+EPS;
+  const fitsFullPort=it.w<=210+EPS&&it.h<=297+EPS;
+  const fitsFullLand=it.w<=297+EPS&&it.h<=210+EPS;
+  if(!fitsFullPort&&!fitsFullLand){
    const szLabel=it.entry?.choice?.size||`${it.w}x${it.h}mm`;
-   throw Error(`A ${szLabel} board cannot fit at its physical size with ${m}mm margins. Select zero margin/borderless, or use Standard Mode.`);
+   throw Error(`A ${szLabel} board cannot fit on an A4 sheet.`);
   }
+  if(!fitsSafePort&&!fitsSafeLand)hasEdgeToEdgeItem=true;
+  if(!it.entry?.phys?.scale||it.entry.phys.scale>=1-1e-6)hasEdgeToEdgeItem=true;
  }
  let queue=items.slice().sort((a,b)=>(b.w*b.h-a.w*a.h)||(b.w-a.w)||(b.h-a.h)||(a.idx-b.idx));
+ const binMargin=hasEdgeToEdgeItem?0:safeInset;
  const createBin=portrait=>{
   const W=portrait?210:297,H=portrait?297:210;
-  return{portrait,W,H,free:[{x:m,y:m,w:W-2*m,h:H-2*m}],placements:[]};
+  return{portrait,W,H,free:[{x:binMargin,y:binMargin,w:W-2*binMargin,h:H-2*binMargin}],placements:[]};
  };
  const overlaps=(a,b)=>!(a.x>=b.x+b.w-EPS||a.x+a.w<=b.x+EPS||a.y>=b.y+b.h-EPS||a.y+a.h<=b.y+EPS);
  const pruneContained=free=>{
@@ -336,8 +385,8 @@ export function packMixedBoardsA4(entries,margin=0){
   }
   if(fitted)continue;
   const lead=queue[0];
-  const canPort=lead.w<=210-2*m+EPS&&lead.h<=297-2*m+EPS;
-  const canLand=lead.w<=297-2*m+EPS&&lead.h<=210-2*m+EPS;
+  const canPort=lead.w<=210-2*binMargin+EPS&&lead.h<=297-2*binMargin+EPS;
+  const canLand=lead.w<=297-2*binMargin+EPS&&lead.h<=210-2*binMargin+EPS;
   const simPort=canPort?simulateSinglePage(queue,true):null;
   const simLand=canLand?simulateSinglePage(queue,false):null;
   let winner=null;
@@ -348,17 +397,32 @@ export function packMixedBoardsA4(entries,margin=0){
   }else{
    winner=simPort||simLand;
   }
-  if(!winner||!winner.chosenIndices.length)throw Error(`Board could not fit at physical size with ${m}mm margins.`);
+  if(!winner||!winner.chosenIndices.length)throw Error(`Board could not fit at physical size with ${safeInset}mm margins.`);
   const usedSet=new Set(winner.chosenIndices);
   pages.push(winner.bin);
   queue=queue.filter((_,idx)=>!usedSet.has(idx));
  }
- return pages.map(pg=>({
-  portrait:pg.portrait,
-  items:pg.placements.map(pl=>({...pl.item.entry,x:pl.x,y:pl.y,w:pl.w,h:pl.h}))
- }));
+ return pages.map(pg=>{
+  const pls=pg.placements;
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  for(const pl of pls){
+   minX=Math.min(minX,pl.x);
+   minY=Math.min(minY,pl.y);
+   maxX=Math.max(maxX,pl.x+pl.w);
+   maxY=Math.max(maxY,pl.y+pl.h);
+  }
+  const usedW=Math.max(EPS,maxX-minX),usedH=Math.max(EPS,maxY-minY);
+  const safeW=pg.W-2*safeInset,safeH=pg.H-2*safeInset;
+  const fit=(usedW>safeW+EPS||usedH>safeH+EPS)?Math.min(safeW/usedW,safeH/usedH):1;
+  const offX=(pg.W-usedW*fit)*0.5-minX*fit;
+  const offY=(pg.H-usedH*fit)*0.5-minY*fit;
+  return {
+   portrait:pg.portrait,
+   items:pls.map(pl=>({...pl.item.entry,x:pl.x*fit+offX,y:pl.y*fit+offY,w:pl.w*fit,h:pl.h*fit}))
+  };
+ });
 }
-export function pageSaverPlan(items,margin=0){
+export function pageSaverPlan(items,margin=SAFE_PAGE_INSET_MM){
  if(![0,1,2,3].includes(Number(margin)))throw Error('Unsupported printer margin');
  const copies=[];
  for(const item of items){
@@ -765,22 +829,19 @@ export function coreBoardPdfDescriptors(selections,preparedPages=null){
  if(plan.length>150)throw Error('More than 150 A4 review pages. Split into smaller batches.');
  const svgCache=new Map();
  const descriptors=plan.map(page=>{
-  const pwmm=page.portrait?210:297,phmm=page.portrait?297:210;
-  const cw=pwmm/(page.cols||1),ch=phmm/(page.rows||1);
+  const {w:pwmm,h:phmm}=sheetDimensionsMm(!!page.portrait);
+  const rects=computePageBoardPlacements(page);
   return {
    prefix:'core',pwmm,phmm,
    boards:page.items.map((it,i)=>{
-    const x=page.mode==='saver'?it.x:(i%page.cols)*cw;
-    const y=page.mode==='saver'?it.y:Math.floor(i/page.cols)*ch;
-    const w=page.mode==='saver'?it.w:cw;
-    const h=page.mode==='saver'?it.h:ch;
+    const r=rects[i]||{x:0,y:0,w:pwmm,h:phmm};
     const itemKey=`${it.product?.code||''}|${it.choice?.size||''}|${it.choice?.style20||''}|${it.choice?.name||''}|${it.format?.format||''}|${it.format?.spCents||''}|${it.format?.mrpCents||''}|${!!it.format?.focus}`;
     let svg=svgCache.get(itemKey);
     if(!svg){
      svg=boardSvg(it.product,it.format,it.choice,{watermark:false}).svg;
      svgCache.set(itemKey,svg);
     }
-    return {x,y,w,h,svg};
+    return {x:r.x,y:r.y,w:r.w,h:r.h,svg};
    })
   };
  });

@@ -230,11 +230,26 @@ object NativeTurboPdfEngine {
         val perPage = cols * rows
         val totalPages = (totalCopies + perPage - 1) / perPage
 
-        val cellW = pageW.toFloat() / cols
-        val cellH = pageH.toFloat() / rows
-        val pad = min(cellW, cellH) * 0.02f
-        val drawAreaW = cellW - pad * 2f
-        val drawAreaH = cellH - pad * 2f
+        val sizeScale = if (boardSize == "1/1" || boardSize == "1/4" || boardSize == "1/8" || boardSize == "1/20") 0.90f else 1.0f
+        val safeInsetPt = 3f * MM_TO_PT
+        val safeW = max(1f, pageW.toFloat() - 2f * safeInsetPt)
+        val safeH = max(1f, pageH.toFloat() - 2f * safeInsetPt)
+        val rawCellW = (pageW.toFloat() / cols) * sizeScale
+        val rawCellH = (pageH.toFloat() / rows) * sizeScale
+        val reqW = cols * rawCellW
+        val reqH = rows * rawCellH
+        val fit = if (reqW > safeW + 1e-3f || reqH > safeH + 1e-3f) {
+            min(safeW / reqW, safeH / reqH)
+        } else {
+            1.0f
+        }
+        val boardW = rawCellW * fit
+        val boardH = rawCellH * fit
+        val slotW = safeW / cols
+        val slotH = safeH / rows
+        val pad = min(boardW, boardH) * 0.02f
+        val drawAreaW = boardW - pad * 2f
+        val drawAreaH = boardH - pad * 2f
         val scale = min(
             drawAreaW / max(1, bitmap.width).toFloat(),
             drawAreaH / max(1, bitmap.height).toFloat()
@@ -262,10 +277,10 @@ object NativeTurboPdfEngine {
                     for (r in 0 until rows) {
                         for (c in 0 until cols) {
                             if (rendered >= totalCopies) break
-                            val cellX = c * cellW
-                            val cellY = r * cellH
+                            val cellX = safeInsetPt + c * slotW + (slotW - boardW) * 0.5f
+                            val cellY = safeInsetPt + r * slotH + (slotH - boardH) * 0.5f
                             if (cols > 1 || rows > 1) {
-                                canvas.drawRect(cellX, cellY, cellX + cellW, cellY + cellH, guidePaint)
+                                canvas.drawRect(cellX, cellY, cellX + boardW, cellY + boardH, guidePaint)
                             }
                             val dx = cellX + pad + (drawAreaW - drawW) * 0.5f
                             val dy = cellY + pad + (drawAreaH - drawH) * 0.5f

@@ -6,7 +6,7 @@
    5. Touch-friendly drag & resize (`touch-action: none`), undo/reset, Portrait/Landscape synced to A4,
       sizes 1/1 (default) down to 1/20, and My Saved Designs persistence in `auremSmartReplicas`. */
 
-import { renderBoardPagesPdf } from './preview.js';
+import { renderBoardPagesPdf, computePageBoardPlacements, sheetDimensionsMm } from './preview.js';
 import { exportDescriptorPdf } from './turbo_export.js';
 import { attachAutoUppercase } from './app.js';
 
@@ -498,10 +498,7 @@ export function buildReplicaSheetPlan({ svg, boardSize = '1/1', orientation = 'p
   const perPage = cols * rows;
   const totalCopies = Math.max(1, Math.min(100, Number(copies) || 1));
   const isPortrait = orientation === 'portrait';
-  const pwmm = isPortrait ? 210 : 297;
-  const phmm = isPortrait ? 297 : 210;
-  const cw = pwmm / cols;
-  const ch = phmm / rows;
+  const { w: pwmm, h: phmm } = sheetDimensionsMm(isPortrait);
   const bw = isPortrait ? 705 : 1000;
   const bh = isPortrait ? 1000 : 705;
 
@@ -512,17 +509,21 @@ export function buildReplicaSheetPlan({ svg, boardSize = '1/1', orientation = 'p
   for (let p = 0; p < pagesCount; p++) {
     const startIdx = p * perPage;
     const countOnPage = Math.min(perPage, totalCopies - startIdx);
+    const rects = computePageBoardPlacements({
+      portrait: isPortrait,
+      cols,
+      rows,
+      size: boardSize,
+      items: Array.from({ length: countOnPage })
+    });
     const boards = [];
     const sheetChunks = [];
     for (let i = 0; i < countOnPage; i++) {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      const x = col * cw;
-      const y = row * ch;
-      boards.push({ x, y, w: cw, h: ch, svg });
+      const r = rects[i];
+      boards.push({ x: r.x, y: r.y, w: r.w, h: r.h, svg });
       sheetChunks.push(svg.replace(
         /^<svg[^>]*>/,
-        `<svg x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${cw.toFixed(2)}" height="${ch.toFixed(2)}" viewBox="0 0 ${bw} ${bh}" preserveAspectRatio="xMidYMid meet">`
+        `<svg x="${r.x.toFixed(4)}" y="${r.y.toFixed(4)}" width="${r.w.toFixed(4)}" height="${r.h.toFixed(4)}" viewBox="0 0 ${bw} ${bh}" preserveAspectRatio="xMidYMid meet">`
       ));
     }
     descriptors.push({ prefix: 'replica', pwmm, phmm, boards });

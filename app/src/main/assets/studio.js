@@ -2,7 +2,7 @@
    Full real image generation, Google Login integration, Option A/B typography overlay,
    PDF/image saving, WhatsApp sharing, printing and local IndexedDB persistence. */
 
-import {jpegPdf} from './preview.js';
+import {jpegPdf,SAFE_PAGE_INSET_MM,boardSizeScale,sheetDimensionsMm} from './preview.js';
 import {exportImageSheetWithTurbo} from './turbo_export.js';
 import {attachAutoUppercase} from './app.js';
 
@@ -76,10 +76,11 @@ const studioSizes = {
   '1/1': {cols: 1, rows: 1, portrait: false},
   '1/2': {cols: 1, rows: 2, portrait: true},
   '1/3': {cols: 1, rows: 3, portrait: true},
-  '1/4': {cols: 2, rows: 2, portrait: true},
+  '1/4': {cols: 2, rows: 2, portrait: false},
+  '1/6': {cols: 2, rows: 3, portrait: true},
   '1/8': {cols: 2, rows: 4, portrait: true},
-  '1/9': {cols: 3, rows: 3, portrait: true},
-  '1/20': {cols: 4, rows: 5, portrait: true}
+  '1/9': {cols: 3, rows: 3, portrait: false},
+  '1/20': {cols: 4, rows: 5, portrait: false}
 };
 
 function makeStudioCanvas(w, h) {
@@ -109,14 +110,25 @@ async function sheetPdf(imgSrc, orientation, boardSize = '1/1', copies = 1) {
   const totalPages = Math.ceil(totalCopies / perPage);
 
   const portrait = (boardSize === '1/1') ? (orientation === 'portrait') : cfg.portrait;
-  const wmm = portrait ? 210 : 297, hmm = portrait ? 297 : 210;
+  const {w: wmm, h: hmm} = sheetDimensionsMm(portrait);
   const pageW = Math.round(wmm * 6), pageH = Math.round(hmm * 6);
 
-  const cellW = pageW / cols;
-  const cellH = pageH / rows;
-  const pad = Math.round(Math.min(cellW, cellH) * 0.02);
-  const drawAreaW = cellW - pad * 2;
-  const drawAreaH = cellH - pad * 2;
+  const scaleFactor = boardSizeScale(boardSize);
+  const safeInset = SAFE_PAGE_INSET_MM * 6;
+  const safeW = pageW - safeInset * 2;
+  const safeH = pageH - safeInset * 2;
+  const rawCellW = (pageW / cols) * scaleFactor;
+  const rawCellH = (pageH / rows) * scaleFactor;
+  const reqW = cols * rawCellW;
+  const reqH = rows * rawCellH;
+  const fit = (reqW > safeW + 1e-3 || reqH > safeH + 1e-3) ? Math.min(safeW / reqW, safeH / reqH) : 1;
+  const boardW = rawCellW * fit;
+  const boardH = rawCellH * fit;
+  const slotW = safeW / cols;
+  const slotH = safeH / rows;
+  const pad = Math.round(Math.min(boardW, boardH) * 0.02);
+  const drawAreaW = boardW - pad * 2;
+  const drawAreaH = boardH - pad * 2;
   const factor = Math.min(drawAreaW / Math.max(1, img.width), drawAreaH / Math.max(1, img.height));
   const w = Math.max(1, Math.round(img.width * factor));
   const h = Math.max(1, Math.round(img.height * factor));
@@ -161,14 +173,14 @@ async function sheetPdf(imgSrc, orientation, boardSize = '1/1', copies = 1) {
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           if (renderedCopies >= totalCopies) break;
-          const cellX = c * cellW;
-          const cellY = r * cellH;
+          const cellX = safeInset + c * slotW + (slotW - boardW) / 2;
+          const cellY = safeInset + r * slotH + (slotH - boardH) / 2;
 
           if (cols > 1 || rows > 1) {
             ctx.strokeStyle = '#cccccc';
             ctx.lineWidth = 1;
             ctx.setLineDash([4, 4]);
-            ctx.strokeRect(cellX, cellY, cellW, cellH);
+            ctx.strokeRect(cellX, cellY, boardW, boardH);
             ctx.setLineDash([]);
           }
 

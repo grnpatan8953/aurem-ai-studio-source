@@ -136,7 +136,7 @@ export function isVectorDescriptorEligible(descriptors) {
 export function computeExportKey(prefix, descriptors) {
   const safePrefix = String(prefix || 'pdf').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 18) || 'pdf';
   const tplMap = new Map();
-  const sigParts = [`v2:${safePrefix}:${descriptors.length}`];
+  const sigParts = [`v3:${safePrefix}:${descriptors.length}`];
   for (const page of descriptors) {
     const pw = Math.round(Number(page.pwmm) * 100) / 100;
     const ph = Math.round(Number(page.phmm) * 100) / 100;
@@ -437,7 +437,7 @@ export async function exportImageSheetWithTurbo({
     : (typeof window !== 'undefined' ? window.AUREMNative : null);
 
   const safePrefix = String(keyPrefix || 'studio').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 18) || 'studio';
-  const rawSig = `img:${safePrefix}:${contentDigest(imageDataUrl)}:${orientation}:${boardSize}:${copies}`;
+  const rawSig = `img2:${safePrefix}:${contentDigest(imageDataUrl)}:${orientation}:${boardSize}:${copies}`;
   const digest = contentDigest(rawSig).replace(/[^a-zA-Z0-9_-]/g, '_');
   const exportKey = `tx_${safePrefix}_${digest}`.slice(0, 90);
   const fileNameOrTitle = action === 'print' ? jobTitle : fileName;
