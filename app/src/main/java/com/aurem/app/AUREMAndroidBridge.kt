@@ -18,6 +18,7 @@ import android.webkit.JavascriptInterface
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.json.JSONArray
 import org.json.JSONObject
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -558,6 +559,147 @@ class AUREMAndroidBridge(private val activity: Activity) {
             code to rawBody
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun postSmartReplicaAnalyzeRequest(
+        imageDataUrl: String,
+        ocrHintsJson: String,
+        token: String
+    ): Pair<Int, String> {
+        var conn: javax.net.ssl.HttpsURLConnection? = null
+        return try {
+            val url = java.net.URL("https://aurem-ai-test.grnpatan8953.workers.dev/smart-replica/analyze")
+            conn = (url.openConnection() as javax.net.ssl.HttpsURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 45000
+                doInput = true
+                doOutput = true
+                useCaches = false
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            val hintsArray = try {
+                if (ocrHintsJson.isBlank()) JSONArray() else JSONArray(ocrHintsJson)
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val payload = JSONObject()
+                .put("imageDataUrl", imageDataUrl)
+                .put("ocrHints", hintsArray)
+                .toString()
+            conn.outputStream.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+                os.flush()
+            }
+            val code = conn.responseCode
+            val rawBody = try {
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            } catch (_: Exception) {
+                ""
+            }
+            code to rawBody
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    @JavascriptInterface
+    fun analyzeSmartReplicaVision(
+        imageDataUrl: String,
+        ocrHintsJson: String,
+        idToken: String,
+        requestId: String
+    ) {
+        val blockedMsg = checkBridgeEnforcementBlocked()
+        if (blockedMsg != null) {
+            activity.runOnUiThread {
+                webViewCallback(
+                    "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, false, '', ${JSONObject.quote(blockedMsg)})"
+                )
+            }
+            return
+        }
+        aiExecutor.execute {
+            val cleanImg = imageDataUrl.trim()
+            if (cleanImg.isEmpty()) {
+                activity.runOnUiThread {
+                    webViewCallback(
+                        "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, false, '', 'Capture or select a board image first.')"
+                    )
+                }
+                return@execute
+            }
+            val mainAct = activity as? MainActivity
+            var effectiveToken = idToken.ifBlank { mainAct?.getGoogleIdToken() ?: "" }
+            if (effectiveToken.isBlank() && mainAct != null) {
+                effectiveToken = mainAct.refreshGoogleIdTokenSilentlyForAction()
+            }
+            if (effectiveToken.isBlank()) {
+                activity.runOnUiThread {
+                    webViewCallback(
+                        "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, false, '', 'Google Sign-In required for cloud AI layout reconstruction; using on-device reconstruction.')"
+                    )
+                }
+                return@execute
+            }
+            try {
+                var (code, rawBody) = postSmartReplicaAnalyzeRequest(cleanImg, ocrHintsJson, effectiveToken)
+                if (code == 401 && mainAct != null) {
+                    mainAct.clearExpiredAuthSession()
+                    val refreshed = mainAct.refreshGoogleIdTokenSilentlyForAction()
+                    if (refreshed.isNotBlank() && refreshed != effectiveToken) {
+                        effectiveToken = refreshed
+                        val retried = postSmartReplicaAnalyzeRequest(cleanImg, ocrHintsJson, effectiveToken)
+                        code = retried.first
+                        rawBody = retried.second
+                    }
+                }
+                if (code in 200..299) {
+                    val json = try { JSONObject(rawBody) } catch (_: Exception) { JSONObject() }
+                    val bp = json.optJSONObject("blueprint")
+                    if (json.optBoolean("ok", false) && bp != null) {
+                        val envelope = JSONObject()
+                            .put("provider", json.optString("provider", "ai"))
+                            .put("model", json.optString("model", ""))
+                            .put("blueprint", bp)
+                            .toString()
+                        activity.runOnUiThread {
+                            webViewCallback(
+                                "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, true, ${JSONObject.quote(envelope)}, '')"
+                            )
+                        }
+                    } else {
+                        val msg = json.optString("error", "AI Vision did not return a valid blueprint.")
+                        activity.runOnUiThread {
+                            webViewCallback(
+                                "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, false, '', ${JSONObject.quote(msg)})"
+                            )
+                        }
+                    }
+                } else {
+                    if (code == 401) {
+                        (activity as? MainActivity)?.clearExpiredAuthSession()
+                    }
+                    val serverErr = try { JSONObject(rawBody).optString("error", rawBody) } catch (_: Exception) { rawBody }
+                    val msg = serverErr.ifBlank { "Smart Replica AI request failed (HTTP $code)" }
+                    activity.runOnUiThread {
+                        webViewCallback(
+                            "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, false, '', ${JSONObject.quote(msg)})"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("SMART_REPLICA_AI", "analyzeSmartReplicaVision failed: ${e.message}")
+                val msg = e.localizedMessage ?: "Cloud Smart Replica AI unavailable"
+                activity.runOnUiThread {
+                    webViewCallback(
+                        "window.onAuremSmartReplicaAnalyzed && window.onAuremSmartReplicaAnalyzed(${JSONObject.quote(requestId)}, false, '', ${JSONObject.quote(msg)})"
+                    )
+                }
+            }
         }
     }
 

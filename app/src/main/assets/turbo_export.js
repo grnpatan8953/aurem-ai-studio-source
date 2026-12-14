@@ -6,13 +6,17 @@ const MAX_PREPARED_PDF_CACHE = 8;
 const UPLOAD_CHUNK_BYTES = 192 * 1024; // Multiple of 3 bytes for clean chunked base64 transfer
 const SINGLE_SHOT_LIMIT_BYTES = 512 * 1024;
 
-const GUJARATI_CHAR_RE = /[\u0A80-\u0AFF]/;
-const UNSUPPORTED_SVG_RE = /<(?:image|linearGradient|radialGradient|pattern|filter|mask|clipPath|foreignObject|style)\b|data:image\//i;
-const ALLOWED_SVG_TAG_RE = /^\/?(?:svg|g|rect|line|ellipse|polygon|path|text|tspan)$/i;
+const UNSUPPORTED_SVG_RE = /<(?:radialGradient|pattern|filter|mask|clipPath|foreignObject|style)\b/i;
+const ALLOWED_SVG_TAG_RE = /^\/?(?:svg|g|defs|lineargradient|stop|rect|circle|line|ellipse|polygon|path|image|text|tspan)$/i;
 
 const exportHistory = [];
 let lastDiagnostics = null;
 let turboSeq = 0;
+let activeTurboExports = 0;
+
+export function isTurboExportBusy() {
+  return activeTurboExports > 0;
+}
 
 const pendingNativeCallbacks = new Map();
 
@@ -101,7 +105,6 @@ function setCachedPreparedPdf(exportKey, blob, metrics, rawSig) {
 
 export function isVectorSvgEligible(svg) {
   if (typeof svg !== 'string' || !svg.length) return false;
-  if (GUJARATI_CHAR_RE.test(svg)) return false;
   if (UNSUPPORTED_SVG_RE.test(svg)) return false;
 
   const tagMatches = svg.matchAll(/<([\/A-Za-z][A-Za-z0-9:-]*)/g);
@@ -293,6 +296,8 @@ export async function exportDescriptorPdf({
     : (typeof window !== 'undefined' ? window.AUREMNative : null);
   const fileNameOrTitle = action === 'print' ? jobTitle : fileName;
   const { exportKey, rawSig } = computeExportKey(keyPrefix, descriptors);
+  activeTurboExports++;
+  try {
 
   // 1. Native Disk Cache Hit (instant cross-action reuse across Save / Share / Print)
   if (native?.hasPreparedExport && native?.executePreparedExport && native.hasPreparedExport(exportKey)) {
@@ -415,6 +420,10 @@ export async function exportDescriptorPdf({
     bytes: cachedEntry.blob.size
   });
   return { exportKey, blob: cachedEntry.blob, cached: cacheHit, diagnostics: diag };
+  } finally {
+    activeTurboExports = Math.max(0, activeTurboExports - 1);
+    if (typeof window !== 'undefined') window.auremMaybePresentUpdateModal?.();
+  }
 }
 
 export async function exportImageSheetWithTurbo({
@@ -441,6 +450,8 @@ export async function exportImageSheetWithTurbo({
   const digest = contentDigest(rawSig).replace(/[^a-zA-Z0-9_-]/g, '_');
   const exportKey = `tx_${safePrefix}_${digest}`.slice(0, 90);
   const fileNameOrTitle = action === 'print' ? jobTitle : fileName;
+  activeTurboExports++;
+  try {
 
   if (native?.hasPreparedExport && native?.executePreparedExport && native.hasPreparedExport(exportKey)) {
     const cbId = `tx_${Date.now()}_${++turboSeq}`;
@@ -539,6 +550,10 @@ export async function exportImageSheetWithTurbo({
     bytes: cachedEntry.blob.size
   });
   return { exportKey, blob: cachedEntry.blob, cached: cacheHit, diagnostics: diag };
+  } finally {
+    activeTurboExports = Math.max(0, activeTurboExports - 1);
+    if (typeof window !== 'undefined') window.auremMaybePresentUpdateModal?.();
+  }
 }
 
 if (typeof window !== 'undefined') {

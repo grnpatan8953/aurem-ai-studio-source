@@ -45,18 +45,27 @@ function makeCoreSelections(count = 160) {
   return selections;
 }
 
-test('isVectorSvgEligible routes native vector SVGs vs WebView-only Gujarati/image SVGs', () => {
+test('isVectorSvgEligible routes native vector SVGs (incl. Gujarati, images, gradients, circles) vs WebView-only filters', () => {
   const sampleSel = makeCoreSelections(1)[0];
   const coreArt = boardSvg(sampleSel.product, sampleSel.format, sampleSel.choice);
   assert.equal(isVectorSvgEligible(coreArt.svg), true);
 
-  // Bilingual Gujarati SVG must route to WebView fallback (Noto Sans Gujarati shaping)
+  // Bilingual Gujarati SVG now runs through native Skia PdfDocument (letterSpacing disabled in NativeTurboPdfEngine)
   const gujSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="705" viewBox="0 0 1000 705"><rect width="1000" height="705" fill="white"/><text x="500" y="300">ઘઉંનો લોટ</text></svg>';
-  assert.equal(isVectorSvgEligible(gujSvg), false);
+  assert.equal(isVectorSvgEligible(gujSvg), true);
 
-  // Image/Replica SVG must route to WebView raster fallback
+  // Embedded image / Smart Replica SVG now runs through native Skia PdfDocument
   const imgSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="705" viewBox="0 0 1000 705"><image href="data:image/jpeg;base64,/9j/4AAQ" x="0" y="0" width="1000" height="705"/></svg>';
-  assert.equal(isVectorSvgEligible(imgSvg), false);
+  assert.equal(isVectorSvgEligible(imgSvg), true);
+
+  // Gradients & circles (Banner Art / Custom Boards) are supported natively
+  const gradSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="705"><defs><linearGradient id="g"><stop stop-color="#ffd54f"/><stop offset="100%" stop-color="#ffb300"/></linearGradient></defs><rect width="1000" height="705" fill="url(#g)"/><circle cx="500" cy="350" r="80" fill="yellow"/></svg>';
+  assert.equal(isVectorSvgEligible(gradSvg), true);
+
+  // Complex WebView-only constructs still fall back safely
+  assert.equal(isVectorSvgEligible('<svg><radialGradient id="rg"/><circle cx="10" cy="10" r="5" fill="url(#rg)"/></svg>'), false);
+  assert.equal(isVectorSvgEligible('<svg><filter id="f"/><rect width="10" height="10"/></svg>'), false);
+  assert.equal(isVectorSvgEligible('<svg><foreignObject width="10" height="10"/></svg>'), false);
 });
 
 test('coreBoardPdfDescriptors + compileVectorPayload deduplicates templates for 20-page A4 batch', () => {
@@ -88,6 +97,27 @@ test('coreBoardPdfDescriptors + compileVectorPayload deduplicates templates for 
   const editedDesc = coreBoardPdfDescriptors(edited).descriptors;
   const { exportKey: editedKey } = computeExportKey('core', editedDesc);
   assert.notEqual(exportKey, editedKey);
+});
+
+test('Loose Grocery & Smart Replica descriptors invalidate exportKey on text, image, or copy edits', () => {
+  const guj1 = [{
+    pwmm: 297, phmm: 210,
+    boards: [{ x: 14.85, y: 10.5, w: 267.3, h: 189, svg: '<svg viewBox="0 0 1000 705"><rect width="1000" height="705" fill="white"/><text x="500" y="250">ઘઉંનો લોટ</text><text x="500" y="520">₹ 42</text></svg>' }]
+  }];
+  const guj2 = [{
+    pwmm: 297, phmm: 210,
+    boards: [{ x: 14.85, y: 10.5, w: 267.3, h: 189, svg: '<svg viewBox="0 0 1000 705"><rect width="1000" height="705" fill="white"/><text x="500" y="250">ઘઉંનો લોટ</text><text x="500" y="520">₹ 45</text></svg>' }]
+  }];
+  assert.ok(isVectorDescriptorEligible(guj1));
+  assert.notEqual(computeExportKey('loose_grocery', guj1).exportKey, computeExportKey('loose_grocery', guj2).exportKey);
+
+  const repSvg = '<svg viewBox="0 0 1000 1414"><rect width="1000" height="1414" fill="#fff"/><image href="data:image/jpeg;base64,/9j/AAA" x="50" y="50" width="200" height="200"/><text x="500" y="700">69%</text></svg>';
+  const rep1Page = [{ pwmm: 210, phmm: 297, boards: [{ x: 10.5, y: 14.85, w: 189, h: 267.3, svg: repSvg }] }];
+  const rep2Pages = [rep1Page[0], rep1Page[0]];
+  assert.ok(isVectorDescriptorEligible(rep2Pages));
+  const payload = compileVectorPayload(computeExportKey('smart_replica', rep2Pages).exportKey, rep2Pages);
+  assert.equal(payload.templates.length, 1, 'Repeated Smart Replica pages must deduplicate to 1 SVG template');
+  assert.notEqual(computeExportKey('smart_replica', rep1Page).exportKey, computeExportKey('smart_replica', rep2Pages).exportKey);
 });
 
 test('exportDescriptorPdf native vector path reuses prepared PDF across Save -> Share -> Print', async () => {

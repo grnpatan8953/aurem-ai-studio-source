@@ -5,10 +5,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.util.Base64
@@ -21,8 +23,8 @@ import kotlin.math.roundToInt
 
 /**
  * Native Android Skia PdfDocument renderer for AUREM Turbo Export Engine.
- * Produces crisp, resolution-independent vector PDFs for CORE, NON-CORE (without Gujarati/photos),
- * Round Boards, and Notebook Boards, plus fast tiled A4 PDFs for AI Board Studio.
+ * Produces crisp, resolution-independent vector PDFs across CORE, NON-CORE (including Gujarati & photos),
+ * Round Boards, Notebook Boards, Loose Grocery, and Smart Replica, plus fast tiled A4 PDFs for AI Board Studio.
  */
 object NativeTurboPdfEngine {
 
@@ -84,14 +86,60 @@ object NativeTurboPdfEngine {
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
         }
+        val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
         private val typefaceCache = HashMap<String, Typeface>()
+        private val imageBitmapCache = HashMap<String, Bitmap?>()
 
-        fun typefaceFor(fontFamily: String, fontWeight: Int): Typeface {
-            val key = "${fontFamily.lowercase()}|$fontWeight"
+        private val gujaratiBoldTypeface: Typeface? by lazy {
+            runCatching {
+                val f = File("/system/fonts/NotoSansGujarati-Bold.ttf")
+                if (f.exists()) Typeface.createFromFile(f) else null
+            }.getOrNull()
+        }
+
+        private val gujaratiRegularTypeface: Typeface? by lazy {
+            runCatching {
+                val f = File("/system/fonts/NotoSansGujarati-Regular.ttf")
+                if (f.exists()) Typeface.createFromFile(f) else null
+            }.getOrNull()
+        }
+
+        fun decodeDataImage(href: String): Bitmap? {
+            if (href.isBlank()) return null
+            if (imageBitmapCache.containsKey(href)) return imageBitmapCache[href]
+            val bmp = try {
+                if (href.startsWith("data:image/", ignoreCase = true) && href.contains("base64,", ignoreCase = true)) {
+                    val b64 = href.substringAfter("base64,")
+                    val raw = Base64.decode(b64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+            imageBitmapCache[href] = bmp
+            return bmp
+        }
+
+        fun recycleBitmaps() {
+            for (bmp in imageBitmapCache.values) {
+                if (bmp != null && !bmp.isRecycled) bmp.recycle()
+            }
+            imageBitmapCache.clear()
+        }
+
+        fun typefaceFor(fontFamily: String, fontWeight: Int, sampleText: String = ""): Typeface {
+            val isBold = fontWeight >= 600
+            val lower = fontFamily.lowercase()
+            val needsGujarati = lower.contains("gujarati") || containsGujarati(sampleText)
+            val key = "${lower}|$fontWeight|$needsGujarati"
             return typefaceCache.getOrPut(key) {
-                val lower = fontFamily.lowercase()
+                if (needsGujarati) {
+                    val guj = if (isBold) (gujaratiBoldTypeface ?: gujaratiRegularTypeface) else (gujaratiRegularTypeface ?: gujaratiBoldTypeface)
+                    return@getOrPut guj ?: Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+                }
                 val primary = lower.split(',').firstOrNull()?.trim()?.trim('\'', '"').orEmpty()
-                val isBold = fontWeight >= 600
                 when {
                     primary.contains("serif") || primary == "georgia" || primary.contains("times") ->
                         Typeface.create(Typeface.SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
@@ -104,6 +152,20 @@ object NativeTurboPdfEngine {
                 }
             }
         }
+    }
+
+    private fun containsGujarati(text: String): Boolean {
+        for (ch in text) {
+            if (ch in '\u0A80'..'\u0AFF') return true
+        }
+        return false
+    }
+
+    private fun containsIndicScript(text: String): Boolean {
+        for (ch in text) {
+            if (ch in '\u0900'..'\u0DFF') return true
+        }
+        return false
     }
 
     fun buildVectorPdf(payloadJson: String, cache: TurboExportCache): NativeBuildMetrics {
@@ -172,6 +234,7 @@ object NativeTurboPdfEngine {
             writeMs = (System.nanoTime() - writeStartNs) / 1_000_000L
             cachedFile
         } finally {
+            rctx.recycleBitmaps()
             pdfDoc.close()
         }
 
@@ -265,6 +328,15 @@ object NativeTurboPdfEngine {
             pathEffect = DashPathEffect(floatArrayOf(3f, 3f), 0f)
         }
 
+        val scaledBitmap: Bitmap? = if (totalCopies > 1 && (drawW < bitmap.width * 0.85f || drawH < bitmap.height * 0.85f)) {
+            val targetW = min(bitmap.width, max(1, (drawW * 2.2f).roundToInt()))
+            val targetH = min(bitmap.height, max(1, (drawH * 2.2f).roundToInt()))
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        } else {
+            null
+        }
+        val activeBitmap = scaledBitmap ?: bitmap
+
         val pdfDoc = PdfDocument()
         val outFile = try {
             var rendered = 0
@@ -274,18 +346,23 @@ object NativeTurboPdfEngine {
                 try {
                     val canvas = page.canvas
                     canvas.drawColor(Color.WHITE)
+                    val countOnPage = min(perPage, totalCopies - rendered)
+                    val usedCols = min(cols, countOnPage).coerceAtLeast(1)
+                    val usedRows = min(rows, (countOnPage + cols - 1) / cols).coerceAtLeast(1)
+                    val originX = safeInsetPt + (safeW - usedCols * slotW) * 0.5f
+                    val originY = safeInsetPt + (safeH - usedRows * slotH) * 0.5f
                     for (r in 0 until rows) {
                         for (c in 0 until cols) {
                             if (rendered >= totalCopies) break
-                            val cellX = safeInsetPt + c * slotW + (slotW - boardW) * 0.5f
-                            val cellY = safeInsetPt + r * slotH + (slotH - boardH) * 0.5f
+                            val cellX = originX + c * slotW + (slotW - boardW) * 0.5f
+                            val cellY = originY + r * slotH + (slotH - boardH) * 0.5f
                             if (cols > 1 || rows > 1) {
                                 canvas.drawRect(cellX, cellY, cellX + boardW, cellY + boardH, guidePaint)
                             }
                             val dx = cellX + pad + (drawAreaW - drawW) * 0.5f
                             val dy = cellY + pad + (drawAreaH - drawH) * 0.5f
                             val dst = RectF(dx, dy, dx + drawW, dy + drawH)
-                            canvas.drawBitmap(bitmap, null, dst, imgPaint)
+                            canvas.drawBitmap(activeBitmap, null, dst, imgPaint)
                             rendered++
                         }
                         if (rendered >= totalCopies) break
@@ -306,6 +383,7 @@ object NativeTurboPdfEngine {
             cachedFile
         } finally {
             pdfDoc.close()
+            if (scaledBitmap != null && !scaledBitmap.isRecycled && scaledBitmap !== bitmap) scaledBitmap.recycle()
             if (!bitmap.isRecycled) bitmap.recycle()
         }
 
@@ -341,7 +419,7 @@ object NativeTurboPdfEngine {
         if (vb.minX != 0f || vb.minY != 0f) {
             canvas.translate(-vb.minX, -vb.minY)
         }
-        drawNodes(canvas, tpl.parsed.nodes, tpl.pathCache, rctx)
+        drawNodes(canvas, tpl.parsed.nodes, tpl.parsed.gradients, tpl.pathCache, rctx)
         canvas.restore()
     }
 
@@ -355,9 +433,44 @@ object NativeTurboPdfEngine {
         }
     }
 
+    private fun applyFillPaint(
+        fillColor: Int?,
+        fillUrlId: String?,
+        bounds: RectF,
+        gradients: Map<String, SvgVectorParser.LinearGradientDef>,
+        rctx: RenderContext
+    ): Boolean {
+        rctx.fillPaint.shader = null
+        if (fillUrlId != null) {
+            val grad = gradients[fillUrlId]
+            if (grad != null && grad.stops.isNotEmpty()) {
+                val x0 = if (grad.unitsUserSpace) grad.x1 else bounds.left + grad.x1 * bounds.width()
+                val y0 = if (grad.unitsUserSpace) grad.y1 else bounds.top + grad.y1 * bounds.height()
+                val x1 = if (grad.unitsUserSpace) grad.x2 else bounds.left + grad.x2 * bounds.width()
+                val y1 = if (grad.unitsUserSpace) grad.y2 else bounds.top + grad.y2 * bounds.height()
+                val colors = grad.stops.map { it.color }.toIntArray()
+                val pos = grad.stops.map { it.offset }.toFloatArray()
+                rctx.fillPaint.color = Color.WHITE
+                rctx.fillPaint.shader = if (colors.size >= 2) {
+                    LinearGradient(x0, y0, x1, y1, colors, pos, Shader.TileMode.CLAMP)
+                } else {
+                    rctx.fillPaint.color = colors[0]
+                    null
+                }
+                return true
+            }
+        }
+        if (fillColor != null) {
+            rctx.fillPaint.color = fillColor
+            return true
+        }
+        return false
+    }
+
     private fun drawNodes(
         canvas: Canvas,
         nodes: List<SvgVectorParser.VectorNode>,
+        gradients: Map<String, SvgVectorParser.LinearGradientDef>,
         pathCache: IdentityHashMapWrapper,
         rctx: RenderContext
     ) {
@@ -366,19 +479,52 @@ object NativeTurboPdfEngine {
                 is SvgVectorParser.VectorNode.Group -> {
                     canvas.save()
                     applyTransforms(canvas, node.transforms)
-                    drawNodes(canvas, node.children, pathCache, rctx)
+                    drawNodes(canvas, node.children, gradients, pathCache, rctx)
                     canvas.restore()
                 }
+                is SvgVectorParser.VectorNode.ImageNode -> {
+                    val bmp = rctx.decodeDataImage(node.href)
+                    if (bmp != null && node.width > 0f && node.height > 0f && node.opacity > 0f) {
+                        val dstBounds = RectF(node.x, node.y, node.x + node.width, node.y + node.height)
+                        val par = node.preserveAspectRatio.lowercase()
+                        val drawRect = if (par == "none") {
+                            dstBounds
+                        } else {
+                            val bw = max(1, bmp.width).toFloat()
+                            val bh = max(1, bmp.height).toFloat()
+                            val scale = if (par.contains("slice")) {
+                                max(node.width / bw, node.height / bh)
+                            } else {
+                                min(node.width / bw, node.height / bh)
+                            }
+                            val dw = bw * scale
+                            val dh = bh * scale
+                            val dx = node.x + (node.width - dw) * 0.5f
+                            val dy = node.y + (node.height - dh) * 0.5f
+                            RectF(dx, dy, dx + dw, dy + dh)
+                        }
+                        rctx.imgPaint.alpha = (node.opacity * 255f).roundToInt().coerceIn(0, 255)
+                        canvas.save()
+                        canvas.clipRect(dstBounds)
+                        canvas.drawBitmap(bmp, null, drawRect, rctx.imgPaint)
+                        canvas.restore()
+                        rctx.imgPaint.alpha = 255
+                    }
+                }
                 is SvgVectorParser.VectorNode.RectNode -> {
-                    node.fillColor?.let { c ->
-                        rctx.fillPaint.color = c
-                        canvas.drawRect(node.x, node.y, node.x + node.width, node.y + node.height, rctx.fillPaint)
+                    val rect = RectF(node.x, node.y, node.x + node.width, node.y + node.height)
+                    val rounded = node.rx > 0f || node.ry > 0f
+                    if (applyFillPaint(node.fillColor, node.fillUrlId, rect, gradients, rctx)) {
+                        if (rounded) canvas.drawRoundRect(rect, node.rx, node.ry, rctx.fillPaint)
+                        else canvas.drawRect(rect, rctx.fillPaint)
+                        rctx.fillPaint.shader = null
                     }
                     node.strokeColor?.let { c ->
                         if (node.strokeWidth > 0f) {
                             rctx.strokePaint.color = c
                             rctx.strokePaint.strokeWidth = node.strokeWidth
-                            canvas.drawRect(node.x, node.y, node.x + node.width, node.y + node.height, rctx.strokePaint)
+                            if (rounded) canvas.drawRoundRect(rect, node.rx, node.ry, rctx.strokePaint)
+                            else canvas.drawRect(rect, rctx.strokePaint)
                         }
                     }
                 }
@@ -393,15 +539,29 @@ object NativeTurboPdfEngine {
                 }
                 is SvgVectorParser.VectorNode.EllipseNode -> {
                     val oval = RectF(node.cx - node.rx, node.cy - node.ry, node.cx + node.rx, node.cy + node.ry)
-                    node.fillColor?.let { c ->
-                        rctx.fillPaint.color = c
+                    if (applyFillPaint(node.fillColor, node.fillUrlId, oval, gradients, rctx)) {
                         canvas.drawOval(oval, rctx.fillPaint)
+                        rctx.fillPaint.shader = null
                     }
                     node.strokeColor?.let { c ->
                         if (node.strokeWidth > 0f) {
                             rctx.strokePaint.color = c
                             rctx.strokePaint.strokeWidth = node.strokeWidth
                             canvas.drawOval(oval, rctx.strokePaint)
+                        }
+                    }
+                }
+                is SvgVectorParser.VectorNode.CircleNode -> {
+                    val bounds = RectF(node.cx - node.r, node.cy - node.r, node.cx + node.r, node.cy + node.r)
+                    if (applyFillPaint(node.fillColor, node.fillUrlId, bounds, gradients, rctx)) {
+                        canvas.drawCircle(node.cx, node.cy, node.r, rctx.fillPaint)
+                        rctx.fillPaint.shader = null
+                    }
+                    node.strokeColor?.let { c ->
+                        if (node.strokeWidth > 0f) {
+                            rctx.strokePaint.color = c
+                            rctx.strokePaint.strokeWidth = node.strokeWidth
+                            canvas.drawCircle(node.cx, node.cy, node.r, rctx.strokePaint)
                         }
                     }
                 }
@@ -413,9 +573,11 @@ object NativeTurboPdfEngine {
                             poly.lineTo(node.points[i].first, node.points[i].second)
                         }
                         poly.close()
-                        node.fillColor?.let { c ->
-                            rctx.fillPaint.color = c
+                        val bounds = RectF()
+                        poly.computeBounds(bounds, true)
+                        if (applyFillPaint(node.fillColor, node.fillUrlId, bounds, gradients, rctx)) {
                             canvas.drawPath(poly, rctx.fillPaint)
+                            rctx.fillPaint.shader = null
                         }
                         node.strokeColor?.let { c ->
                             if (node.strokeWidth > 0f) {
@@ -433,9 +595,11 @@ object NativeTurboPdfEngine {
                         canvas.save()
                         applyTransforms(canvas, node.transforms)
                     }
-                    node.fillColor?.let { c ->
-                        rctx.fillPaint.color = c
+                    val bounds = RectF()
+                    path.computeBounds(bounds, true)
+                    if (applyFillPaint(node.fillColor, node.fillUrlId, bounds, gradients, rctx)) {
                         canvas.drawPath(path, rctx.fillPaint)
+                        rctx.fillPaint.shader = null
                     }
                     node.strokeColor?.let { c ->
                         if (node.strokeWidth > 0f) {
@@ -459,11 +623,15 @@ object NativeTurboPdfEngine {
         letterSpacingPx: Float,
         rctx: RenderContext
     ) {
-        paint.typeface = rctx.typefaceFor(span.fontFamily, span.fontWeight)
+        paint.typeface = rctx.typefaceFor(span.fontFamily, span.fontWeight, span.text)
         paint.textSize = max(1f, span.fontSize)
         paint.textAlign = Paint.Align.LEFT
         paint.isFakeBoldText = span.fontWeight >= 900 && !paint.typeface.isBold
-        paint.letterSpacing = if (letterSpacingPx != 0f) letterSpacingPx / max(1f, span.fontSize) else 0f
+        paint.letterSpacing = if (letterSpacingPx != 0f && !containsIndicScript(span.text)) {
+            letterSpacingPx / max(1f, span.fontSize)
+        } else {
+            0f
+        }
     }
 
     private fun measureSpanWidth(

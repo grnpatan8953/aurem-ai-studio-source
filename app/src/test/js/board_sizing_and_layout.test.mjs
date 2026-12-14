@@ -252,3 +252,71 @@ test('Smart Replica sheet plan applies 0.90x to reduced sizes and enforces >= 3m
     assert.ok(b.x >= 3 - 1e-6 && b.y >= 3 - 1e-6);
   }
 });
+
+test('1/20 partial A4 sheet (1 or 2 boards) centers symmetrically in both preview SVG and PDF descriptors', () => {
+  const single = [makeItem('1/20', 1, '1')];
+  const pages1 = pagePlan(single);
+  assert.equal(pages1.length, 1);
+  const { descriptors: desc1 } = coreBoardPdfDescriptors(single, pages1);
+  const r1 = desc1[0].boards[0];
+  assert.ok(Math.abs(r1.w - 66.825) < 1e-5);
+  assert.ok(Math.abs(r1.h - 37.8) < 1e-5);
+  // Dead center of 297x210 A4 sheet
+  assert.ok(Math.abs(r1.x - (297 - 66.825) / 2) < 1e-4, `Expected centered X, got ${r1.x}`);
+  assert.ok(Math.abs(r1.y - (210 - 37.8) / 2) < 1e-4, `Expected centered Y, got ${r1.y}`);
+
+  const clean1 = a4Svg(pages1[0], { watermark: false, showSafeGuide: false });
+  const m = clean1.match(/<svg x="([0-9.]+)" y="([0-9.]+)" width="([0-9.]+)" height="([0-9.]+)"/);
+  assert.ok(m, 'Missing nested SVG rect');
+  assert.ok(Math.abs(Number(m[1]) - r1.x) < 1e-3);
+  assert.ok(Math.abs(Number(m[2]) - r1.y) < 1e-3);
+
+  // Two 1/20 boards center as a horizontal pair vertically centered on A4
+  const two = [makeItem('1/20', 2, '2')];
+  const pages2 = pagePlan(two);
+  const rects2 = computePageBoardPlacements(pages2[0]);
+  assert.equal(rects2.length, 2);
+  assert.ok(Math.abs(rects2[0].y - rects2[1].y) < 1e-5);
+  assert.ok(Math.abs(rects2[0].x - (297 - (rects2[1].x + rects2[1].w))) < 1e-4, '2-board 1/20 pair must be horizontally symmetric');
+  assert.ok(Math.abs(rects2[0].y - (210 - (rects2[0].y + rects2[0].h))) < 1e-4, '2-board 1/20 pair must be vertically symmetric');
+
+  // NON-CORE portrait 1/20 single board also centers at 0.90x scale
+  const ncSingle = computePageBoardPlacements({ cols: 4, rows: 5, portrait: true, size: '1/20', items: [{}] });
+  assert.ok(Math.abs(ncSingle[0].w - 47.25) < 1e-5);
+  assert.ok(Math.abs(ncSingle[0].h - 53.46) < 1e-5);
+  assert.ok(Math.abs(ncSingle[0].x - (210 - 47.25) / 2) < 1e-4);
+  assert.ok(Math.abs(ncSingle[0].y - (297 - 53.46) / 2) < 1e-4);
+});
+
+test('1/20 compactBoardSvg aligns ONLY footer to center, matches Rupee/ONLY baselines, and centers product name', () => {
+  const { boardSvg } = preview;
+  const badam = { code: '100000088', name: '8 BADAM-1 KG', mrp: 1400, retail: 1099 };
+  const fmtOnly = boardFormat(badam, new Set(), new Set(), 'ONLY');
+  const resOnly = boardSvg(badam, fmtOnly, { name: badam.name, size: '1/20', copies: 1, manualFormat: 'ONLY' });
+
+  assert.equal(resOnly.overflow, false);
+  // Centered product name at x=700 without artificial full-width stretching for short names
+  assert.ok(resOnly.svg.includes('x="700.00"'), 'Product name should be centered at W/2=700');
+  assert.ok(resOnly.svg.includes('data-zone="product-name"'));
+
+  // Centered MRP footer on ONLY board
+  const footMatch = resOnly.svg.match(/<text[^>]*data-zone="compact-footer"[^>]*>/);
+  assert.ok(footMatch, 'Expected compact-footer node');
+  assert.ok(footMatch[0].includes('x="700.00"'), `Expected centered ONLY footer at x=700, got ${footMatch[0]}`);
+  assert.ok(footMatch[0].includes('text-anchor="middle"'), `Expected middle anchor on ONLY footer, got ${footMatch[0]}`);
+
+  // Qualifier baseline aligned with numeric artwork bottom edge (~377)
+  const qualMatch = resOnly.svg.match(/<text[^>]*y="([0-9.]+)"[^>]*data-zone="qualifier"/);
+  assert.ok(qualMatch, 'Expected qualifier node');
+  const qualY = Number(qualMatch[1]);
+  assert.ok(qualY >= 365 && qualY <= 380, `Expected aligned qualifier baseline ~376, got ${qualY}`);
+
+  // ₹ OFF keeps left MRP + right Price balanced
+  const fmtOff = boardFormat(badam, new Set(), new Set(), '₹ OFF');
+  const resOff = boardSvg(badam, fmtOff, { name: badam.name, size: '1/20', copies: 1, manualFormat: '₹ OFF' });
+  const offFootMatches = [...resOff.svg.matchAll(/<text[^>]*data-zone="compact-footer"[^>]*>/g)];
+  assert.equal(offFootMatches.length, 2, '₹ OFF should show both MRP and Price footers');
+  assert.ok(offFootMatches[0][0].includes('text-anchor="start"'));
+  assert.ok(offFootMatches[1][0].includes('text-anchor="end"'));
+});
+

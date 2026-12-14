@@ -20,6 +20,8 @@
 const EXPECTED_CLIENT_ID = "119004603451-bnmu5tolkta41d5fgas0geueekpmf8bj.apps.googleusercontent.com";
 const DAILY_LIMIT_PER_USER = 10;
 const DAILY_TRANSLATE_LIMIT_PER_USER = 300;
+const DAILY_SMART_REPLICA_LIMIT_PER_USER = 40;
+const SMART_REPLICA_VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
 
 const ALLOWED_MODELS = [
   "@cf/black-forest-labs/flux-2-klein-4b",
@@ -88,7 +90,8 @@ async function verifyGoogleToken(idToken) {
       email: payload.email || "",
       name: payload.name || "",
       dayKey: `aurem:quota:${today}:${userId}`,
-      translateDayKey: `aurem:trquota:${today}:${userId}`
+      translateDayKey: `aurem:trquota:${today}:${userId}`,
+      smartReplicaDayKey: `aurem:srquota:${today}:${userId}`
     };
   } catch (err) {
     return { valid: false, error: "Token verification network error: " + err.message };
@@ -204,6 +207,182 @@ async function handleTranslate(request, env, user, cors) {
   );
 }
 
+function extractFirstJsonObject(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const fenced = s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  try {
+    return JSON.parse(fenced);
+  } catch (_) {}
+  const first = s.indexOf("{");
+  const last = s.lastIndexOf("}");
+  if (first >= 0 && last > first) {
+    try {
+      return JSON.parse(s.slice(first, last + 1));
+    } catch (_) {}
+  }
+  return null;
+}
+
+const SMART_REPLICA_VISION_PROMPT = [
+  "You are a retail signage layout & print-reconstruction vision engine.",
+  "Inspect the provided retail promotional board image and optional OCR bounding-box hints, and reconstruct the ENTIRE poster as a clean editable vector Blueprint v3 JSON object.",
+  "Return STRICT JSON ONLY (no markdown, no prose) with this exact top-level schema:",
+  "{",
+  '  "schemaVersion": 3,',
+  '  "orientation": "portrait" | "landscape",',
+  '  "background": { "type": "solid" | "gradient", "color": "#HEX", "color2": "#HEX", "angle": 90 },',
+  '  "borders": [{ "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1, "strokeColor": "#HEX", "strokeWidth": 6..24, "rx": 0 }],',
+  '  "panels": [{ "id": "p1", "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1, "fillColor": "#HEX", "strokeColor": "#HEX", "strokeWidth": 0, "rx": 0 }],',
+  '  "dividers": [{ "x1": 0..1, "y1": 0..1, "x2": 0..1, "y2": 0..1, "color": "#HEX", "width": 4..18, "style": "solid" }],',
+  '  "shapes": [{ "kind": "rect"|"circle"|"ellipse"|"badge", "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1, "fillColor": "#HEX", "strokeColor": "#HEX", "strokeWidth": 0, "rx": 0 }],',
+  '  "artworkCrops": [{ "id": "art1", "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1, "label": "brand logo", "keepInReconstruction": true }],',
+  '  "elements": [{',
+  '    "id": "el-1", "panelId": "", "role": "heading"|"subheading"|"product"|"price"|"mrp"|"discount"|"warranty"|"size_qty"|"footer"|"label",',
+  '    "text": "...", "x": 0..1, "y": 0..1, "w": 0..1, "h": 0..1, "align": "center"|"left"|"right",',
+  '    "fontFamily": "display"|"sans"|"serif", "fontWeight": "700"|"800"|"900", "fontSizePct": 1.5..28,',
+  '    "textColor": "#HEX", "bgFillColor": "", "uppercase": false, "uncertain": false, "uncertainReason": ""',
+  "  }]",
+  "}",
+  "CRITICAL RULES:",
+  "1. All coordinates x, y, w, h, x1, y1, x2, y2 MUST be normalized decimals between 0 and 1 relative to the full board.",
+  "2. Detect multi-panel split boards (two-column left/right or stacked panels, shared top heading, center vertical divider, distinct panel fill colors like yellow or white).",
+  "3. Detect exact hierarchy: brand logos/artwork crops, headings, product titles, giant discounts/prices (e.g. 69%, ₹1099 ONLY), warranty strips, qty/size notes (e.g. (3 PCS SET)), and footers (e.g. (FINAL PRICE ON THE PRODUCT)).",
+  "4. NEVER include text lines inside artworkCrops. Only use artworkCrops for pure brand icons, emblems, or illustrations.",
+  "5. Keep generous clean padding inside borders and dividers so text boxes never touch borders or cross dividers.",
+  "6. NEVER guess blurry, distorted, or cropped digits/words. Preserve only clearly readable characters and set uncertain: true with a brief uncertainReason if any token is unclear."
+].join("\n");
+
+async function handleSmartReplicaAnalyze(request, env, user, cors) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return new Response(JSON.stringify({ error: "Invalid JSON body" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json", ...cors }
+    });
+  }
+
+  const imageDataUrl = String(body?.imageDataUrl || "").trim();
+  const imgMatch = imageDataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!imgMatch) {
+    return new Response(JSON.stringify({ error: "Missing or invalid imageDataUrl (expected JPEG/PNG/WebP data URL)" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json", ...cors }
+    });
+  }
+  const mimeType = imgMatch[1].toLowerCase() === "image/jpg" ? "image/jpeg" : imgMatch[1].toLowerCase();
+  const base64Data = imgMatch[2].replace(/\s+/g, "");
+  if (base64Data.length > 6_800_000) {
+    return new Response(JSON.stringify({ error: "Image payload exceeds maximum 5MB upload size." }), {
+      status: 413,
+      headers: { "Content-Type": "application/json", ...cors }
+    });
+  }
+
+  const ocrHints = Array.isArray(body?.ocrHints) ? body.ocrHints.slice(0, 48) : [];
+
+  try {
+    const usage = await checkAndIncrementUsage(env, user.smartReplicaDayKey, DAILY_SMART_REPLICA_LIMIT_PER_USER);
+    if (!usage.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: `Daily Smart Replica AI quota reached (${DAILY_SMART_REPLICA_LIMIT_PER_USER}/day). Local offline layout analysis remains available.`,
+          quotaReached: true
+        }),
+        { status: 429, headers: { "Content-Type": "application/json", ...cors } }
+      );
+    }
+  } catch (quotaErr) {
+    return new Response(
+      JSON.stringify({ error: "Quota enforcement error: " + quotaErr.message }),
+      { status: 500, headers: { "Content-Type": "application/json", ...cors } }
+    );
+  }
+
+  const hintsText = ocrHints.length
+    ? `\nOn-device OCR bounding-box hints (normalized xNorm/yNorm/wNorm/hNorm):\n${JSON.stringify(ocrHints.map(h => ({
+        text: h.text, x: h.xNorm, y: h.yNorm, w: h.wNorm, h: h.hNorm, fg: h.textColorHex, bg: h.bgColorHex
+      })))}`
+    : "\nNo local OCR hints were available; read the image directly.";
+
+  const fullPrompt = `${SMART_REPLICA_VISION_PROMPT}${hintsText}`;
+
+  // 1. Prefer Gemini 2.5 Flash Vision when GEMINI_API_KEY secret is configured on the Worker
+  if (env.GEMINI_API_KEY) {
+    try {
+      const gemRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              role: "user",
+              parts: [
+                { text: fullPrompt },
+                { inline_data: { mime_type: mimeType, data: base64Data } }
+              ]
+            }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: "application/json"
+            }
+          })
+        }
+      );
+      if (gemRes.ok) {
+        const gemJson = await gemRes.json();
+        const rawText = gemJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const parsed = extractFirstJsonObject(rawText);
+        if (parsed && Array.isArray(parsed.elements)) {
+          return new Response(
+            JSON.stringify({ ok: true, provider: "gemini", model: "gemini-2.5-flash", blueprint: parsed }),
+            { headers: { "Content-Type": "application/json", ...cors } }
+          );
+        }
+      }
+    } catch (_) {
+      // Fall through cleanly to Cloudflare Workers AI vision model
+    }
+  }
+
+  // 2. Fallback: Cloudflare Workers AI Vision model (no external secret required)
+  try {
+    const aiRes = await env.AI.run(SMART_REPLICA_VISION_MODEL, {
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: fullPrompt },
+            { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64Data}` } }
+          ]
+        }
+      ],
+      max_tokens: 2048,
+      temperature: 0.1
+    });
+    const rawText = aiRes?.response ?? aiRes?.result?.response ?? aiRes?.choices?.[0]?.message?.content ?? "";
+    const parsed = extractFirstJsonObject(rawText);
+    if (parsed && Array.isArray(parsed.elements)) {
+      return new Response(
+        JSON.stringify({ ok: true, provider: "cloudflare-ai", model: SMART_REPLICA_VISION_MODEL, blueprint: parsed }),
+        { headers: { "Content-Type": "application/json", ...cors } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ error: "Vision model returned unparseable blueprint JSON." }),
+      { status: 502, headers: { "Content-Type": "application/json", ...cors } }
+    );
+  } catch (err) {
+    return new Response(
+      JSON.stringify({ error: "Smart Replica AI analysis failed: " + (err?.message || String(err)) }),
+      { status: 502, headers: { "Content-Type": "application/json", ...cors } }
+    );
+  }
+}
+
 export default {
   async fetch(request, env) {
     const cors = getCorsHeaders();
@@ -222,9 +401,12 @@ export default {
           defaultModel: DEFAULT_MODEL,
           supportedModels: ALLOWED_MODELS,
           translateEndpoint: "/translate",
+          smartReplicaEndpoint: "/smart-replica/analyze",
+          smartReplicaVisionModel: SMART_REPLICA_VISION_MODEL,
           translateModels: TRANSLATE_MODELS,
           freeTierQuota: `${DAILY_LIMIT_PER_USER} generations/day`,
           translateQuota: `${DAILY_TRANSLATE_LIMIT_PER_USER} translations/day`,
+          smartReplicaQuota: `${DAILY_SMART_REPLICA_LIMIT_PER_USER} reconstructions/day`,
           timestamp: new Date().toISOString()
         }),
         { headers: { "Content-Type": "application/json", ...cors } }
@@ -261,6 +443,9 @@ export default {
 
     if (path === "/translate") {
       return handleTranslate(request, env, user, cors);
+    }
+    if (path === "/smart-replica/analyze") {
+      return handleSmartReplicaAnalyze(request, env, user, cors);
     }
 
     // Enforce durable daily free usage quota

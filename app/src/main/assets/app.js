@@ -20,6 +20,10 @@ import {applyBulkEditToMap,undoBulkEditOnMap} from './phase1_helpers.js';
 
 import {initTutorials} from './tutorials.js';
 
+import {isTurboExportBusy} from './turbo_export.js';
+
+import {evaluateAutoUpdatePrompt,getUpdatePopupCopy} from './updater_popup.js';
+
 const $=id=>document.getElementById(id);
 
 const clean=()=>({master:null,stockFile:'',eanFile:'',importedAt:null,selected:{},issues:{},overrides:{},totalScans:0,duplicates:0,permanent:[],focus:[],nonCoreFocus:[],nonCoreFocusFile:'',nonCoreFocusAt:null,monthlyFile:'',monthlyAt:null,nameOverrides:{},theme:'dark',walkId:'',walkStatus:'in-progress',pairedPc:null,printMode:'standard',saverMargin:3,paperSelection:'ALL',printHistory:[],walkHistory:[]});
@@ -243,7 +247,7 @@ function scannerStatus(text){const el=$('sharedScannerStatus');if(el)el.textCont
 function showScannerCandidate(number='',uncertain=false,note=''){const panel=$('scannerCandidate');panel?.classList.remove('hidden');$('scannerCandidateInput').value=number;$('scannerCandidateUncertainty').textContent=uncertain?'Review carefully: recognition is uncertain. Edit or retake before lookup.':note;$('scannerCandidateInput').readOnly=true;$('scannerEditNumber').textContent='Edit Number';$('scannerCandidateInput').focus({preventScroll:true})}
 function hideScannerCandidate(){ $('scannerCandidate')?.classList.add('hidden');$('scannerCandidateInput').value='';$('scannerCandidateInput').readOnly=true;$('scannerEditNumber').textContent='Edit Number';scannerCandidateFromManual=false}
 function ean13Valid(s){if(!/^\d{13}$/.test(s))return false;let sum=0;for(let i=0;i<12;i++)sum+=Number(s[i])*(i%2?3:1);return(10-sum%10)%10===Number(s[12])}
-function closeSharedScanner(){sharedBarcodeActive=false;sharedOcrBusy=false;clearTimeout(scannerLoopTimer);scannerLoopTimer=0;if(sharedScannerStream){sharedScannerStream.getTracks().forEach(t=>t.stop());sharedScannerStream=null}const v=$('sharedScannerVideo');if(v){v.pause();v.srcObject=null}const d=$('sharedScannerDialog');if(d?.open)d.close();hideScannerCandidate();cameraActive=false;if($('cameraBtn'))$('cameraBtn').textContent='Scan';if($('nScanCamera'))$('nScanCamera').textContent='Scan'}
+function closeSharedScanner(){sharedBarcodeActive=false;sharedOcrBusy=false;clearTimeout(scannerLoopTimer);scannerLoopTimer=0;if(sharedScannerStream){sharedScannerStream.getTracks().forEach(t=>t.stop());sharedScannerStream=null}const v=$('sharedScannerVideo');if(v){v.pause();v.srcObject=null}const d=$('sharedScannerDialog');if(d?.open)d.close();hideScannerCandidate();cameraActive=false;if($('cameraBtn'))$('cameraBtn').textContent='Scan';if($('nScanCamera'))$('nScanCamera').textContent='Scan';if(typeof maybeAutoPresentUpdateModal==='function')maybeAutoPresentUpdateModal();}
 async function openSharedCamera(defaultMode='barcode',callback=()=>{}){if(sharedScannerStream){closeSharedScanner();return}if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera permission or secure camera access is unavailable.');const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});sharedScannerStream=stream;scannerCallback=callback;scannerMode=defaultMode;ocrSamples=[];scannerCandidateFromManual=false;lastConfirmedScanWasManual=false;const d=$('sharedScannerDialog'),v=$('sharedScannerVideo');if(d&&!d.open)d.showModal();v.srcObject=stream;await v.play();$('scannerModeBarcode').classList.toggle('active',scannerMode==='barcode');$('scannerModeNumbers').classList.toggle('active',scannerMode==='numbers');$('scannerModeHint').textContent=scannerMode==='barcode'?'Scan (Barcode)':'Scan (Numbers)';$('scannerManual').classList.add('hidden');hideScannerCandidate();runScannerMode();return v}
 window.auremStopScanner=closeSharedScanner;window.auremScannerActive=()=>!!sharedScannerStream;
 function runScannerMode(){$('scannerModeBarcode').classList.toggle('active',scannerMode==='barcode');$('scannerModeNumbers').classList.toggle('active',scannerMode==='numbers');$('scannerModeHint').textContent=scannerMode==='barcode'?'Scan (Barcode)':'Scan (Numbers) · Experimental, on-device recognition';clearTimeout(scannerLoopTimer);sharedBarcodeActive=scannerMode==='barcode';scannerCandidateFromManual=false;lastConfirmedScanWasManual=false;if(scannerMode==='barcode'){hideScannerCandidate();scannerStatus('Looking for barcode…');runBarcodeLoop()}else{sharedBarcodeActive=false;scannerStatus('Looking for barcode…');ocrSamples=[];manualEntryAvailableAt=Date.now()+9000;runNumbersLoop()}}
@@ -695,6 +699,7 @@ function hideMiniPreview(triggerOnClose=false){
  const onCloseCb=triggerOnClose?miniPreviewHandlers.onClose:null;
  miniPreviewHandlers={onEdit:null,onFullPreview:null,onClose:null,variants:[],index:0};
  if(typeof onCloseCb==='function')onCloseCb();
+ if(typeof maybeAutoPresentUpdateModal==='function')maybeAutoPresentUpdateModal();
 }
 function showMiniPreview({title='',meta='',svg='',variants=null,onEdit=null,onFullPreview=null,onClose=null}={}){
  const box=$('auremMiniPreview');
@@ -1657,7 +1662,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('boardList').addEventListener('click',e=>{const tog=e.target.closest('[data-btoggle]');if(tog){const code=tog.dataset.btoggle;if(expandedCoreBoardCodes.has(code))expandedCoreBoardCodes.delete(code);else expandedCoreBoardCodes.add(code);renderBoards();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),srcP=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent,srcF=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus,fmt=boardFormat(prod,new Set(srcP||[]),new Set(srcF||[]),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const del=e.target.closest('[data-delete]');if(del){const code=del.dataset.delete,name=state.selected[code]?.name||state.master?.products?.[code]?.name||code;const promptMsg=historyReturnState?`Remove this board from this saved walk view?\n\n${name}`:`Remove this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){delete state.selected[code];coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);if(editorCode===code)editorCode=null;if(quickEditCode===code)quickEditCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const q=e.target.closest('[data-quick]');if(q)return openBoardQuickEdit(q.dataset.quick);const b=e.target.closest('[data-jump]');if(!b)return;editorCode=b.dataset.jump;selectTab('scan');$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
  $('boardList').addEventListener('change',e=>{const chk=e.target.closest('[data-cboard-check],[data-chist-check]');if(chk){const code=chk.dataset.cboardCheck||chk.dataset.chistCheck;const selSet=activeCoreSelectionSet();if(chk.checked)selSet.add(code);else selSet.delete(code);previewPage=0;renderBoards();return;}const cp=e.target.closest('[data-cboard-copies],[data-chist-copies]');if(cp){const code=cp.dataset.cboardCopies||cp.dataset.chistCopies,n=Number(cp.value);if(state.selected[code]&&Number.isInteger(n)&&n>=1&&n<=300){state.selected[code].copies=n;previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards();}else if(state.selected[code]){cp.value=String(state.selected[code].copies||1);toast('Copies must be 1 to 300');}}});
 
- $('addAllFocus').addEventListener('click',addAllFocus);$('saveQuickEdit').addEventListener('click',saveBoardQuickEdit);$('cancelQuickEdit').addEventListener('click',()=>{quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden')});$('historyList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reuse-history]');if(b)return reusePrintJob(b.dataset.reuseHistory);const one=e.target.closest('[data-reuse-one]');if(one){const picker=[...$('historyList').querySelectorAll('[data-history-product]')].find(x=>x.dataset.historyProduct===one.dataset.reuseOne);if(picker?.value)reusePrintJob(one.dataset.reuseOne,picker.value)}});
+ $('addAllFocus').addEventListener('click',addAllFocus);$('saveQuickEdit').addEventListener('click',saveBoardQuickEdit);$('cancelQuickEdit').addEventListener('click',()=>{quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');maybeAutoPresentUpdateModal();});$('historyList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reuse-history]');if(b)return reusePrintJob(b.dataset.reuseHistory);const one=e.target.closest('[data-reuse-one]');if(one){const picker=[...$('historyList').querySelectorAll('[data-history-product]')].find(x=>x.dataset.historyProduct===one.dataset.reuseOne);if(picker?.value)reusePrintJob(one.dataset.reuseOne,picker.value)}});
 
  $('saveWalk').addEventListener('click',saveWalk);$('finishWalk').addEventListener('click',finishWalk);$('clearCoreWalk').addEventListener('click',clearCoreWalk);$('startCoreWalk').addEventListener('click',startCoreWalk);
 
@@ -2141,19 +2146,32 @@ function formatBytesMb(bytes) {
   return (num / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-function isSafeToPresentAutoUpdatePrompt() {
-  if (ownerAccessState?.enforcementActive && ownerAccessState?.blocked) return false;
+function readUpdatePromptBlockers() {
   const lockOverlay = $('ownerAccessLockScreen');
-  if (lockOverlay && !lockOverlay.classList.contains('hidden')) return false;
-  if ($('sharedScannerDialog')?.open) return false;
-  if ($('walkDecisionDialog')?.open) return false;
   const miniPrev = $('auremMiniPreview');
-  if (miniPrev && !miniPrev.classList.contains('hidden')) return false;
+  const tutRoot = $('tutorialOverlayRoot');
   const activeTag = String(document.activeElement?.tagName || '').toUpperCase();
-  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return false;
-  const busySelectors = ['#shareWhatsAppBtn', '#downloadTestPdf', '#printReview', '#nShareWhatsApp', '#nPDF', '#nPrint'];
-  if (busySelectors.some((sel) => document.querySelector(sel)?.disabled)) return false;
-  return true;
+  const isVisible = id => {
+    const el = $(id);
+    return !!(el && !el.classList.contains('hidden'));
+  };
+  const anyDialogOpen = !!($('sharedScannerDialog')?.open || $('walkDecisionDialog')?.open || document.querySelector('dialog[open]'));
+  const exportInProgress = isTurboExportBusy() || (typeof corePrintInFlight !== 'undefined' && !!corePrintInFlight);
+  return {
+    ownerBlocked: !!(ownerAccessState?.enforcementActive && ownerAccessState?.blocked) || isVisible('ownerAccessLockScreen'),
+    scannerOpen: !!($('sharedScannerDialog')?.open || (typeof sharedScannerStream !== 'undefined' && sharedScannerStream)),
+    dialogOpen: anyDialogOpen || !!(lockOverlay && !lockOverlay.classList.contains('hidden')),
+    miniPreviewVisible: !!(miniPrev && !miniPrev.classList.contains('hidden')),
+    tutorialVisible: !!(tutRoot && !tutRoot.classList.contains('hidden')),
+    editorVisible: isVisible('editForm') || isVisible('boardQuickEdit') || isVisible('nEditor') || isVisible('repLayerControls'),
+    inputFocused: activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT',
+    exportBusy: exportInProgress
+  };
+}
+
+function isSafeToPresentAutoUpdatePrompt() {
+  const b = readUpdatePromptBlockers();
+  return !Object.values(b).some(Boolean);
 }
 
 function setAppUpdateDialogVisible(visible) {
@@ -2165,7 +2183,8 @@ function setAppUpdateDialogVisible(visible) {
 function renderAppUpdateUi() {
   const s = appUpdateState || {};
   const status = String(s.status || 'IDLE').toUpperCase();
-  const hasNewUpdate = status === 'UPDATE_AVAILABLE' || status === 'DOWNLOADING' || status === 'VERIFYING' || status === 'PERMISSION_REQUIRED' || status === 'READY_TO_INSTALL';
+  const copy = getUpdatePopupCopy(s);
+  const hasNewUpdate = copy.hasNewUpdate;
 
   const headerBtn = $('checkUpdatesBtn');
   const dot = $('updateAvailDot');
@@ -2182,14 +2201,8 @@ function renderAppUpdateUi() {
 
   const titleEl = $('appUpdateTitle');
   const badgeEl = $('appUpdateBadge');
-  if (titleEl) {
-    titleEl.textContent = hasNewUpdate
-      ? 'AUREM Update Available'
-      : (status === 'UP_TO_DATE' ? 'Up to Date' : (status === 'ERROR' ? 'Update Check Issue' : 'Check for Updates'));
-  }
-  if (badgeEl) {
-    badgeEl.textContent = hasNewUpdate ? 'NEW RELEASE READY' : 'AUREM APP UPDATE';
-  }
+  if (titleEl) titleEl.textContent = copy.heading;
+  if (badgeEl) badgeEl.textContent = copy.badge;
 
   const notesText = String(s.releaseNotes || '').trim();
   const showNotes = !!notesText && hasNewUpdate;
@@ -2228,13 +2241,17 @@ function renderAppUpdateUi() {
   const dlBtn = $('updateDownloadInstallBtn');
   if (dlBtn) {
     dlBtn.classList.toggle('hidden', !canDownloadOrInstall);
-    dlBtn.textContent = s.hasVerifiedApk ? 'Install Update' : 'Download & Install';
+    dlBtn.textContent = copy.primaryLabel;
     dlBtn.disabled = isDownloading || isVerifying;
   }
   $('updateSettingsBtn')?.classList.toggle('hidden', !needsPerm);
   $('updateRetryBtn')?.classList.toggle('hidden', !isErrorRetry);
   $('updateCancelBtn')?.classList.toggle('hidden', !(isDownloading && s.canCancel));
-  $('updateLaterBtn')?.classList.toggle('hidden', !canDownloadOrInstall);
+  const laterBtn = $('updateLaterBtn');
+  if (laterBtn) {
+    laterBtn.textContent = copy.secondaryLabel;
+    laterBtn.classList.toggle('hidden', !canDownloadOrInstall);
+  }
 
   const recheckBtn = $('updateRecheckBtn');
   if (recheckBtn) {
@@ -2245,16 +2262,17 @@ function renderAppUpdateUi() {
 }
 
 function maybeAutoPresentUpdateModal() {
-  const s = appUpdateState || {};
-  const status = String(s.status || '').toUpperCase();
-  const verCode = Number(s.latestVersionCode || 0);
-  if (status === 'UPDATE_AVAILABLE' && s.isAutoCheck && !s.dismissedLater && verCode > 0 && autoPromptShownVersion !== verCode) {
-    if (isSafeToPresentAutoUpdatePrompt()) {
-      autoPromptShownVersion = verCode;
-      setAppUpdateDialogVisible(true);
-    }
+  const decision = evaluateAutoUpdatePrompt({
+    updateState: appUpdateState,
+    autoPromptShownVersion,
+    blockers: readUpdatePromptBlockers()
+  });
+  if (decision.shouldShow) {
+    autoPromptShownVersion = decision.nextShownVersion;
+    setAppUpdateDialogVisible(true);
   }
 }
+window.auremMaybePresentUpdateModal = maybeAutoPresentUpdateModal;
 
 window.onAuremUpdateStateChanged = (nextState) => {
   if (nextState && typeof nextState === 'object') {
@@ -2310,6 +2328,8 @@ $('updateSettingsBtn')?.addEventListener('click', () => {
 });
 
 $('updateLaterBtn')?.addEventListener('click', () => {
+  appUpdateState = { ...appUpdateState, dismissedLater: true };
+  autoPromptShownVersion = Number(appUpdateState.latestVersionCode || autoPromptShownVersion || 0);
   window.AUREMNative?.dismissUpdateLater?.();
   setAppUpdateDialogVisible(false);
 });

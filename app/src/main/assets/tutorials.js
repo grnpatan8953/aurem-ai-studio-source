@@ -1098,6 +1098,7 @@ export function initTutorials() {
       exitPracticeMode();
     }
     renderFirstLaunchBanner();
+    window.auremMaybePresentUpdateModal?.();
   }
 
   mountHeaderButton();

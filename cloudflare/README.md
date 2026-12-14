@@ -63,6 +63,14 @@ binding = "AI_USAGE"
 id = "<your-kv-namespace-id>"
 ```
 
+### Smart Replica 3.0 Vision Endpoint (`/smart-replica/analyze`)
+- Uses `GEMINI_API_KEY` (Gemini 2.5 Flash structured JSON Vision) if added as a Cloudflare Secret:
+  ```bash
+  npx wrangler secret put GEMINI_API_KEY
+  ```
+- Automatically falls back to Cloudflare Workers AI (`@cf/meta/llama-3.2-11b-vision-instruct`) if `GEMINI_API_KEY` is not set.
+- Quota: 40 board reconstructions per user per day (`aurem:srquota:*` in `AI_USAGE`).
+
 ---
 
 ## Verification

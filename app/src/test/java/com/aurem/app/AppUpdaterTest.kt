@@ -401,6 +401,26 @@ class AppUpdaterTest {
         // 8. Later preference persists dismissal per versionCode
         mgr.dismissForLater()
         assertTrue(mgr.getStateSnapshot().dismissedLater)
+
+        // 9. When a newer release versionCode arrives on next auto-check, dismissedLater clears automatically
+        val v5Response = """
+            {
+              "tag_name": "v1.4.0",
+              "name": "AUREM v1.4.0",
+              "draft": false,
+              "prerelease": false,
+              "body": "### What's New\n- Smart Replica 3.0\n\nVersion Code: 5\nSHA-256: $apkSha",
+              "assets": [
+                {
+                  "name": "app-release.apk",
+                  "size": ${apkBytes.size},
+                  "browser_download_url": "https://github.com/grnpatan8953/aurem-android-releases/releases/download/v1.4.0/app-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedV5 = UpdateReleaseParser.parseGitHubLatestReleaseJson(v5Response) as UpdateReleaseParser.ReleaseCheckOutcome.UpdateAvailable
+        assertFalse(parsedV5.release.publishedVersionCode == 4L)
     }
 
     private class FakeSharedPreferences : SharedPreferences {

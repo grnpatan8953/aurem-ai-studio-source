@@ -880,3 +880,73 @@ body[data-theme="light"] .nb-stage {
   font-variant-numeric: tabular-nums;
 }
 
+.rep-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+.rep-view-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rep-view-pills .action.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rep-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  align-items: start;
+}
+
+.rep-compare-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rep-pane-tag {
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  text-align: center;
+}
+
+.rep-orig-img {
+  width: 100%;
+  height: auto;
+  max-height: 520px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.rep-uncertain-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #F59E0B;
+  color: #090E18;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+
+.rep-chip-uncertain {
+  border-color: #F59E0B !important;
+  color: #F59E0B !important;
+}
+
+

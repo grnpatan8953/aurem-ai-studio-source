@@ -33,6 +33,21 @@ object SvgVectorParser {
         object Close : PathCmd()
     }
 
+    data class GradientStop(
+        val offset: Float,
+        val color: Int
+    )
+
+    data class LinearGradientDef(
+        val id: String,
+        val x1: Float,
+        val y1: Float,
+        val x2: Float,
+        val y2: Float,
+        val unitsUserSpace: Boolean,
+        val stops: List<GradientStop>
+    )
+
     data class TextSpanStyle(
         val text: String,
         val fontFamily: String,
@@ -57,7 +72,10 @@ object SvgVectorParser {
             val height: Float,
             val fillColor: Int?,
             val strokeColor: Int?,
-            val strokeWidth: Float
+            val strokeWidth: Float,
+            val rx: Float = 0f,
+            val ry: Float = 0f,
+            val fillUrlId: String? = null
         ) : VectorNode()
 
         data class LineNode(
@@ -76,14 +94,26 @@ object SvgVectorParser {
             val ry: Float,
             val fillColor: Int?,
             val strokeColor: Int?,
-            val strokeWidth: Float
+            val strokeWidth: Float,
+            val fillUrlId: String? = null
+        ) : VectorNode()
+
+        data class CircleNode(
+            val cx: Float,
+            val cy: Float,
+            val r: Float,
+            val fillColor: Int?,
+            val strokeColor: Int?,
+            val strokeWidth: Float,
+            val fillUrlId: String? = null
         ) : VectorNode()
 
         data class PolygonNode(
             val points: List<Pair<Float, Float>>,
             val fillColor: Int?,
             val strokeColor: Int?,
-            val strokeWidth: Float
+            val strokeWidth: Float,
+            val fillUrlId: String? = null
         ) : VectorNode()
 
         data class PathNode(
@@ -92,7 +122,18 @@ object SvgVectorParser {
             val transforms: List<TransformOp>,
             val fillColor: Int?,
             val strokeColor: Int?,
-            val strokeWidth: Float
+            val strokeWidth: Float,
+            val fillUrlId: String? = null
+        ) : VectorNode()
+
+        data class ImageNode(
+            val x: Float,
+            val y: Float,
+            val width: Float,
+            val height: Float,
+            val href: String,
+            val preserveAspectRatio: String = "xMidYMid meet",
+            val opacity: Float = 1f
         ) : VectorNode()
 
         data class TextNode(
@@ -109,7 +150,8 @@ object SvgVectorParser {
 
     data class ParsedSvg(
         val viewBox: ViewBox,
-        val nodes: List<VectorNode>
+        val nodes: List<VectorNode>,
+        val gradients: Map<String, LinearGradientDef> = emptyMap()
     )
 
     fun parse(svg: String): ParsedSvg {
@@ -155,6 +197,35 @@ object SvgVectorParser {
         var rootViewBox: ViewBox? = null
         val rootChildren = ArrayList<VectorNode>()
         val groupStack = ArrayDeque<Pair<List<TransformOp>, MutableList<VectorNode>>>()
+        val gradients = LinkedHashMap<String, LinearGradientDef>()
+        var activeGradientId: String? = null
+        var activeGradientAttrs: Map<String, String>? = null
+        val activeGradientStops = ArrayList<Pair<Float?, Int>>()
+
+        fun finalizeActiveGradient() {
+            val id = activeGradientId
+            val gAttrs = activeGradientAttrs
+            if (!id.isNullOrBlank() && gAttrs != null && activeGradientStops.isNotEmpty()) {
+                val n = activeGradientStops.size
+                val stops = activeGradientStops.mapIndexed { idx, (rawOff, col) ->
+                    val off = rawOff ?: if (n <= 1) 0f else idx.toFloat() / (n - 1).toFloat()
+                    GradientStop(off.coerceIn(0f, 1f), col)
+                }.sortedBy { it.offset }
+                val unitsUserSpace = gAttrs["gradientUnits"]?.equals("userSpaceOnUse", ignoreCase = true) == true
+                gradients[id] = LinearGradientDef(
+                    id = id,
+                    x1 = parsePercentOrNumber(gAttrs["x1"], 0f),
+                    y1 = parsePercentOrNumber(gAttrs["y1"], 0f),
+                    x2 = parsePercentOrNumber(gAttrs["x2"], 1f),
+                    y2 = parsePercentOrNumber(gAttrs["y2"], 0f),
+                    unitsUserSpace = unitsUserSpace,
+                    stops = stops
+                )
+            }
+            activeGradientId = null
+            activeGradientAttrs = null
+            activeGradientStops.clear()
+        }
 
         fun currentList(): MutableList<VectorNode> = groupStack.lastOrNull()?.second ?: rootChildren
 
@@ -180,6 +251,8 @@ object SvgVectorParser {
                 if (closeTag == "g" && groupStack.isNotEmpty()) {
                     val (tOps, kids) = groupStack.removeLast()
                     currentList().add(VectorNode.Group(tOps, kids))
+                } else if (closeTag == "lineargradient") {
+                    finalizeActiveGradient()
                 }
                 continue
             }
@@ -208,6 +281,30 @@ object SvgVectorParser {
                         }
                     }
                 }
+                "lineargradient" -> {
+                    finalizeActiveGradient()
+                    val id = attrs["id"]?.trim()
+                    if (!id.isNullOrEmpty() && !selfClosing) {
+                        activeGradientId = id
+                        activeGradientAttrs = attrs
+                        activeGradientStops.clear()
+                    }
+                }
+                "stop" -> {
+                    if (activeGradientId != null) {
+                        val rawOff = attrs["offset"]?.trim()?.let { parseStopOffset(it) }
+                        val baseCol = parseColor(attrs["stop-color"], 0xFF000000.toInt()) ?: 0xFF000000.toInt()
+                        val op = parseNumberAttr(attrs["stop-opacity"], 1f).coerceIn(0f, 1f)
+                        val finalCol = if (op < 1f) {
+                            val baseAlpha = (baseCol ushr 24) and 0xFF
+                            val mergedAlpha = ((baseAlpha * op).toInt()).coerceIn(0, 255)
+                            (mergedAlpha shl 24) or (baseCol and 0x00FFFFFF)
+                        } else {
+                            baseCol
+                        }
+                        activeGradientStops.add(rawOff to finalCol)
+                    }
+                }
                 "g" -> {
                     val transforms = parseTransforms(attrs["transform"])
                     if (!selfClosing) {
@@ -215,14 +312,22 @@ object SvgVectorParser {
                     }
                 }
                 "rect" -> {
+                    val rxAttr = attrs["rx"]
+                    val ryAttr = attrs["ry"]
+                    val rx = parseNumberAttr(rxAttr ?: ryAttr, 0f).coerceAtLeast(0f)
+                    val ry = parseNumberAttr(ryAttr ?: rxAttr, 0f).coerceAtLeast(0f)
+                    val fillUrlId = parseFillUrlId(attrs["fill"])
                     val node = VectorNode.RectNode(
                         x = parseNumberAttr(attrs["x"], 0f),
                         y = parseNumberAttr(attrs["y"], 0f),
                         width = parseNumberAttr(attrs["width"], 0f),
                         height = parseNumberAttr(attrs["height"], 0f),
-                        fillColor = parseColor(attrs["fill"], 0xFF000000.toInt()),
+                        fillColor = if (fillUrlId != null) null else parseColor(attrs["fill"], 0xFF000000.toInt()),
                         strokeColor = parseColor(attrs["stroke"], null),
-                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f)
+                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f),
+                        rx = rx,
+                        ry = ry,
+                        fillUrlId = fillUrlId
                     )
                     currentList().add(node)
                 }
@@ -238,37 +343,74 @@ object SvgVectorParser {
                     currentList().add(node)
                 }
                 "ellipse" -> {
+                    val fillUrlId = parseFillUrlId(attrs["fill"])
                     val node = VectorNode.EllipseNode(
                         cx = parseNumberAttr(attrs["cx"], 0f),
                         cy = parseNumberAttr(attrs["cy"], 0f),
                         rx = parseNumberAttr(attrs["rx"], 0f),
                         ry = parseNumberAttr(attrs["ry"], 0f),
-                        fillColor = parseColor(attrs["fill"], 0xFF000000.toInt()),
+                        fillColor = if (fillUrlId != null) null else parseColor(attrs["fill"], 0xFF000000.toInt()),
                         strokeColor = parseColor(attrs["stroke"], null),
-                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f)
+                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f),
+                        fillUrlId = fillUrlId
+                    )
+                    currentList().add(node)
+                }
+                "circle" -> {
+                    val fillUrlId = parseFillUrlId(attrs["fill"])
+                    val node = VectorNode.CircleNode(
+                        cx = parseNumberAttr(attrs["cx"], 0f),
+                        cy = parseNumberAttr(attrs["cy"], 0f),
+                        r = parseNumberAttr(attrs["r"], 0f).coerceAtLeast(0f),
+                        fillColor = if (fillUrlId != null) null else parseColor(attrs["fill"], 0xFF000000.toInt()),
+                        strokeColor = parseColor(attrs["stroke"], null),
+                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f),
+                        fillUrlId = fillUrlId
                     )
                     currentList().add(node)
                 }
                 "polygon" -> {
+                    val fillUrlId = parseFillUrlId(attrs["fill"])
                     val node = VectorNode.PolygonNode(
                         points = parsePoints(attrs["points"]),
-                        fillColor = parseColor(attrs["fill"], 0xFF000000.toInt()),
+                        fillColor = if (fillUrlId != null) null else parseColor(attrs["fill"], 0xFF000000.toInt()),
                         strokeColor = parseColor(attrs["stroke"], null),
-                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f)
+                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f),
+                        fillUrlId = fillUrlId
                     )
                     currentList().add(node)
                 }
                 "path" -> {
+                    val fillUrlId = parseFillUrlId(attrs["fill"])
                     val cmds = parsePathData(attrs["d"].orEmpty())
                     val node = VectorNode.PathNode(
                         commands = cmds,
                         evenOdd = attrs["fill-rule"].equals("evenodd", ignoreCase = true),
                         transforms = parseTransforms(attrs["transform"]),
-                        fillColor = parseColor(attrs["fill"], 0xFF000000.toInt()),
+                        fillColor = if (fillUrlId != null) null else parseColor(attrs["fill"], 0xFF000000.toInt()),
                         strokeColor = parseColor(attrs["stroke"], null),
-                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f)
+                        strokeWidth = parseNumberAttr(attrs["stroke-width"], 1f),
+                        fillUrlId = fillUrlId
                     )
                     currentList().add(node)
+                }
+                "image" -> {
+                    val href = (attrs["href"] ?: attrs["xlink:href"]).orEmpty().trim()
+                    val w = parseNumberAttr(attrs["width"], 0f)
+                    val h = parseNumberAttr(attrs["height"], 0f)
+                    if (href.isNotEmpty() && w > 0f && h > 0f) {
+                        currentList().add(
+                            VectorNode.ImageNode(
+                                x = parseNumberAttr(attrs["x"], 0f),
+                                y = parseNumberAttr(attrs["y"], 0f),
+                                width = w,
+                                height = h,
+                                href = href,
+                                preserveAspectRatio = attrs["preserveAspectRatio"]?.trim().orEmpty().ifEmpty { "xMidYMid meet" },
+                                opacity = parseNumberAttr(attrs["opacity"], 1f).coerceIn(0f, 1f)
+                            )
+                        )
+                    }
                 }
                 "text" -> {
                     val innerEnd = if (selfClosing) pos else findClosingTextTag(svg, pos)
@@ -285,6 +427,8 @@ object SvgVectorParser {
             }
         }
 
+        finalizeActiveGradient()
+
         while (groupStack.isNotEmpty()) {
             val (tOps, kids) = groupStack.removeLast()
             currentList().add(VectorNode.Group(tOps, kids))
@@ -292,7 +436,8 @@ object SvgVectorParser {
 
         return ParsedSvg(
             viewBox = rootViewBox ?: ViewBox(0f, 0f, 1000f, 705f),
-            nodes = rootChildren
+            nodes = rootChildren,
+            gradients = gradients
         )
     }
 
@@ -535,16 +680,66 @@ object SvgVectorParser {
         return pts
     }
 
+    private fun parseFillUrlId(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val match = Regex("""^\s*url\(\s*#([^)\s]+)\s*\)\s*$""", RegexOption.IGNORE_CASE).find(raw)
+        return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parsePercentOrNumber(raw: String?, fallback: Float): Float {
+        if (raw.isNullOrBlank()) return fallback
+        val t = raw.trim()
+        return if (t.endsWith("%")) {
+            ((t.removeSuffix("%").trim().toFloatOrNull() ?: (fallback * 100f)) / 100f)
+        } else {
+            parseNumberAttr(t, fallback)
+        }
+    }
+
+    private fun parseStopOffset(raw: String): Float? {
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        return if (t.endsWith("%")) {
+            t.removeSuffix("%").trim().toFloatOrNull()?.div(100f)
+        } else {
+            t.toFloatOrNull()
+        }
+    }
+
     fun parseColor(raw: String?, defaultColor: Int?): Int? {
         if (raw == null) return defaultColor
         val s = raw.trim().lowercase()
         if (s.isEmpty()) return defaultColor
         if (s == "none" || s == "transparent") return null
+        if (s.startsWith("rgb(") || s.startsWith("rgba(")) {
+            val inner = s.substringAfter('(').substringBeforeLast(')')
+            val parts = inner.split(',').map { it.trim() }
+            if (parts.size >= 3) {
+                val r = (parts[0].toFloatOrNull() ?: 0f).toInt().coerceIn(0, 255)
+                val g = (parts[1].toFloatOrNull() ?: 0f).toInt().coerceIn(0, 255)
+                val b = (parts[2].toFloatOrNull() ?: 0f).toInt().coerceIn(0, 255)
+                val a = if (parts.size >= 4) {
+                    val alphaRaw = parts[3].toFloatOrNull() ?: 1f
+                    (alphaRaw.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+                } else 255
+                return (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            return defaultColor
+        }
         return when (s) {
             "black" -> 0xFF000000.toInt()
             "white" -> 0xFFFFFFFF.toInt()
             "red" -> 0xFFFF0000.toInt()
+            "yellow" -> 0xFFFFFF00.toInt()
+            "gold" -> 0xFFFFD700.toInt()
+            "orange" -> 0xFFFFA500.toInt()
+            "green" -> 0xFF008000.toInt()
+            "blue" -> 0xFF0000FF.toInt()
+            "navy" -> 0xFF000080.toInt()
+            "silver" -> 0xFFC0C0C0.toInt()
             "gray", "grey" -> 0xFF808080.toInt()
+            "lightgray", "lightgrey" -> 0xFFD3D3D3.toInt()
+            "darkgray", "darkgrey" -> 0xFFA9A9A9.toInt()
             else -> if (s.startsWith("#")) {
                 val hex = s.substring(1)
                 when (hex.length) {

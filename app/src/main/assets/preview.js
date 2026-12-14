@@ -147,18 +147,25 @@ function focusStar(W,H,small=false){
  return `<polygon data-zone="focus" points="${points}" fill="#000" stroke="#fff" stroke-width="3"/>`;
 }
 function compactName(str,W,H){
- const n=pad(str), max=W*.94,base=H*.194;
+ const n=pad(str), max=W*.92,base=H*.194;
  if(!n)return{svg:'',overflow:true,lines:[]};
- // The real R-Soft 1/20 uses one extremely condensed, bold line where feasible.
+ // The real R-Soft 1/20 uses one crisp, bold centered line where feasible without over-stretching short names.
  const mw=Math.max(1,measure(n,base,FONT_PROMO));
- if(mw/max<4.8) return {svg:txt(n,W/2,H*.730,base,{family:FONT_PROMO,anchor:'middle',targetWidth:max,stroke:2.0,attrs:'data-zone="product-name"'}),overflow:false,lines:[n]};
+ if(mw/max<4.8){
+  const targetWidth=mw>max?max:undefined;
+  return {svg:txt(n,W/2,H*.724,base,{family:FONT_PROMO,anchor:'middle',targetWidth,stroke:2.0,attrs:'data-zone="product-name"'}),overflow:false,lines:[n]};
+ }
  const words=n.split(/\s+/);let candidate=null;
  for(let i=1;i<words.length;i++){
-  const a=words.slice(0,i).join(' '),b=words.slice(i).join(' '),v=Math.max(measure(a,base*.55,FONT_PROMO),measure(b,base*.55,FONT_PROMO));
-  if(!candidate||v<candidate.v)candidate={a,b,v};
+  const a=words.slice(0,i).join(' '),b=words.slice(i).join(' ');
+  const wa=measure(a,base*.58,FONT_PROMO),wb=measure(b,base*.58,FONT_PROMO);
+  const v=Math.max(wa,wb);
+  if(!candidate||v<candidate.v)candidate={a,b,wa,wb,v};
  }
  if(!candidate||candidate.v/max>4.8)return{svg:'',overflow:true,lines:[]};
- return{svg:txt(candidate.a,W/2,H*.658,base*.59,{family:FONT_PROMO,anchor:'middle',targetWidth:max,stroke:1.4})+txt(candidate.b,W/2,H*.753,base*.59,{family:FONT_PROMO,anchor:'middle',targetWidth:max,stroke:1.4}),overflow:false,lines:[candidate.a,candidate.b]};
+ const twA=candidate.wa>max?max:undefined;
+ const twB=candidate.wb>max?max:undefined;
+ return{svg:txt(candidate.a,W/2,H*.650,base*.58,{family:FONT_PROMO,anchor:'middle',targetWidth:twA,stroke:1.4,attrs:'data-zone="product-name"'})+txt(candidate.b,W/2,H*.746,base*.58,{family:FONT_PROMO,anchor:'middle',targetWidth:twB,stroke:1.4,attrs:'data-zone="product-name"'}),overflow:false,lines:[candidate.a,candidate.b]};
 }
 // Mahir's Style is an OPT-IN 1/20 buy/get footer experiment.
 // It is deliberately disconnected from the original 1/20 Standard renderer.
@@ -194,27 +201,44 @@ function compactBoardSvg(product,fmt,choice,{watermark=false}={}){
  if(b1){
   const buyNum=fmt.format==='B2G2'?'2':'1';
   const num=(fmt.format==='B1G2'||fmt.format==='B2G2')?'2':'1';
-  main=txt('BUY '+buyNum,W*.41,H*.250,H*.305,{family:FONT_PROMO,anchor:'middle',targetWidth:W*.68,stroke:3.5})+
-       txt('GET '+num,W*.41,H*.520,H*.305,{family:FONT_PROMO,anchor:'middle',targetWidth:W*.68,stroke:3.5})+
-       txt('FREE',W*.952,H*.520,H*.135,{family:FONT_PROMO,anchor:'end',targetWidth:W*.17,stroke:1.8});
+  main=txt('BUY '+buyNum,W*.43,H*.248,H*.305,{family:FONT_PROMO,anchor:'middle',targetWidth:W*.66,stroke:3.5})+
+       txt('GET '+num,W*.43,H*.518,H*.305,{family:FONT_PROMO,anchor:'middle',targetWidth:W*.66,stroke:3.5})+
+       txt('FREE',W*.956,H*.518,H*.135,{family:FONT_PROMO,anchor:'end',targetWidth:W*.17,stroke:1.8});
  }else{
   const pct=fmt.format==='% OFF',only=fmt.format==='ONLY';
   const val=pct?String(fmt.value)+'%':money(only?fmt.spCents:fmt.diffCents);
-  // Digit-count independent: the actual numeric artwork stretches to a single designated region.
-  const zoneX=W*.205, zoneW=W*.585, zoneH=H*.452;
-  // A single digit must look commanding but not distorted into a pancake.
-  // Fill the vertical allocation, preserve a strong recognisable numeral silhouette.
+  // Digit-count independent: align rupee, offer numeral, and qualifier to a single crisp visual baseline (H*.484).
+  const zoneX=pct?W*.085:W*.210, zoneW=pct?W*.680:W*.575, zoneH=H*.452;
   const drawW=val.replace(/[^0-9]/g,'').length===1?Math.min(zoneW,zoneH*1.20):zoneW;
-  const numeric=numericArt(val,zoneX+(zoneW-drawW)/2,H*.028,drawW,zoneH);
-  const rupee=pct?'':shape(RS_SHAPE,W*.025,H*.267,W*.16,H*.226);
-  const qualifier=txt(only?'ONLY':'off',W*.981,H*.500,H*.149,{family:FONT_PROMO,anchor:'end',targetWidth:W*.175,stroke:1.4});
+  const numeric=numericArt(val,zoneX+(zoneW-drawW)/2,H*.032,drawW,zoneH);
+  const rupee=pct?'':shape(RS_SHAPE,W*.036,H*.258,W*.155,H*.226,'data-zone="currency"');
+  const qualifier=txt(only?'ONLY':'off',W*.968,H*.482,H*.146,{family:FONT_PROMO,anchor:'end',targetWidth:W*.168,stroke:1.4,attrs:'data-zone="qualifier"'});
   main=rupee+numeric+qualifier;
  }
  const footText=b1?`MRP ₹ ${money(fmt.mrpCents)}/-`:'';
  const mahir=b1&&choice.style20==='mahir';
- const foot=mahir?mahir20Footer(product,fmt,choice,W,H):b1?footerText(footText,W/2,H*.899,H*.139,{family:FONT_PROMO,anchor:'middle',maxWidth:W*.70,stroke:1.9,attrs:'data-zone="compact-footer"'}):
-     footerText(fmt.hideMrp?'':`MRP ₹ ${money(fmt.mrpCents)}`,W*.035,H*.904,H*.124,{family:FONT_PROMO,maxWidth:W*.445,stroke:1.6,attrs:'data-zone="compact-footer"'})+
-     (['₹ OFF','% OFF'].includes(fmt.format)?footerText(`Price ₹ ${money(fmt.spCents)}`,W*.971,H*.904,H*.124,{family:FONT_PROMO,anchor:'end',maxWidth:W*.445,stroke:1.6,attrs:'data-zone="compact-footer"'}):'');
+ let foot='';
+ if(mahir){
+  foot=mahir20Footer(product,fmt,choice,W,H);
+ }else if(b1){
+  foot=footerText(footText,W/2,H*.899,H*.139,{family:FONT_PROMO,anchor:'middle',maxWidth:W*.70,stroke:1.9,attrs:'data-zone="compact-footer"'});
+ }else{
+  const leftFoot=fmt.hideMrp?'':`MRP ₹ ${money(fmt.mrpCents)}`;
+  const hasRight=['₹ OFF','% OFF'].includes(fmt.format);
+  const rightFoot=hasRight?`Price ₹ ${money(fmt.spCents)}`:'';
+  const fBase=H*.124,fY=H*.904;
+  if(leftFoot&&rightFoot){
+   const span=Math.max(1,footerWidth(leftFoot,fBase,FONT_PROMO)+footerWidth(rightFoot,fBase,FONT_PROMO));
+   const factor=Math.min(1,(W*.86)/span,(W*.43)/Math.max(1,footerWidth(leftFoot,fBase,FONT_PROMO)),(W*.43)/Math.max(1,footerWidth(rightFoot,fBase,FONT_PROMO)));
+   const fSize=fBase*factor;
+   foot=footerText(leftFoot,W*.036,fY,fSize,{family:FONT_PROMO,maxWidth:W*.43,stroke:1.6,attrs:'data-zone="compact-footer"'})+
+        footerText(rightFoot,W*.964,fY,fSize,{family:FONT_PROMO,anchor:'end',maxWidth:W*.43,stroke:1.6,attrs:'data-zone="compact-footer"'});
+  }else if(leftFoot){
+   foot=footerText(leftFoot,W/2,fY,fBase,{family:FONT_PROMO,anchor:'middle',maxWidth:W*.88,stroke:1.6,attrs:'data-zone="compact-footer"'});
+  }else if(rightFoot){
+   foot=footerText(rightFoot,W/2,fY,fBase,{family:FONT_PROMO,anchor:'middle',maxWidth:W*.88,stroke:1.6,attrs:'data-zone="compact-footer"'});
+  }
+ }
  const watermarkSvg='';
  // The 1/20 specific exception: NO per-unit ribbon, not even for B1G1/B1G2.
  const art=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="white"/><rect x="7" y="7" width="${W-14}" height="${H-14}" fill="none" stroke="black" stroke-width="10"/>${main}${nm.svg}${foot}${fmt.focus?focusStar(W,H,true):''}${watermarkSvg}</svg>`;
@@ -256,10 +280,16 @@ export function computePageBoardPlacements(page,safeInsetMm=SAFE_PAGE_INSET_MM){
  const fit=(reqW>safeW+EPS||reqH>safeH+EPS)?Math.min(safeW/reqW,safeH/reqH):1;
  const bw=rawW*fit,bh=rawH*fit;
  const slotW=safeW/cols,slotH=safeH/rows;
- return (page.items||[]).map((_,i)=>{
+ const items=page.items||[];
+ const count=items.length;
+ const usedCols=count>0?Math.min(cols,count):1;
+ const usedRows=count>0?Math.min(rows,Math.ceil(count/cols)):1;
+ const originX=inset+(safeW-usedCols*slotW)*0.5;
+ const originY=inset+(safeH-usedRows*slotH)*0.5;
+ return items.map((_,i)=>{
   const col=i%cols,row=Math.floor(i/cols);
-  const x=inset+col*slotW+(slotW-bw)*0.5;
-  const y=inset+row*slotH+(slotH-bh)*0.5;
+  const x=originX+col*slotW+(slotW-bw)*0.5;
+  const y=originY+row*slotH+(slotH-bh)*0.5;
   return {x,y,w:bw,h:bh};
  });
 }

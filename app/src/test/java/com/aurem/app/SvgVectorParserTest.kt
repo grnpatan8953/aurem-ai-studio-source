@@ -103,4 +103,51 @@ class SvgVectorParserTest {
         assertEquals(SvgVectorParser.PathCmd.CubicTo(32f, 22f, 34f, 24f, 36f, 26f), cmds[5])
         assertEquals(SvgVectorParser.PathCmd.Close, cmds[6])
     }
+
+    @Test
+    fun parsesGradientCirclesRoundedRectsImagesAndExtendedColors() {
+        val svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="705" viewBox="0 0 1000 705">
+              <defs>
+                <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+                  <stop stop-color="#fff4b8"/>
+                  <stop offset="50%" stop-color="yellow"/>
+                  <stop offset="100%" stop-color="rgb(245, 196, 49)"/>
+                </linearGradient>
+              </defs>
+              <rect x="10" y="10" width="980" height="685" rx="18" ry="18" fill="url(#gold)" stroke="rgba(16, 20, 28, 0.8)" stroke-width="6"/>
+              <circle cx="820" cy="180" r="75" fill="orange" stroke="#000" stroke-width="4"/>
+              <image href="data:image/png;base64,iVBORw0KGgo=" x="100" y="120" width="240" height="240" preserveAspectRatio="xMidYMid slice" opacity="0.9"/>
+            </svg>
+        """.trimIndent()
+
+        val parsed = SvgVectorParser.parse(svg)
+        val grad = parsed.gradients["gold"]
+        assertNotNull(grad)
+        assertEquals(3, grad!!.stops.size)
+        assertEquals(0f, grad.stops[0].offset, 0.001f)
+        assertEquals(0.5f, grad.stops[1].offset, 0.001f)
+        assertEquals(1f, grad.stops[2].offset, 0.001f)
+        assertEquals(0xFFFFF4B8.toInt(), grad.stops[0].color)
+        assertEquals(0xFFFFFF00.toInt(), grad.stops[1].color)
+        assertEquals(0xFFF5C431.toInt(), grad.stops[2].color)
+
+        val rect = parsed.nodes.filterIsInstance<SvgVectorParser.VectorNode.RectNode>().single()
+        assertEquals("gold", rect.fillUrlId)
+        assertEquals(18f, rect.rx, 0.01f)
+        assertEquals(18f, rect.ry, 0.01f)
+        assertNotNull(rect.strokeColor)
+
+        val circle = parsed.nodes.filterIsInstance<SvgVectorParser.VectorNode.CircleNode>().single()
+        assertEquals(820f, circle.cx, 0.01f)
+        assertEquals(180f, circle.cy, 0.01f)
+        assertEquals(75f, circle.r, 0.01f)
+        assertEquals(0xFFFFA500.toInt(), circle.fillColor)
+
+        val img = parsed.nodes.filterIsInstance<SvgVectorParser.VectorNode.ImageNode>().single()
+        assertEquals("data:image/png;base64,iVBORw0KGgo=", img.href)
+        assertEquals(240f, img.width, 0.01f)
+        assertEquals("xMidYMid slice", img.preserveAspectRatio)
+        assertEquals(0.9f, img.opacity, 0.01f)
+    }
 }

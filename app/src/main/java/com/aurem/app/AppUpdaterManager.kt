@@ -198,7 +198,7 @@ class AppUpdaterManager(
         private const val PREFS_NAME = "aurem_updater_prefs"
         private const val KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms"
         private const val KEY_DISMISSED_VERSION_CODE = "dismissed_version_code"
-        const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
+        const val AUTO_CHECK_INTERVAL_MS = 15L * 60L * 1000L
     }
 
     private val appContext = context.applicationContext
