@@ -1,0 +1,349 @@
+/* ============================================================================
+ * AUREM Phase 2 — VKF9 Manager Stylesheet
+ * ----------------------------------------------------------------------------
+ * Matches AUREM Dark/Light theme tokens. Mobile-first, zero horizontal scroll,
+ * >= 44px–48px comfortable touch targets, clean audit-log layout.
+ * ============================================================================ */
+
+.vkf9-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  padding-bottom: 24px;
+}
+
+.vkf9-shell *,
+.vkf9-shell *::before,
+.vkf9-shell *::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.vkf9-header-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vkf9-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vkf9-header-card h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.vkf9-audit-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  white-space: nowrap;
+}
+
+.vkf9-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.vkf9-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.vkf9-subtab-btn {
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.vkf9-subtab-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.vkf9-lookup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vkf9-lookup-row > input {
+  flex: 1 1 180px;
+  min-height: 44px;
+}
+
+.vkf9-lookup-row > button {
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+
+.vkf9-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vkf9-result-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--txt);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.vkf9-result-btn strong {
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.vkf9-result-btn span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.vkf9-selected-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.vkf9-selected-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vkf9-selected-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--txt);
+}
+
+.vkf9-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--line-soft);
+  background: var(--input);
+}
+
+.vkf9-kv-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.vkf9-kv-cell small {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.vkf9-kv-cell span,
+.vkf9-kv-cell strong {
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--txt);
+}
+
+.vkf9-price-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vkf9-price-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--line);
+  background: var(--card-raised);
+}
+
+.vkf9-price-box.is-new {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.vkf9-price-box small {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.vkf9-price-box strong {
+  font-size: 17px;
+  line-height: 1.2;
+  color: var(--txt);
+}
+
+.vkf9-price-box.is-new strong {
+  color: var(--accent);
+}
+
+.vkf9-req-mark {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.vkf9-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vkf9-btn-row > button {
+  flex: 1 1 130px;
+  min-height: 48px;
+}
+
+.vkf9-filter-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+@media (min-width: 560px) {
+  .vkf9-filter-grid {
+    grid-template-columns: 1.4fr 1fr 1fr;
+  }
+}
+
+.vkf9-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vkf9-record-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--line);
+  background: var(--card-raised);
+  color: var(--txt);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.vkf9-record-card:active {
+  transform: scale(0.99);
+}
+
+.vkf9-record-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vkf9-record-title {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--txt);
+}
+
+.vkf9-record-prices {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vkf9-price-old {
+  color: var(--muted);
+}
+
+.vkf9-price-new {
+  color: var(--accent);
+}
+
+.vkf9-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.vkf9-reason-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--txt);
+  background: var(--input);
+  border: 1px solid var(--line);
+}
+
+.vkf9-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-ctrl);
+}

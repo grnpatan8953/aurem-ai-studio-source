@@ -2,6 +2,17 @@
    Covers all IndexedDB business stores + referenced media assets + custom unit settings.
    Strictly excludes Google auth tokens, Keystore material, and Owner Control security state. */
 
+import {
+  OFFER_STORAGE_KEYS,
+  mergeOfferCampaigns,
+  mergeOfferTasks,
+  mergeOfferImportHistory
+} from './offer_manager_helpers.js';
+import {
+  VKF9_STORAGE_KEY,
+  mergeVkf9Records
+} from './vkf9_manager_helpers.js';
+
 const DB_NAME = 'AUREM_Offline_Data';
 const STORE_NAME = 'data';
 export const BACKUP_FORMAT_V8 = 'AUREM-FULL-BACKUP-V8';
@@ -398,6 +409,10 @@ export function summarizeBusinessData(idbRecords = {}, localPrefs = {}) {
   if (Array.isArray(idbRecords.auremNotebookBoards)) counts.notebookBoards = idbRecords.auremNotebookBoards.length;
   if (Array.isArray(idbRecords.auremCreativeBoards)) counts.studioDesigns = idbRecords.auremCreativeBoards.length;
   if (Array.isArray(idbRecords.auremSmartReplicas)) counts.smartReplicas = idbRecords.auremSmartReplicas.length;
+  if (Array.isArray(idbRecords[OFFER_STORAGE_KEYS.campaigns])) counts.offerCampaigns = idbRecords[OFFER_STORAGE_KEYS.campaigns].length;
+  if (Array.isArray(idbRecords[OFFER_STORAGE_KEYS.tasks])) counts.offerTasks = idbRecords[OFFER_STORAGE_KEYS.tasks].length;
+  if (Array.isArray(idbRecords[OFFER_STORAGE_KEYS.imports])) counts.offerImports = idbRecords[OFFER_STORAGE_KEYS.imports].length;
+  if (Array.isArray(idbRecords[VKF9_STORAGE_KEY])) counts.vkf9Records = idbRecords[VKF9_STORAGE_KEY].length;
   counts.storageKeys = Object.keys(idbRecords).length;
   counts.preferenceKeys = Object.keys(localPrefs).length;
   return counts;
@@ -571,6 +586,18 @@ export function mergeRecordValue(key, existingVal, incomingVal) {
   }
   if (key === 'auremSmartReplicas' || key === 'auremNotebookBoards' || key === 'auremCreativeBoards') {
     return mergeArrayByKey(existingVal, incomingVal, (x, fb) => String(x?.id || x?.savedAt || fb));
+  }
+  if (key === OFFER_STORAGE_KEYS.campaigns) {
+    return mergeOfferCampaigns(existingVal, incomingVal);
+  }
+  if (key === OFFER_STORAGE_KEYS.tasks) {
+    return mergeOfferTasks(existingVal, incomingVal);
+  }
+  if (key === OFFER_STORAGE_KEYS.imports) {
+    return mergeOfferImportHistory(existingVal, incomingVal);
+  }
+  if (key === VKF9_STORAGE_KEY) {
+    return mergeVkf9Records(existingVal, incomingVal);
   }
   if (key === 'floorWalkHistory') {
     return mergeArrayByKey(existingVal, incomingVal, (x, fb) => String(x?.sessionId || x?.completedAt || fb));

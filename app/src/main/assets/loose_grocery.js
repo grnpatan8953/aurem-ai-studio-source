@@ -382,7 +382,7 @@ export function fitLooseWordArt(text, {
 
 export function fitLoosePrice(displayPrice) {
   const clean = String(displayPrice || '—').trim() || '—';
-  const fontFamily = 'DejaVu Serif,Georgia,Times New Roman,serif';
+  const fontFamily = 'AuremSerif,AuremSans,DejaVu Serif,Georgia,Times New Roman,serif';
   const MAX_W = 560; // Safe band x=162..722 centered at x=442 (leaves gaps before ₹ <=148 and Only/MachineBox >=741)
   const MAX_FONT = 460;
   const MIN_FONT = 220;
@@ -430,7 +430,7 @@ export function looseGrocerySvg(item, priceOverride = '') {
 
   // WordArt-fitted Gujarati name inside x=40..960 (target width 920)
   // Intact Unicode run preserves full HarfBuzz/Skia Gujarati shaping and matras.
-  const gujFontFamily = "'Noto Sans Gujarati','Nirmala UI','Shruti',sans-serif";
+  const gujFontFamily = "'AuremGujarati','Noto Sans Gujarati','Nirmala UI','Shruti',sans-serif";
   const gujFit = fitLooseWordArt(gujrati, {
     fontFamily: gujFontFamily,
     baseFontSize: 112,
@@ -475,19 +475,19 @@ export function looseGrocerySvg(item, priceOverride = '') {
     <!-- Top-Right Machine Code Box -->
     <g id="machineCodeBox">
       <rect x="748" y="38" width="216" height="208" fill="none" stroke="black" stroke-width="7"/>
-      <text x="856" y="86" text-anchor="middle" font-family="Impact,Arial Black,sans-serif" font-size="40" font-weight="900" stroke="black" stroke-width="1.2" paint-order="stroke" fill="black" textLength="198" lengthAdjust="spacingAndGlyphs">MACHINE CODE</text>
+      <text x="856" y="86" text-anchor="middle" font-family="AuremCondensed,AuremSans,Impact,Arial Black,sans-serif" font-size="40" font-weight="900" stroke="black" stroke-width="1.2" paint-order="stroke" fill="black" textLength="198" lengthAdjust="spacingAndGlyphs">MACHINE CODE</text>
       <line x1="748" y1="104" x2="964" y2="104" stroke="black" stroke-width="6"/>
       <text x="856" y="218" text-anchor="middle" font-family="Arial Black,Impact,DejaVu Sans,sans-serif" font-size="132" font-weight="900" stroke="black" stroke-width="3" paint-order="stroke" fill="black">${lEsc(machineCode)}</text>
       <!-- PER KG directly below box -->
-      <text x="856" y="294" text-anchor="middle" font-family="Arial Black,Impact,sans-serif" font-size="46" font-weight="900" stroke="black" stroke-width="1.5" paint-order="stroke" fill="black">PER KG</text>
+      <text x="856" y="294" text-anchor="middle" font-family="AuremCondensed,AuremSans,Arial Black,Impact,sans-serif" font-size="46" font-weight="900" stroke="black" stroke-width="1.5" paint-order="stroke" fill="black">PER KG</text>
     </g>
 
     <!-- Dominant price row with ₹ symbol -->
-    <text x="40" y="336" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="158" font-weight="900" fill="black">₹</text>
-    <text x="${priceX}" y="${priceY}" text-anchor="middle" font-family="DejaVu Serif,Georgia,Times New Roman,serif" font-size="${priceFontSize}" font-weight="900" stroke="black" stroke-width="${priceStrokeW}" paint-order="stroke" fill="black" textLength="${priceW.toFixed(0)}" lengthAdjust="spacingAndGlyphs">${lEsc(displayPrice)}</text>
+    <text x="40" y="336" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,sans-serif" font-size="158" font-weight="900" fill="black">₹</text>
+    <text x="${priceX}" y="${priceY}" text-anchor="middle" font-family="AuremSerif,AuremSans,DejaVu Serif,Georgia,Times New Roman,serif" font-size="${priceFontSize}" font-weight="900" stroke="black" stroke-width="${priceStrokeW}" paint-order="stroke" fill="black" textLength="${priceW.toFixed(0)}" lengthAdjust="spacingAndGlyphs">${lEsc(displayPrice)}</text>
 
     <!-- 'Only' on the right of the price -->
-    <text x="858" y="384" text-anchor="middle" font-family="Georgia,DejaVu Serif,serif" font-size="94" font-weight="900" stroke="black" stroke-width="2.5" paint-order="stroke" fill="black">Only</text>
+    <text x="858" y="384" text-anchor="middle" font-family="AuremSerif,AuremSans,Georgia,DejaVu Serif,serif" font-size="94" font-weight="900" stroke="black" stroke-width="2.5" paint-order="stroke" fill="black">Only</text>
 
     <!-- WordArt-fitted Gujarati name line -->
     ${gujSvg}

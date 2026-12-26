@@ -674,6 +674,12 @@ export function initTutorials() {
       const btn = document.querySelector(`#invSubtabs [data-inv-sub="${route.stockSub}"]`);
       if (btn && !btn.classList.contains('active')) btn.click();
     }
+    if (route.mode === 'offers' && route.offerSub && typeof window.auremSetOfferSubTab === 'function') {
+      window.auremSetOfferSubTab(route.offerSub);
+    }
+    if (route.mode === 'vkf9' && route.vkf9View && typeof window.auremSetVkf9View === 'function') {
+      window.auremSetVkf9View(route.vkf9View);
+    }
     if (Array.isArray(route.openDetails)) {
       for (const sel of route.openDetails) {
         const det = document.querySelector(sel);

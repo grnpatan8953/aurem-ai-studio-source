@@ -1251,6 +1251,86 @@ class AUREMAndroidBridge(private val activity: Activity) {
         }
     }
 
+    @JavascriptInterface
+    fun shareMultipleFiles(filesJson: String, subject: String) {
+        val blockedMsg = checkBridgeEnforcementBlocked()
+        if (blockedMsg != null) {
+            activity.runOnUiThread { Toast.makeText(activity, blockedMsg, Toast.LENGTH_SHORT).show() }
+            return
+        }
+        pdfIoExecutor.execute {
+            try {
+                val arr = org.json.JSONArray(filesJson)
+                if (arr.length() == 0) {
+                    activity.runOnUiThread {
+                        Toast.makeText(activity, "No imported reports available to share.", Toast.LENGTH_SHORT).show()
+                    }
+                    return@execute
+                }
+                val shareDir = File(activity.cacheDir, "shares")
+                if (!shareDir.exists()) shareDir.mkdirs()
+                val cutoff = System.currentTimeMillis() - 2 * 60 * 60 * 1000L
+                shareDir.listFiles()?.forEach { old ->
+                    if (old.isFile && old.name.startsWith("report_share_") && old.lastModified() < cutoff) {
+                        old.delete()
+                    }
+                }
+
+                val uris = ArrayList<Uri>()
+                val mimeSet = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val rawName = obj.optString("fileName", "report_${i + 1}.csv")
+                    val safeName = File(rawName).name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifBlank { "report_${i + 1}.bin" }
+                    val mime = obj.optString("mimeType", "application/octet-stream").trim().ifBlank { "application/octet-stream" }
+                    val b64 = obj.optString("base64", "")
+                    if (b64.isBlank()) continue
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    if (bytes.isEmpty()) continue
+                    val outFile = File(shareDir, "report_share_${i + 1}_$safeName")
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", outFile)
+                    uris.add(uri)
+                    mimeSet.add(mime)
+                }
+
+                if (uris.isEmpty()) {
+                    activity.runOnUiThread {
+                        Toast.makeText(activity, "Could not prepare report files for sharing.", Toast.LENGTH_SHORT).show()
+                    }
+                    return@execute
+                }
+
+                val resolvedMime = if (mimeSet.size == 1) mimeSet.first() else "*/*"
+                val safeSubject = subject.trim().ifBlank { "AUREM Imported Reports" }
+                activity.runOnUiThread {
+                    val intent = if (uris.size == 1) {
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = resolvedMime
+                            putExtra(Intent.EXTRA_STREAM, uris[0])
+                            putExtra(Intent.EXTRA_SUBJECT, safeSubject)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    } else {
+                        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                            type = resolvedMime
+                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                            putExtra(Intent.EXTRA_SUBJECT, safeSubject)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+                    val chooser = Intent.createChooser(intent, "Share Imported Reports")
+                    activity.startActivity(chooser)
+                }
+            } catch (e: Exception) {
+                Log.e("AUREM_SHARE", "shareMultipleFiles failed", e)
+                activity.runOnUiThread {
+                    Toast.makeText(activity, "Share failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun saveToDownloads(fileName: String, mimeType: String, bytes: ByteArray): Uri? {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1591,7 +1671,7 @@ class AUREMAndroidBridge(private val activity: Activity) {
                     executeCachedPdfFileAction(existing, action, fileNameOrTitle, targetPackage, callbackId, metrics)
                     return@execute
                 }
-                val build = NativeTurboPdfEngine.buildVectorPdf(payloadJson, turboCache)
+                val build = NativeTurboPdfEngine.buildVectorPdf(payloadJson, turboCache, activity.assets)
                 val metrics = JSONObject()
                     .put("engine", "native-vector")
                     .put("cacheHit", false)

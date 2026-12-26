@@ -1,5 +1,6 @@
 package com.aurem.app
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -69,7 +70,7 @@ object NativeTurboPdfEngine {
         }
     }
 
-    private class RenderContext {
+    private class RenderContext(private val assetManager: AssetManager? = null) {
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }
@@ -90,15 +91,39 @@ object NativeTurboPdfEngine {
         private val typefaceCache = HashMap<String, Typeface>()
         private val imageBitmapCache = HashMap<String, Bitmap?>()
 
+        private fun loadAssetTypeface(assetPath: String, weight: Int): Typeface? {
+            val am = assetManager ?: return null
+            return runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    Typeface.Builder(am, assetPath)
+                        .setFontVariationSettings("'wght' $weight")
+                        .build()
+                } else {
+                    Typeface.createFromAsset(am, assetPath)
+                }
+            }.getOrNull() ?: runCatching {
+                Typeface.createFromAsset(am, assetPath)
+            }.getOrNull()
+        }
+
+        private val bundledSansRegular: Typeface? by lazy { loadAssetTypeface("fonts/noto_sans.ttf", 400) }
+        private val bundledSansBold: Typeface? by lazy { loadAssetTypeface("fonts/noto_sans.ttf", 800) ?: bundledSansRegular }
+        private val bundledCondensedRegular: Typeface? by lazy { loadAssetTypeface("fonts/oswald.ttf", 400) }
+        private val bundledCondensedBold: Typeface? by lazy { loadAssetTypeface("fonts/oswald.ttf", 700) ?: bundledCondensedRegular }
+        private val bundledSerifRegular: Typeface? by lazy { loadAssetTypeface("fonts/merriweather.ttf", 400) }
+        private val bundledSerifBold: Typeface? by lazy { loadAssetTypeface("fonts/merriweather.ttf", 900) ?: bundledSerifRegular }
+        private val bundledGujaratiRegular: Typeface? by lazy { loadAssetTypeface("fonts/noto_sans_gujarati.ttf", 400) }
+        private val bundledGujaratiBold: Typeface? by lazy { loadAssetTypeface("fonts/noto_sans_gujarati.ttf", 800) ?: bundledGujaratiRegular }
+
         private val gujaratiBoldTypeface: Typeface? by lazy {
-            runCatching {
+            bundledGujaratiBold ?: runCatching {
                 val f = File("/system/fonts/NotoSansGujarati-Bold.ttf")
                 if (f.exists()) Typeface.createFromFile(f) else null
             }.getOrNull()
         }
 
         private val gujaratiRegularTypeface: Typeface? by lazy {
-            runCatching {
+            bundledGujaratiRegular ?: runCatching {
                 val f = File("/system/fonts/NotoSansGujarati-Regular.ttf")
                 if (f.exists()) Typeface.createFromFile(f) else null
             }.getOrNull()
@@ -141,14 +166,18 @@ object NativeTurboPdfEngine {
                 }
                 val primary = lower.split(',').firstOrNull()?.trim()?.trim('\'', '"').orEmpty()
                 when {
-                    primary.contains("serif") || primary == "georgia" || primary.contains("times") ->
-                        Typeface.create(Typeface.SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
-                    primary.contains("narrow") || lower.contains("sans-serif-condensed") || primary.contains("condensed") ->
-                        Typeface.create("sans-serif-condensed", if (isBold) Typeface.BOLD else Typeface.NORMAL)
-                    primary == "impact" || primary == "arial black" ->
-                        Typeface.create("sans-serif-black", if (isBold) Typeface.BOLD else Typeface.NORMAL)
+                    primary.contains("auremserif") || primary.contains("serif") || primary == "georgia" || primary.contains("times") ->
+                        (if (isBold) bundledSerifBold else bundledSerifRegular)
+                            ?: Typeface.create(Typeface.SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+                    primary.contains("auremcondensed") || primary.contains("narrow") || lower.contains("sans-serif-condensed") || primary.contains("condensed") || primary == "impact" ->
+                        (if (isBold) bundledCondensedBold else bundledCondensedRegular)
+                            ?: Typeface.create("sans-serif-condensed", if (isBold) Typeface.BOLD else Typeface.NORMAL)
+                    primary.contains("auremsans") || primary == "arial black" ->
+                        (if (isBold) bundledSansBold else bundledSansRegular)
+                            ?: Typeface.create(if (primary == "arial black") "sans-serif-black" else "sans-serif", if (isBold) Typeface.BOLD else Typeface.NORMAL)
                     else ->
-                        Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+                        (if (isBold) bundledSansBold else bundledSansRegular)
+                            ?: Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
                 }
             }
         }
@@ -168,7 +197,7 @@ object NativeTurboPdfEngine {
         return false
     }
 
-    fun buildVectorPdf(payloadJson: String, cache: TurboExportCache): NativeBuildMetrics {
+    fun buildVectorPdf(payloadJson: String, cache: TurboExportCache, assetManager: AssetManager? = null): NativeBuildMetrics {
         val startedNs = System.nanoTime()
         val root = JSONObject(payloadJson)
         val exportKey = root.optString("exportKey", "").trim()
@@ -190,7 +219,7 @@ object NativeTurboPdfEngine {
         val renderStartNs = System.nanoTime()
         var writeMs = 0L
         val pdfDoc = PdfDocument()
-        val rctx = RenderContext()
+        val rctx = RenderContext(assetManager)
 
         val outFile = try {
             for (pIdx in 0 until pagesArr.length()) {

@@ -196,12 +196,12 @@ export function notebookBoardSvg(data) {
   const priceY = 328;
   const priceX = 500;
   const priceW = Math.min(460, Math.max(185, priceLen * (priceFontSize * (isYouva ? 0.50 : 0.54))));
-  const priceFamily = isYouva ? 'Impact,Arial Black,DejaVu Sans,sans-serif' : 'Arial Black,Arial,DejaVu Sans,sans-serif';
+  const priceFamily = isYouva ? 'AuremCondensed,AuremSans,Impact,Arial Black,DejaVu Sans,sans-serif' : 'AuremSans,AuremCondensed,Arial Black,Arial,DejaVu Sans,sans-serif';
 
   // Brand layout at top-left bounded strictly inside x=28..244, y=24..140
   let brandSvg = '';
   if (brand === 'YOUVA') {
-    brandSvg = `<text x="28" y="88" font-family="Impact,Arial Narrow,Arial Black,DejaVu Sans,sans-serif" font-size="72" font-weight="900" font-stretch="condensed" textLength="210" lengthAdjust="spacingAndGlyphs" fill="black">YOUVA</text>`;
+    brandSvg = `<text x="28" y="88" font-family="AuremCondensed,AuremSans,Impact,Arial Narrow,Arial Black,DejaVu Sans,sans-serif" font-size="72" font-weight="900" font-stretch="condensed" textLength="210" lengthAdjust="spacingAndGlyphs" fill="black">YOUVA</text>`;
   } else {
     const brandWords = brand.split(/\s+/);
     if (brandWords.length >= 2) {
@@ -209,12 +209,12 @@ export function notebookBoardSvg(data) {
       const a1 = w1.length > 6 ? ' textLength="215" lengthAdjust="spacingAndGlyphs"' : '';
       const a2 = w2.length > 6 ? ' textLength="215" lengthAdjust="spacingAndGlyphs"' : '';
       brandSvg = `
-        <text x="28" y="76" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="56" font-weight="900"${a1} fill="black">${bEsc(w1)}</text>
-        <text x="28" y="132" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="56" font-weight="900"${a2} fill="black">${bEsc(w2)}</text>
+        <text x="28" y="76" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,sans-serif" font-size="56" font-weight="900"${a1} fill="black">${bEsc(w1)}</text>
+        <text x="28" y="132" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,sans-serif" font-size="56" font-weight="900"${a2} fill="black">${bEsc(w2)}</text>
       `;
     } else {
       const a1 = brand.length > 5 ? ' textLength="215" lengthAdjust="spacingAndGlyphs"' : '';
-      brandSvg = `<text x="28" y="92" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="68" font-weight="900"${a1} fill="black">${bEsc(brand)}</text>`;
+      brandSvg = `<text x="28" y="92" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,sans-serif" font-size="68" font-weight="900"${a1} fill="black">${bEsc(brand)}</text>`;
     }
   }
 
@@ -233,20 +233,20 @@ export function notebookBoardSvg(data) {
     ${brandSvg}
 
     <!-- Rupee symbol left of giant price -->
-    <text x="52" y="278" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="136" font-weight="900" fill="black">₹</text>
+    <text x="52" y="278" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,sans-serif" font-size="136" font-weight="900" fill="black">₹</text>
 
     <!-- Dominant massive center price -->
     <text x="${priceX}" y="${priceY}" text-anchor="middle" font-family="${priceFamily}" font-size="${priceFontSize}" font-weight="900" stroke="black" stroke-width="3" paint-order="stroke" fill="black" textLength="${priceW.toFixed(0)}" lengthAdjust="spacingAndGlyphs">${bEsc(spDisplay)}</text>
 
     <!-- 1 PCS ONLY at right of price -->
-    <text x="965" y="200" text-anchor="end" font-family="Arial Black,Impact,sans-serif" font-size="78" font-weight="900" fill="black">1 PCS</text>
-    <text x="965" y="275" text-anchor="end" font-family="Arial Black,Impact,sans-serif" font-size="78" font-weight="900" fill="black">ONLY</text>
+    <text x="965" y="200" text-anchor="end" font-family="AuremCondensed,AuremSans,Arial Black,Impact,sans-serif" font-size="78" font-weight="900" fill="black">1 PCS</text>
+    <text x="965" y="275" text-anchor="end" font-family="AuremCondensed,AuremSans,Arial Black,Impact,sans-serif" font-size="78" font-weight="900" fill="black">ONLY</text>
 
     <!-- Center notebook title bounded inside outer border -->
-    <text x="500" y="405" text-anchor="middle" font-family="Arial Black,DejaVu Sans,sans-serif" font-size="${titleFit.fontSize}" font-weight="900" stroke="black" stroke-width="1.5" paint-order="stroke" fill="black" style="word-spacing:${titleFit.wordSpacing}px;letter-spacing:${titleFit.letterSpacing}px" ${titleFit.textLengthAttr}>${bEsc(titleFit.safeName)}</text>
+    <text x="500" y="405" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,sans-serif" font-size="${titleFit.fontSize}" font-weight="900" stroke="black" stroke-width="1.5" paint-order="stroke" fill="black" style="word-spacing:${titleFit.wordSpacing}px;letter-spacing:${titleFit.letterSpacing}px" ${titleFit.textLengthAttr}>${bEsc(titleFit.safeName)}</text>
 
     <!-- Parenthesized spec line -->
-    <text x="500" y="465" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="44" font-weight="900" stroke="black" stroke-width="0.8" paint-order="stroke" fill="black" textLength="${spTargetW}" lengthAdjust="spacingAndGlyphs">${bEsc(sizePageLine)}</text>
+    <text x="500" y="465" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="44" font-weight="900" stroke="black" stroke-width="0.8" paint-order="stroke" fill="black" textLength="${spTargetW}" lengthAdjust="spacingAndGlyphs">${bEsc(sizePageLine)}</text>
 
     <!-- Bottom 5-column table: MRP | B.SP | 3 PCS | 6 PCS | 12 PCS -->
     <g id="priceTable">
@@ -261,18 +261,18 @@ export function notebookBoardSvg(data) {
       <line x1="795" y1="490" x2="795" y2="697" stroke="black" stroke-width="8"/>
 
       <!-- Column Headers -->
-      <text x="106" y="546" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">MRP</text>
-      <text x="302" y="546" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">B.SP</text>
-      <text x="500" y="546" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">3 PCS</text>
-      <text x="696" y="546" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">6 PCS</text>
-      <text x="893" y="546" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">12 PCS</text>
+      <text x="106" y="546" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">MRP</text>
+      <text x="302" y="546" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">B.SP</text>
+      <text x="500" y="546" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">3 PCS</text>
+      <text x="696" y="546" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">6 PCS</text>
+      <text x="893" y="546" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="46" font-weight="900" fill="black">12 PCS</text>
 
       <!-- Column Values -->
-      <text x="106" y="650" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(mrpStr)}</text>
-      <text x="302" y="650" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(bspStr)}</text>
-      <text x="500" y="650" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(pcs3Str)}</text>
-      <text x="696" y="650" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(pcs6Str)}</text>
-      <text x="893" y="650" text-anchor="middle" font-family="Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(pcs12Str)}</text>
+      <text x="106" y="650" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(mrpStr)}</text>
+      <text x="302" y="650" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(bspStr)}</text>
+      <text x="500" y="650" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(pcs3Str)}</text>
+      <text x="696" y="650" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(pcs6Str)}</text>
+      <text x="893" y="650" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,sans-serif" font-size="52" font-weight="900" fill="black">${bEsc(pcs12Str)}</text>
     </g>
   </svg>`;
 }

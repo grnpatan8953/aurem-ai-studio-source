@@ -3,12 +3,12 @@ import {money,unitPrice} from './core.js';
 import {RS_SHAPE,OFF_SHAPE} from './rsoft_shapes.js';
 import {NUMBER_SHAPES} from './number_shapes.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[ch]));
-const FONT_NUMBER="'DejaVu Serif','Georgia','Times New Roman',serif";
-const FONT_NAME="'Arial Narrow','Liberation Sans Narrow','DejaVu Sans Condensed','Arial',sans-serif";
-const FONT_PROMO="'Georgia','DejaVu Serif','Times New Roman',serif";
-const FONT_FOOT="'DejaVu Serif','Georgia','Times New Roman',serif";
+const FONT_NUMBER="'AuremSerif','AuremSans','DejaVu Serif','Georgia','Times New Roman',serif";
+const FONT_NAME="'AuremCondensed','AuremSans','AuremGujarati','Arial Narrow','Liberation Sans Narrow','DejaVu Sans Condensed','Arial',sans-serif";
+const FONT_PROMO="'AuremSerif','AuremSans','Georgia','DejaVu Serif','Times New Roman',serif";
+const FONT_FOOT="'AuremSerif','AuremSans','Georgia','DejaVu Serif','Times New Roman',serif";
 // Footer-only digit treatment. Main offer numeral paths and all name fonts are unchanged.
-const FONT_FOOT_DIGITS="'Arial Black','DejaVu Sans','Liberation Sans',Arial,sans-serif";
+const FONT_FOOT_DIGITS="'AuremSans','AuremCondensed','Arial Black','DejaVu Sans','Liberation Sans',Arial,sans-serif";
 export const FORMAT_SIZE={'1/20':{cols:4,rows:5,portrait:false},'1/9':{cols:3,rows:3,portrait:false},'1/8':{cols:2,rows:4,portrait:true},'1/4':{cols:2,rows:2,portrait:false},'1/3':{cols:1,rows:3,portrait:true},'1/2':{cols:1,rows:2,portrait:true},'1/1':{cols:1,rows:1,portrait:false}};
 export const sizeSpec=size=>FORMAT_SIZE[size]||FORMAT_SIZE['1/8'];
 export const SAFE_PAGE_INSET_MM=3;

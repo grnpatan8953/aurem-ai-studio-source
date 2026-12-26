@@ -1,4 +1,10 @@
-/* Complete Offline AUREM Backup & Restore UI (ZIP V8 + legacy JSON V7 compatibility). */
+/* Complete Offline AUREM Backup, Restore & Data Portability UI
+ * Supports:
+ *   - Full Offline Backup (.zip V8) & legacy JSON V7
+ *   - Excel (.xlsx) multi-sheet workbook (leading zeros & Gujarati preserved)
+ *   - CSV (.csv for Remembered Data, structured .zip CSV bundle for All/Both)
+ *   - Scope selector: All AUREM Data / Remembered Data / Both
+ */
 import {
   formatBackupFilename,
   collectAllBusinessData,
@@ -7,6 +13,17 @@ import {
   applyVerifiedRestore,
   uint8ArrayToBase64
 } from './backup.js';
+import {
+  PORTABILITY_FORMAT_CSV,
+  PORTABILITY_FORMAT_XLSX,
+  PORTABILITY_SCOPE_ALL,
+  PORTABILITY_SCOPE_REMEMBERED,
+  PORTABILITY_SCOPE_BOTH,
+  exportDataAsCsv,
+  exportDataAsExcel,
+  parsePortabilityBundle
+} from './data_portability.js';
+import { applyProductMemoryImport } from './verified.js';
 
 const M$ = id => document.getElementById(id);
 
@@ -14,7 +31,9 @@ function formatSummaryLines(counts = {}) {
   return [
     counts.regStatProducts ? `• REG-STAT Products: ${counts.regStatProducts}` : null,
     counts.eanAliases ? `• EAN Aliases: ${counts.eanAliases}` : null,
-    counts.verifiedProducts ? `• Remembered / Verified Products: ${counts.verifiedProducts}` : null,
+    counts.verifiedProducts || counts.rememberedCount
+      ? `• Remembered / Verified Products: ${counts.verifiedProducts || counts.rememberedCount}`
+      : null,
     counts.racks || counts.categories ? `• Audit Locations: ${counts.racks || 0} racks, ${counts.categories || 0} categories` : null,
     counts.coreWalkBoards ? `• CORE Walk Boards: ${counts.coreWalkBoards}` : null,
     counts.nonCoreWalkBoards ? `• NON-CORE Walk Boards: ${counts.nonCoreWalkBoards}` : null,
@@ -39,7 +58,7 @@ if (typeof window !== 'undefined') {
   };
 }
 
-function saveZipViaNativePicker(base64, fileName) {
+function saveBytesViaNativePicker(base64, fileName, mimeType = 'application/zip') {
   return new Promise((resolve, reject) => {
     if (!window.AUREMNative?.saveDocumentWithPicker) {
       reject(Error('Document save picker unavailable'));
@@ -48,7 +67,7 @@ function saveZipViaNativePicker(base64, fileName) {
     const reqId = 'save-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
     pendingNativeSaves.set(reqId, { resolve, reject });
     try {
-      window.AUREMNative.saveDocumentWithPicker(base64, fileName, 'application/zip', reqId);
+      window.AUREMNative.saveDocumentWithPicker(base64, fileName, mimeType, reqId);
     } catch (e) {
       pendingNativeSaves.delete(reqId);
       reject(e);
@@ -56,17 +75,53 @@ function saveZipViaNativePicker(base64, fileName) {
   });
 }
 
+async function deliverExportFile(bytes, fileName, mimeType, note, successSummary) {
+  if (window.AUREMNative?.saveDocumentWithPicker) {
+    note('Choose save folder for ' + fileName + '…');
+    const b64 = uint8ArrayToBase64(bytes);
+    const savedInfo = await saveBytesViaNativePicker(b64, fileName, mimeType);
+    note(`Saved (${savedInfo}): ${successSummary}`, 'good');
+  } else if (window.AUREMNative?.saveFile) {
+    const b64 = uint8ArrayToBase64(bytes);
+    window.AUREMNative.saveFile(b64, fileName, mimeType);
+    note(`Exported ${fileName} to Downloads/AUREM (${successSummary}).`, 'good');
+  } else {
+    const blob = new Blob([bytes], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    note(`Downloaded ${fileName} (${successSummary}).`, 'good');
+  }
+}
+
 export function mountMigration() {
   const mount = M$('migrationMount');
   if (!mount) return;
   mount.innerHTML = `<section class="card">
-    <div class="section-title"><h2>Data Safety &amp; Full Backup</h2><span class="tag">Offline .ZIP</span></div>
+    <div class="section-title"><h2>Data Safety &amp; Full Backup</h2><span class="tag">ZIP / XLSX / CSV</span></div>
+    <div class="input-grid">
+      <label class="field">Export format<select id="auremExportFormat">
+        <option value="zip">Full Backup (.zip)</option>
+        <option value="xlsx">Excel Workbook (.xlsx)</option>
+        <option value="csv">CSV (.csv / .zip bundle)</option>
+      </select></label>
+      <label class="field">Export scope<select id="auremExportScope">
+        <option value="all">All AUREM Data</option>
+        <option value="remembered">Remembered Data</option>
+        <option value="both">Both (All + Remembered)</option>
+      </select></label>
+    </div>
     <div class="action-grid">
       <button type="button" id="auremBackupAll" class="action primary">EXPORT ALL AUREM DATA</button>
-      <label class="upload compact-upload">IMPORT / RESTORE ALL AUREM DATA<input id="auremRestoreAll" type="file" accept=".zip,.json,application/zip,application/json"></label>
+      <label class="upload compact-upload">IMPORT / RESTORE AUREM DATA<input id="auremRestoreAll" type="file" accept=".zip,.xlsx,.csv,.json,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,application/json"></label>
     </div>
     <label class="field">Restore mode<select id="auremRestoreMode"><option value="replace">Replace All Data (Fresh Install)</option><option value="merge">Merge Safely (Keep Newer + Existing)</option></select></label>
-    <div id="auremBackupNote" class="notice compact-pill">Offline backup includes all shop records &amp; designs (auth/security excluded).</div>
+    <div id="auremBackupNote" class="notice compact-pill">Exports preserve leading zeros &amp; Gujarati text (auth/security excluded).</div>
   </section>`;
 
   const note = (message, kind = '') => {
@@ -80,32 +135,52 @@ export function mountMigration() {
     const btn = M$('auremBackupAll');
     if (btn) btn.disabled = true;
     try {
-      note('Collecting business records and verifying checksums…');
+      const format = M$('auremExportFormat')?.value || 'zip';
+      const scope = M$('auremExportScope')?.value || PORTABILITY_SCOPE_ALL;
+      note('Collecting business records…');
       const data = await collectAllBusinessData();
-      const { zipBytes, counts } = await buildBackupZipBytes(data);
-      const fileName = formatBackupFilename(new Date());
 
-      if (window.AUREMNative?.saveDocumentWithPicker) {
-        note('Choose save folder for ' + fileName + '…');
-        const b64 = uint8ArrayToBase64(zipBytes);
-        const savedInfo = await saveZipViaNativePicker(b64, fileName);
-        const lines = formatSummaryLines(counts);
-        note(`Backup saved (${savedInfo}): ${lines.length ? `${counts.storageKeys} stores, ${counts.mediaAssets || 0} media assets` : 'clean snapshot'}.`, 'good');
-      } else if (window.AUREMNative?.saveFile) {
-        const b64 = uint8ArrayToBase64(zipBytes);
-        window.AUREMNative.saveFile(b64, fileName, 'application/zip');
-        note(`Exported ${fileName} to Downloads/AUREM (${counts.storageKeys} stores).`, 'good');
+      if (format === PORTABILITY_FORMAT_CSV) {
+        const result = await exportDataAsCsv({
+          idbRecords: data.idbRecords,
+          localPrefs: data.localPrefs,
+          scope
+        });
+        await deliverExportFile(
+          result.bytes,
+          result.fileName,
+          result.mimeType,
+          note,
+          scope === PORTABILITY_SCOPE_REMEMBERED
+            ? `${result.counts.rememberedCount} remembered products`
+            : `${result.counts.storageKeys} stores, ${result.counts.rememberedCount} remembered`
+        );
+      } else if (format === PORTABILITY_FORMAT_XLSX) {
+        const result = exportDataAsExcel({
+          idbRecords: data.idbRecords,
+          localPrefs: data.localPrefs,
+          scope
+        });
+        await deliverExportFile(
+          result.bytes,
+          result.fileName,
+          result.mimeType,
+          note,
+          scope === PORTABILITY_SCOPE_REMEMBERED
+            ? `${result.counts.rememberedCount} remembered products`
+            : `${result.counts.storageKeys} stores, ${result.counts.rememberedCount} remembered`
+        );
       } else {
-        const blob = new Blob([zipBytes], { type: 'application/zip' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-        note(`Downloaded ${fileName} (${counts.storageKeys} stores, ${counts.mediaAssets || 0} assets).`, 'good');
+        const { zipBytes, counts } = await buildBackupZipBytes(data);
+        const fileName = formatBackupFilename(new Date());
+        const lines = formatSummaryLines(counts);
+        await deliverExportFile(
+          zipBytes,
+          fileName,
+          'application/zip',
+          note,
+          lines.length ? `${counts.storageKeys} stores, ${counts.mediaAssets || 0} media assets` : 'clean snapshot'
+        );
       }
     } catch (e) {
       note('Export did not complete: ' + e.message, 'warn');
@@ -118,12 +193,55 @@ export function mountMigration() {
     try {
       const f = ev.target.files?.[0];
       if (!f) return;
-      if (f.size > 120_000_000) throw Error('Backup file exceeds 120MB limit.');
-      note('Verifying archive integrity (CRC-32 + SHA-256)…');
+      if (f.size > 120_000_000) throw Error('Import file exceeds 120MB limit.');
+      note('Reading and validating import file…');
       const buf = new Uint8Array(await f.arrayBuffer());
-      const parsed = await parseAndVerifyBackupBytes(buf, f.name || '');
-
+      const name = f.name || '';
+      const lower = name.toLowerCase();
       const mode = M$('auremRestoreMode')?.value === 'merge' ? 'merge' : 'replace';
+
+      // CSV / Excel (.xlsx) / CSV-Bundle ZIP path
+      if (lower.endsWith('.csv') || lower.endsWith('.xlsx') || lower.endsWith('.zip')) {
+        const portability = await parsePortabilityBundle(buf, name);
+        if (portability) {
+          if (portability.kind === 'remembered') {
+            const count = Object.keys(portability.remembered || {}).length;
+            if (!count) throw Error('File contains 0 remembered product records.');
+            if (!confirm(`Import ${count} Remembered Product record(s) from ${portability.format}?\n\nAudit locations and other data stay untouched.`)) {
+              note('Import cancelled; existing data unchanged.');
+              return;
+            }
+            await applyProductMemoryImport(portability.remembered);
+            note(`Imported ${count} remembered product(s) from ${portability.format}. Reloading…`, 'good');
+            setTimeout(() => location.reload(), 650);
+            return;
+          }
+          if (portability.kind === 'full') {
+            const msg = [
+              `Verified ${portability.format} (${Object.keys(portability.idbRecords || {}).length} data stores)`,
+              '',
+              mode === 'replace'
+                ? 'Mode: REPLACE ALL BUSINESS DATA (existing Google login & Owner Control security remain untouched). Continue?'
+                : 'Mode: MERGE SAFELY with current records (auth & security remain untouched). Continue?'
+            ].join('\n');
+            if (!confirm(msg)) {
+              note('Restore cancelled; existing data unchanged.');
+              return;
+            }
+            const res = await applyVerifiedRestore({
+              idbRecords: portability.idbRecords,
+              localPrefs: portability.localPrefs
+            }, mode);
+            note(`Restored ${res.restoredKeys} data stores safely from ${portability.format}. Reloading…`, 'good');
+            setTimeout(() => location.reload(), 700);
+            return;
+          }
+        }
+      }
+
+      // Standard AUREM V8 Backup ZIP or legacy V7 JSON path
+      note('Verifying archive integrity (CRC-32 + SHA-256)…');
+      const parsed = await parseAndVerifyBackupBytes(buf, name);
       const lines = formatSummaryLines(parsed.counts);
       const msg = [
         `Verified ${parsed.format} (${parsed.createdAt ? new Date(parsed.createdAt).toLocaleString('en-IN') : 'legacy'})`,

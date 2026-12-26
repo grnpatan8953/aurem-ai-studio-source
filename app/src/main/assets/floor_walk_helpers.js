@@ -10,6 +10,31 @@ export const LAST_SIZE_STORAGE_KEYS = {
   noncore: 'aurem-last-size-noncore'
 };
 
+export const DEFAULT_STYLE20_STORAGE_KEY = 'aurem_default_style20_v1';
+
+export function readDefaultStyle20(storage) {
+  if (!storage || typeof storage.getItem !== 'function') return 'mahir';
+  try {
+    const raw = storage.getItem(DEFAULT_STYLE20_STORAGE_KEY);
+    const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    return val === 'standard' ? 'standard' : 'mahir';
+  } catch {
+    return 'mahir';
+  }
+}
+
+export function saveDefaultStyle20(storage, style) {
+  const val = typeof style === 'string' ? style.trim().toLowerCase() : '';
+  if (val !== 'mahir' && val !== 'standard') return false;
+  if (!storage || typeof storage.setItem !== 'function') return false;
+  try {
+    storage.setItem(DEFAULT_STYLE20_STORAGE_KEY, val);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function readLastBoardSize(storage, mode, validSizes, fallback = '1/8') {
   const key = LAST_SIZE_STORAGE_KEYS[mode];
   const allowed = Array.isArray(validSizes) ? validSizes : [];

@@ -1360,6 +1360,188 @@ export const TUTORIAL_REGISTRY = [
         gu: 'અહીંથી Dark/Light થીમ બદલો અને ફરી શીખવું હોય ત્યારે ઉપર "Tutorials" દબાવો.'
       }
     ]
+  },
+  {
+    tutorialId: 'offer_manager_guide',
+    category: 'import_history',
+    order: 20,
+    supportsPracticeSample: false,
+    estimatedMinutes: 2,
+    title: {
+      en: 'Offer Date Manager: Track Start & Expiry Dates',
+      gu: 'ઓફર ડેટ મેનેજર: શરૂ અને સમાપ્તિ તારીખો ટ્રેક કરો'
+    },
+    summary: {
+      en: 'Import Excel or CSV offer sheets, confirm campaign dates, track daily Start and Expiry actions, and review campaign history.',
+      gu: 'એક્સેલ અથવા CSV ઓફર શીટ ઇમ્પોર્ટ કરો, તારીખોની ખાતરી કરો, રોજના સ્ટાર્ટ અને એક્સપાયરી કામ ટ્રેક કરો અને હિસ્ટ્રી જુઓ.'
+    },
+    steps: [
+      {
+        stepId: 'om_open_tab',
+        route: { mode: 'offers', offerSub: 'summary' },
+        target: '#switchOffers',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Open Offer Manager',
+          gu: 'ઓફર મેનેજર ખોલો'
+        },
+        en: 'Tap OFFER MANAGER in the top navigation bar. This module tracks offer dates independently from board printing.',
+        gu: 'ઉપરની બારમાં OFFER MANAGER દબાવો. આ વિભાગ બોર્ડ પ્રિન્ટિંગથી અલગ ઓફર તારીખો ટ્રેક કરે છે.'
+      },
+      {
+        stepId: 'om_today_summary',
+        route: { mode: 'offers', offerSub: 'summary' },
+        target: '#omTabSummary',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: "Today's Summary & Action Queue",
+          gu: 'આજનો સારાંશ અને કામની યાદી'
+        },
+        en: 'Overdue and pending Start/Expiry tasks for today appear first. Mark tasks complete manually — dates passing never auto-complete tasks.',
+        gu: 'આજના બાકી અને મુદત વીતી ગયેલા સ્ટાર્ટ/એક્સપાયરી કામ પહેલાં દેખાય છે. કામ જાતે પૂર્ણ માર્ક કરો — તારીખ વીતવાથી આપમેળે પૂર્ણ થતું નથી.'
+      },
+      {
+        stepId: 'om_import_file',
+        route: { mode: 'offers', offerSub: 'import' },
+        target: '#omOfferFile',
+        fallbackTarget: '#omTabImport',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Import Excel or CSV Offer Sheet',
+          gu: 'એક્સેલ અથવા CSV ઓફર ફાઇલ પસંદ કરો'
+        },
+        en: 'Choose a .xlsx, .csv, .tsv, or .txt offer sheet. AUREM detects title rows, flexible columns, leading zeros, and warns about combined sheets like ALL IN ONE.',
+        gu: '.xlsx, .csv, .tsv અથવા .txt ફાઇલ પસંદ કરો. AUREM ટાઇટલ રો, અલગ કોલમ, આગળના શૂન્ય અને ALL IN ONE જેવી ડુપ્લિકેટ શીટની ચેતવણી આપે છે.'
+      },
+      {
+        stepId: 'om_campaign_dates',
+        route: { mode: 'offers', offerSub: 'import' },
+        target: '#omCampaignType',
+        fallbackTarget: '#omStartDate',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Set & Confirm Inclusive Campaign Dates',
+          gu: 'ઓફરનો પ્રકાર અને તારીખો નક્કી કરો'
+        },
+        en: 'Pick the campaign type and enter Start/End dates (for FOCUS, use the month selector to propose dates). Expiry actions are scheduled the day AFTER the End Date.',
+        gu: 'ઓફરનો પ્રકાર પસંદ કરીને શરૂ/અંત તારીખ નાખો (FOCUS માટે મહિનો પસંદ કરીને તારીખ મેળવી શકો છો). એક્સપાયરી કામ અંત તારીખના બીજા દિવસે આવે છે.'
+      },
+      {
+        stepId: 'om_save_campaign',
+        route: { mode: 'offers', offerSub: 'import' },
+        target: '#omSaveCampaignBtn',
+        fallbackTarget: '#omEndDate',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Save with Duplicate Protection',
+          gu: 'ડુપ્લિકેટ સુરક્ષા સાથે સેવ કરો'
+        },
+        en: 'When saving, if a similar campaign already exists you can create a separate campaign or update it while keeping previous revisions and completions.',
+        gu: 'સેવ કરતી વખતે જો સમાન કેમ્પેઇન હોય તો નવું બનાવો અથવા જૂના રિવિઝન અને પૂર્ણ થયેલા કામ જાળવીને અપડેટ કરો.'
+      },
+      {
+        stepId: 'om_history',
+        route: { mode: 'offers', offerSub: 'history' },
+        target: '#omTabHistory',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Campaign History & Revisions',
+          gu: 'કેમ્પેઇન હિસ્ટ્રી અને રિવિઝન'
+        },
+        en: 'Search and filter active, upcoming, or expired campaigns here. Open any campaign to view products, revisions, source file, and task status.',
+        gu: 'અહીં ચાલુ, આવનાર અને પૂર્ણ થયેલા કેમ્પેઇન શોધો અને ફિલ્ટર કરો. કોઈપણ કેમ્પેઇન ખોલીને વસ્તુઓ, રિવિઝન અને કામની સ્થિતિ જુઓ.'
+      }
+    ]
+  },
+  {
+    tutorialId: 'vkf9_manager_guide',
+    category: 'import_history',
+    order: 21,
+    supportsPracticeSample: false,
+    estimatedMinutes: 2,
+    title: {
+      en: 'VKF9 Manager: Price Change Audit Book',
+      gu: 'VKF9 મેનેજર: ભાવ ફેરફાર ઓડિટ બુક'
+    },
+    summary: {
+      en: 'Record New SP and Reason before changing prices manually in R-SOFT VKF9, with optional barcode scan and append-only history.',
+      gu: 'R-SOFT VKF9 માં જાતે ભાવ બદલતા પહેલાં નવો SP અને કારણ સેવ કરો — વૈકલ્પિક બારકોડ સ્કેન અને સુરક્ષિત હિસ્ટ્રી સાથે.'
+    },
+    steps: [
+      {
+        stepId: 'vkf9_open_tab',
+        route: { mode: 'vkf9', vkf9View: 'new' },
+        target: '#switchVkf9',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Open VKF9 Manager',
+          gu: 'VKF9 મેનેજર ખોલો'
+        },
+        en: 'Tap VKF9 in the top navigation bar to open the append-only price-change audit log.',
+        gu: 'ભાવ ફેરફાર ઓડિટ લોગ ખોલવા ઉપરની બારમાં VKF9 દબાવો.'
+      },
+      {
+        stepId: 'vkf9_optional_scan',
+        route: { mode: 'vkf9', vkf9View: 'new' },
+        target: '#vkf9ScanBtn',
+        fallbackTarget: '#vkf9ProductSearch',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Optional Scan or Search',
+          gu: 'વૈકલ્પિક સ્કેન અથવા શોધ'
+        },
+        en: 'Optionally scan a barcode or search the imported Stock Report to capture Previous SP automatically. You can also skip this completely and still save.',
+        gu: 'ઇચ્છો તો બારકોડ સ્કેન કરો અથવા સ્ટોક રિપોર્ટમાં શોધીને જૂનો SP મેળવો. આ વગર પણ તમે રેકોર્ડ સેવ કરી શકો છો.'
+      },
+      {
+        stepId: 'vkf9_mandatory_fields',
+        route: { mode: 'vkf9', vkf9View: 'new' },
+        target: '#vkf9NewSp',
+        fallbackTarget: '#vkf9ReasonSelect',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Enter Mandatory New SP & Reason',
+          gu: 'ફરજિયાત નવો SP અને કારણ લખો'
+        },
+        en: 'Only New SP (greater than 0) and Reason are mandatory. Choose a preset reason or pick Other to type your own custom reason.',
+        gu: 'ફક્ત નવો SP (0 થી વધુ) અને કારણ ફરજિયાત છે. આપેલું કારણ પસંદ કરો અથવા Other પસંદ કરીને પોતાનું કારણ લખો.'
+      },
+      {
+        stepId: 'vkf9_save_record',
+        route: { mode: 'vkf9', vkf9View: 'new' },
+        target: '#vkf9SaveRecordBtn',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Save Audit Record Before R-SOFT',
+          gu: 'R-SOFT પહેલાં ઓડિટ રેકોર્ડ સેવ કરો'
+        },
+        en: 'Tap Save Record to store a permanent snapshot. Then manually perform the price change inside R-SOFT VKF9.',
+        gu: 'કાયમી રેકોર્ડ સેવ કરવા Save Record દબાવો. પછી R-SOFT VKF9 માં જાતે ભાવ બદલો.'
+      },
+      {
+        stepId: 'vkf9_history',
+        route: { mode: 'vkf9', vkf9View: 'history' },
+        target: '#vkf9TabHistory',
+        actionType: 'action-or-continue',
+        allowContinue: true,
+        title: {
+          en: 'Search Append-Only History',
+          gu: 'હિસ્ટ્રીમાં શોધો અને જુઓ'
+        },
+        en: 'Review saved entries newest-first, filter by Reason or Date, and tap any entry to see full historical details. Saved entries cannot be edited or deleted.',
+        gu: 'નવીથી જૂની એન્ટ્રી જુઓ, કારણ અથવા તારીખથી ફિલ્ટર કરો અને પૂરી વિગત જોવા કોઈપણ એન્ટ્રી પર ટેપ કરો. સેવ કરેલ રેકોર્ડ બદલી કે ડિલીટ કરી શકાતો નથી.'
+      }
+    ]
   }
 ];
 

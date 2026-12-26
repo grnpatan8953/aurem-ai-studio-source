@@ -1,0 +1,67 @@
+/* AUREM Fixed Bundled Fonts
+ * Guarantees identical board typography across Android devices regardless of
+ * system font family, font weight, or display text-size preferences.
+ */
+
+@font-face {
+  font-family: 'AuremSans';
+  src: url('./fonts/noto_sans.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'AuremCondensed';
+  src: url('./fonts/oswald.ttf') format('truetype');
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'AuremSerif';
+  src: url('./fonts/merriweather.ttf') format('truetype');
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'AuremGujarati';
+  src: url('./fonts/noto_sans_gujarati.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
+/* Lock text scaling & font stack on board previews, editors, and SVG surfaces */
+html,
+body {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.sheet-stage,
+.sheet-stage svg,
+.mini-preview-stage,
+.mini-preview-stage svg,
+#boardPreview,
+#boardPreview svg,
+#nPreview,
+#nPreview svg,
+#scanEditor,
+#boardQuickEdit,
+#nWalkEditCard,
+#nEditor {
+  font-family: 'AuremSans', 'AuremGujarati', sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.sheet-stage svg text,
+.mini-preview-stage svg text,
+#boardPreview svg text,
+#nPreview svg text {
+  font-synthesis: weight;
+}
