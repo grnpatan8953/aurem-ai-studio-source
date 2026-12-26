@@ -24,6 +24,9 @@ import {isTurboExportBusy} from './turbo_export.js';
 
 import {evaluateAutoUpdatePrompt,getUpdatePopupCopy} from './updater_popup.js';
 
+import {deriveBoardPriceProvenance,formatLiveBarHtml,getLiveErrorMessage,parsePositiveDecimal} from './rsoft_live.js';
+import {readLastBoardSize,saveLastBoardSize,isCoreManualIncomplete,partitionWalkEntries,formatIncompleteManualWarning,removeBoardKeyPreservingGroup,computeGroupSizeSummary} from './floor_walk_helpers.js';
+
 const $=id=>document.getElementById(id);
 
 const clean=()=>({master:null,stockFile:'',eanFile:'',importedAt:null,selected:{},issues:{},overrides:{},totalScans:0,duplicates:0,permanent:[],focus:[],nonCoreFocus:[],nonCoreFocusFile:'',nonCoreFocusAt:null,monthlyFile:'',monthlyAt:null,nameOverrides:{},theme:'dark',walkId:'',walkStatus:'in-progress',pairedPc:null,printMode:'standard',saverMargin:3,paperSelection:'ALL',printHistory:[],walkHistory:[]});
@@ -61,8 +64,288 @@ function coreGroupEntries(baseCode){
   return va-vb;
  });
 }
+const getLastCoreSize=()=>readLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'core',CORE_ALL_SIZES);
+const setLastCoreSize=size=>saveLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'core',size,CORE_ALL_SIZES);
+function partitionCoreWalk(onlyCodes=null){
+ const src=onlyCodes?Object.fromEntries(Object.entries(state.selected||{}).filter(([k])=>onlyCodes.has(k))):(state.selected||{});
+ return partitionWalkEntries(src,(code,choice)=>isCoreManualIncomplete(code,choice));
+}
+function updateCoreUnfinishedUi(incompleteCodes){
+ const list=Array.isArray(incompleteCodes)?incompleteCodes:[];
+ const count=list.length;
+ const msg=formatIncompleteManualWarning(count);
+ for(const [barId,textId] of [['coreScanUnfinishedBar','coreScanUnfinishedText'],['coreBoardsUnfinishedBar','coreBoardsUnfinishedText']]){
+  const bar=$(barId),txt=$(textId);
+  if(bar)bar.classList.toggle('hidden',!count);
+  if(txt)txt.textContent=msg;
+ }
+}
+function openFirstCoreUnfinishedManual(){
+ const {incompleteManualCodes}=partitionCoreWalk();
+ if(!incompleteManualCodes.length)return toast('No unfinished manual entries left.');
+ const target=incompleteManualCodes[0];
+ const ch=state.selected?.[target];
+ editorCode=target;
+ selectTab('scan');
+ editorControls(true);
+ $('scanEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
+ setTimeout(()=>{
+  if(!String(ch?.name||'').trim())$('editName')?.focus();
+  else{
+   if($('coreAdditionalInfo'))$('coreAdditionalInfo').open=true;
+   if($('corePriceDetails'))$('corePriceDetails').open=true;
+   $('editSp')?.focus();
+  }
+ },60);
+ toast('Opened unfinished manual board.');
+}
+function updateCoreExtraSizesSummary(){
+ const el=$('coreExtraSizesSummary');
+ if(!el)return;
+ if(!editorCode||!state.selected?.[editorCode]){el.textContent='Additional sizes for this product';return;}
+ const baseCode=baseKeyOf(editorCode,state.selected[editorCode]);
+ const summary=computeGroupSizeSummary(coreGroupEntries(baseCode));
+ el.textContent=summary.label?`Sizes for this product (${summary.label})`:'Additional sizes for this product';
+}
+let coreExtraSaveTimer=null;
+function syncCoreExtraSizesToState(persist=true){
+ if(!editorCode||!state.selected?.[editorCode])return;
+ if(state.walkStatus==='finished'&&!historyReturnState)return;
+ const primaryKey=editorCode;
+ const c=state.selected[primaryKey];
+ const baseCode=baseKeyOf(primaryKey,c);
+ const manual=isCoreManualCode(primaryKey,c);
+ const host=$('coreExtraSizes');
+ if(!host)return;
+ const variantMeta={
+  baseCode,
+  isManual:manual,
+  manualFormat:c.manualFormat||'',
+  name:c.name||'',
+  qty:c.qty||'',
+  unit:c.unit||'',
+  mrpOverride:c.mrpOverride||'',
+  spOverride:c.spOverride||'',
+  ...(c.liveOnly?{liveOnly:true}:{}),
+  ...(c.liveSnapshot?{liveSnapshot:structuredClone(c.liveSnapshot)}:{})
+ };
+ const existingExtras=coreGroupEntries(baseCode).filter(([k])=>k!==primaryKey).map(([k])=>k);
+ const keepKeys=new Set();
+ const rowEls=[...host.querySelectorAll('.extra-size-row')];
+ for(const el of rowEls){
+  const sizeVal=el.querySelector('.extra-size-select')?.value||'1/4';
+  const rawCopies=Number(el.querySelector('.extra-copies-input')?.value);
+  const copiesVal=(Number.isInteger(rawCopies)&&rawCopies>=1&&rawCopies<=300)?rawCopies:Math.max(1,Math.min(300,Number(state.selected[el.dataset.variantKey]?.copies)||1));
+  const styleVal=el.querySelector('.extra-style20-select')?.value==='mahir'?'mahir':'standard';
+  let vKey=el.dataset.variantKey||'';
+  if(!vKey||vKey===primaryKey||!state.selected[vKey]){
+   vKey=newCoreVariantKey(baseCode);
+   el.dataset.variantKey=vKey;
+  }
+  keepKeys.add(vKey);
+  state.selected[vKey]={...variantMeta,isVariant:true,size:CORE_ALL_SIZES.includes(sizeVal)?sizeVal:'1/4',copies:copiesVal,style20:styleVal};
+  if(historyReturnState)coreHistorySelectedCodes.add(vKey);
+ }
+ for(const oldKey of existingExtras){
+  if(!keepKeys.has(oldKey)){
+   delete state.selected[oldKey];
+   coreSelectedBoardCodes.delete(oldKey);
+   coreHistorySelectedCodes.delete(oldKey);
+   coreKnownBoardCodes.delete(oldKey);
+  }
+ }
+ updateCoreExtraSizesSummary();
+ renderRecent();
+ renderBoards();
+ if(persist&&!historyReturnState){
+  clearTimeout(coreExtraSaveTimer);
+  coreExtraSaveTimer=setTimeout(()=>save().catch(e=>toast('Autosave failed: '+e.message)),120);
+ }
+}
 
 let state=clean(),eanLibrary={version:1,aliases:{},sourceFile:'',importedAt:null},pcService=false,localPc=false,editorCode=null,lastEditorRenderedCode=null,previewPage=0,previewCode=null,stream=null,cameraActive=false,cameraLast='',cameraLastAt=0,cameraHold=false,scanCameraNext=false,dbWrite=Promise.resolve(),saveOK=true,editorDirty=false;
+const coreLiveReqTokens=new Map();
+let coreLiveSeq=0,coreLiveLoadingCode='';
+
+function renderCoreLivePriceBar(codeOverride=null){
+ const bar=$('coreLivePriceBar');
+ if(!bar)return;
+ const code=codeOverride||editorCode;
+ const c=code?state.selected?.[code]:null;
+ if(!c){bar.classList.add('hidden');bar.innerHTML='';return;}
+ const baseCode=baseKeyOf(code,c);
+ const base=isCoreManualCode(code,c)?null:(state.master?.products?.[baseCode]||null);
+ const liveActive=!historyReturnState&&!!window.auremLivePrice?.isLiveActive?.();
+ const html=formatLiveBarHtml({
+  loading:coreLiveLoadingCode===code,
+  choice:c,
+  baseProduct:base,
+  isHistory:!!historyReturnState,
+  liveActive
+ });
+ bar.innerHTML=html;
+ bar.classList.toggle('hidden',!html);
+}
+
+function buildLiveSnapshotFromProduct(prod){
+ return {
+  barcode:prod.barcode,
+  originalBarcode:prod.originalBarcode||prod.barcode,
+  bansalCode9:prod.bansalCode9,
+  itemCode:prod.itemCode||'',
+  productName:prod.productName,
+  itemQty:prod.itemQty||'',
+  itemUom:prod.itemUom||'',
+  mrp:prod.mrp||'',
+  masterRetailPrice:prod.masterRetailPrice||'',
+  scannedItemRate:prod.scannedItemRate||'',
+  effectiveSellingPrice:prod.effectiveSellingPrice||prod.sellingPrice||'',
+  sellingPrice:prod.sellingPrice||prod.effectiveSellingPrice||'',
+  wholesalePrice:prod.wholesalePrice||'',
+  closingStock:prod.closingStock||'',
+  specialDiscountRaw:prod.specialDiscountRaw||'',
+  discountOnMrpRaw:prod.discountOnMrpRaw||'',
+  discountPeriodRaw:prod.discountPeriodRaw||'',
+  applicableWeekdaysRaw:prod.applicableWeekdaysRaw||'',
+  priceBasis:prod.priceBasis||'UNKNOWN',
+  mrpBasis:prod.mrpBasis||'UNKNOWN',
+  mrpUom:prod.mrpUom||'',
+  spUom:prod.spUom||'',
+  priceComparisonStatus:prod.priceComparisonStatus||'EQUIVALENT_OK',
+  discountVerified:!!prod.discountVerified,
+  mrpCents:prod.mrpCents??0,
+  sellingPriceCents:prod.sellingPriceCents??0,
+  masterRetailPriceCents:prod.masterRetailPriceCents??0,
+  scannedItemRateCents:prod.scannedItemRateCents??0,
+  lookupTimestampMs:prod.lookupTimestampMs,
+  sourceTimestampMs:prod.sourceTimestampMs,
+  provenance:'RSOFT_LIVE',
+  verified:true,
+  edited:false
+ };
+}
+
+function isLiveFieldEdited(snap,rawMrp,rawSp){
+ if(!snap?.verified)return false;
+ const curMrp=String(rawMrp??'').trim();
+ const curSp=String(rawSp??'').trim();
+ const snapMrp=String(snap.mrp??'').trim();
+ const snapSp=String(snap.effectiveSellingPrice||snap.sellingPrice||'').trim();
+ const curMrpD=curMrp?parsePositiveDecimal(curMrp,4):null;
+ const snapMrpD=snapMrp?parsePositiveDecimal(snapMrp,4):null;
+ const curSpD=curSp?parsePositiveDecimal(curSp,4):null;
+ const snapSpD=snapSp?parsePositiveDecimal(snapSp,4):null;
+ const mrpChanged=snapMrpD?(!curMrpD||curMrpD.scaled!==snapMrpD.scaled):(curMrp!=='');
+ const spChanged=snapSpD?(!curSpD||curSpD.scaled!==snapSpD.scaled):(curSp!=='');
+ return mrpChanged||spChanged;
+}
+
+function requestCoreLiveLookupByBarcode(barcode,fromCamera=false){
+ if(historyReturnState||!barcode)return;
+ const ctrl=window.auremLivePrice;
+ if(!ctrl?.isLiveActive?.())return;
+ const token=++coreLiveSeq;
+ coreLiveReqTokens.set('__barcode__',token);
+ coreLiveLoadingCode='__barcode__';
+ setMessage('scanResult','Checking live price from R-SOFT PC…','');
+ ctrl.lookupProduct(barcode,'').then(res=>{
+  if(coreLiveReqTokens.get('__barcode__')!==token)return;
+  if(coreLiveLoadingCode==='__barcode__')coreLiveLoadingCode='';
+  if(historyReturnState)return;
+  if(!res||res.status==='DUPLICATE_IGNORED'||res.status==='STALE_REJECTED'||res.status==='CANCELLED'||res.status==='DISABLED')return;
+  if(res.ok&&res.status==='FOUND'&&res.product){
+   const prod=res.product;
+   const code=prod.bansalCode9;
+   const excelProd=state.master?.products?.[code]||null;
+   if(excelProd&&isNonCoreProduct(excelProd)){
+    setMessage('scanResult','WRONG SECTION — NON-CORE PRODUCT. Scan in NON-CORE: '+excelProd.name,'error');
+    renderScan();
+    return;
+   }
+   const effSp=prod.effectiveSellingPrice||prod.sellingPrice;
+   const existed=!!state.selected[code];
+   if(!existed){
+    state.selected[code]={
+     baseCode:code,
+     isVariant:false,
+     isManual:false,
+     liveOnly:!excelProd,
+     manualFormat:'',
+     size:getLastCoreSize()||'1/8',
+     style20:'standard',
+     copies:1,
+     name:prod.productName||code,
+     qty:prod.itemQty||'',
+     unit:['KG','G','LTR','ML','NOS'].includes(prod.itemUom)?prod.itemUom:'',
+     mrpOverride:prod.mrp||'',
+     spOverride:effSp
+    };
+   }
+   const ch=state.selected[code];
+   ch.liveOnly=!excelProd;
+   ch.liveSnapshot=buildLiveSnapshotFromProduct(prod);
+   ch.liveError=null;
+   ch.mrpOverride=prod.mrp||'';
+   ch.spOverride=effSp;
+   if(prod.productName)ch.name=prod.productName;
+   editorCode=code;editorDirty=false;
+   if(fromCamera){stopCamera();window.auremPlayScanSuccessSound?.();}
+   setMessage('scanResult',`LIVE${ch.liveOnly?' (LIVE-only)':''} — ${ch.name}${prod.mrp?' · MRP ₹'+prod.mrp:''} · SP ₹${effSp}`,'good');
+   save().catch(()=>{});
+   renderScan();
+   renderCoreLivePriceBar(code);
+   $('scanEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
+  }else{
+   const errObj={status:res.status,errorCode:res.errorCode||res.status,message:res.message||'',connectionState:res.connectionState||'',atMs:Date.now()};
+   setMessage('scanResult',getLiveErrorMessage(errObj),'warn');
+   renderScan();
+  }
+ });
+}
+
+function requestCoreLiveLookup(code,barcode){
+ if(historyReturnState||!code||!state.selected?.[code]||isCoreManualCode(code,state.selected[code]))return;
+ const ctrl=window.auremLivePrice;
+ if(!ctrl?.isLiveActive?.())return;
+ const token=++coreLiveSeq;
+ coreLiveReqTokens.set(code,token);
+ coreLiveLoadingCode=code;
+ state.selected[code].liveError=null;
+ renderCoreLivePriceBar(code);
+ ctrl.lookupProduct(barcode||code,code).then(res=>{
+  if(coreLiveReqTokens.get(code)!==token)return;
+  if(coreLiveLoadingCode===code)coreLiveLoadingCode='';
+  if(historyReturnState||!state.selected?.[code])return;
+  if(!res||res.status==='DUPLICATE_IGNORED'||res.status==='STALE_REJECTED'||res.status==='CANCELLED'||res.status==='DISABLED'){
+   renderCoreLivePriceBar(code);
+   return;
+  }
+  const ch=state.selected[code];
+  if(res.ok&&res.status==='FOUND'&&res.product){
+   const prod=res.product;
+   const effSp=prod.effectiveSellingPrice||prod.sellingPrice;
+   ch.liveSnapshot=buildLiveSnapshotFromProduct(prod);
+   ch.liveError=null;
+   ch.mrpOverride=prod.mrp||'';
+   ch.spOverride=effSp;
+   if(prod.productName)ch.name=prod.productName;
+   if(editorCode===code){
+    if($('editMrp'))$('editMrp').value=prod.mrp||'';
+    if($('editSp'))$('editSp').value=effSp;
+    if($('editName')&&document.activeElement!==$('editName'))$('editName').value=ch.name;
+    refreshEditorOffer();
+   }
+   setMessage('scanResult',`LIVE — ${ch.name}${prod.mrp?' · MRP ₹'+prod.mrp:''} · SP ₹${effSp}`,'good');
+   save().catch(()=>{});
+  }else{
+   ch.liveSnapshot=null;
+   ch.liveError={status:res.status,errorCode:res.errorCode||res.status,message:res.message||'',connectionState:res.connectionState||'',atMs:Date.now()};
+   setMessage('scanResult',getLiveErrorMessage(ch.liveError),'warn');
+  }
+  renderCoreLivePriceBar(code);
+  renderRecent();
+ });
+}
 
 function localIsoDate(tsOrIso){
  if(!tsOrIso)return '';
@@ -88,8 +371,8 @@ function syncCoreHistoryUi(){
 }
 async function walkHistoryList(){const db=await openDb();try{return await new Promise((res,rej)=>{const r=db.transaction('data').objectStore('data').get('floorWalkHistory');r.onsuccess=()=>res(Array.isArray(r.result)?r.result:[]);r.onerror=()=>rej(r.error)})}finally{db.close()}}
 async function persistWalkArchive(record){if(typeof window!=='undefined'&&window.__auremTutorialPracticeActive)return structuredClone(record);const db=await openDb();try{return await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data'),req=store.get('floorWalkHistory');let result;req.onsuccess=()=>{const all=Array.isArray(req.result)?req.result:[],ix=all.findIndex(x=>x.kind===record.kind&&x.sessionId===record.sessionId);if(ix>=0){if(all[ix].status==='saved'&&record.status==='completed'){all[ix]=record;store.put(all,'floorWalkHistory')}result=all[ix]}else{all.unshift(record);store.put(all,'floorWalkHistory');result=record}};req.onerror=()=>rej(req.error||Error('History archive read failed'));tx.oncomplete=()=>res(result);tx.onerror=()=>rej(tx.error||Error('History archive write failed'));tx.onabort=()=>rej(tx.error||Error('History archive was aborted'))})}finally{db.close()}}
-function makeCoreArchive(status='completed'){const codes=Object.keys(state.selected||{});const products=Object.fromEntries(codes.map(code=>[code,selectedProduct(code)]).filter(([,p])=>!!p));const selected=structuredClone(state.selected||{});const totalCopies=Object.values(selected).reduce((n,x)=>n+(Number(x.copies)||1),0);const at=new Date();return{kind:'CORE',status,sessionId:state.walkId||'CORE-'+at.getTime().toString(36),completedAt:status==='completed'?at.toISOString():null,localDateTime:at.toLocaleString('en-IN'),productCount:codes.length,totalCopies,selected,master:{products,lookups:{},productCount:codes.length},permanent:[...(state.permanent||[])],focus:[...(state.focus||[])],nonCoreFocus:[...(state.nonCoreFocus||[])],paperSelection:state.paperSelection||'ALL',printMode:state.paperSelection?state.printMode||'standard':'standard',saverMargin:state.saverMargin||0,stockFile:state.stockFile,eanFile:state.eanFile,importedAt:state.importedAt,totalScans:state.totalScans||0,duplicates:state.duplicates||0}}
-async function archiveCoreWalk(status='completed'){if(!Object.keys(state.selected||{}).length)throw Error('There are no selected products to archive.');return persistWalkArchive(makeCoreArchive(status))}
+function makeCoreArchive(status='completed'){const allEntries=Object.entries(state.selected||{});const scopedEntries=status==='completed'?partitionCoreWalk().completedEntries:allEntries;const codes=scopedEntries.map(([code])=>code);const products=Object.fromEntries(codes.map(code=>[code,selectedProduct(code)]).filter(([,p])=>!!p));const selected=Object.fromEntries(scopedEntries.map(([code,ch])=>[code,structuredClone(ch)]));const totalCopies=Object.values(selected).reduce((n,x)=>n+(Number(x.copies)||1),0);const at=new Date();return{kind:'CORE',status,sessionId:state.walkId||'CORE-'+at.getTime().toString(36),completedAt:status==='completed'?at.toISOString():null,localDateTime:at.toLocaleString('en-IN'),productCount:codes.length,totalCopies,selected,master:{products,lookups:{},productCount:codes.length},permanent:[...(state.permanent||[])],focus:[...(state.focus||[])],nonCoreFocus:[...(state.nonCoreFocus||[])],paperSelection:state.paperSelection||'ALL',printMode:state.paperSelection?state.printMode||'standard':'standard',saverMargin:state.saverMargin||0,stockFile:state.stockFile,eanFile:state.eanFile,importedAt:state.importedAt,totalScans:state.totalScans||0,duplicates:state.duplicates||0}}
+async function archiveCoreWalk(status='completed'){const count=status==='completed'?partitionCoreWalk().completedCodes.size:Object.keys(state.selected||{}).length;if(!count)throw Error('There are no completed products to archive.');return persistWalkArchive(makeCoreArchive(status))}
 function buildUpdatedCoreHistoryRecord(){
  const baseRec=historyViewRecord||{};
  const codes=Object.keys(state.selected||{});
@@ -377,6 +660,17 @@ function selectedProduct(code){
   return{code,baseCode,isManual:true,name:choice?.name||'MANUAL BOARD',mrp:choice?.mrpOverride||'',retail:choice?.spOverride||'',main:'CORE'};
  }
  const snap=state.master?.products?.[baseCode]||state.master?.products?.[code];
+ if(!snap&&choice?.liveOnly&&choice?.liveSnapshot?.verified){
+  return{
+   code,
+   baseCode,
+   liveOnly:true,
+   name:choice.name||choice.liveSnapshot.productName||baseCode,
+   mrp:choice.mrpOverride??choice.liveSnapshot.mrp??'',
+   retail:choice.spOverride??choice.liveSnapshot.effectiveSellingPrice??choice.liveSnapshot.sellingPrice??'',
+   main:'CORE'
+  };
+ }
  const live=(historyReturnState&&coreHistoryPriceMode==='latest')?(historyReturnState.master?.products?.[baseCode]||snap):snap;
  const useLiveOverrideClear=historyReturnState&&coreHistoryPriceMode==='latest';
  const base=live||{code,baseCode,name:choice?.name||baseCode,mrp:'',retail:''};
@@ -395,42 +689,31 @@ function selections(onlyCodes=null){
  });
 }
 
-function initialChoice(code){const p=state.master.products[code],fmt=boardFormat(p,new Set(state.permanent),new Set(state.focus)),inf=inferPack(p),vc=verifiedChoice(code);return{baseCode:code,isVariant:false,isManual:false,manualFormat:'',size:vc.coreSize||(fmt.format==='B1G1'||fmt.format==='B1G2'?'1/4':'1/8'),style20:'standard',copies:1,name:verified(code)?.name||state.nameOverrides[code]||p.name,qty:vc.qty||inf.qty,unit:vc.unit||(inf.unit==='KGS'?'KG':inf.unit==='GRAM'?'G':inf.unit==='LITRE'?'LTR':inf.unit),mrpOverride:'',spOverride:''}}
+function initialChoice(code){const p=state.master.products[code],fmt=boardFormat(p,new Set(state.permanent),new Set(state.focus)),inf=inferPack(p),vc=verifiedChoice(code);return{baseCode:code,isVariant:false,isManual:false,manualFormat:'',size:getLastCoreSize()||vc.coreSize||(fmt.format==='B1G1'||fmt.format==='B1G2'?'1/4':'1/8'),style20:'standard',copies:1,name:verified(code)?.name||state.nameOverrides[code]||p.name,qty:vc.qty||inf.qty,unit:vc.unit||(inf.unit==='KGS'?'KG':inf.unit==='GRAM'?'G':inf.unit==='LITRE'?'LTR':inf.unit),mrpOverride:'',spOverride:''}}
 
 function findScan(raw,fromCamera=false){
-
- if(!ready()){selectTab('import');toast('Import your files first.');return}if(state.walkStatus==='finished'){toast('Floor walk finished. Reopen scanning by selecting Save Floor Walk.');return}const barcode=barcodeText(raw);if(!barcode)return;
-
+ const liveActive=!historyReturnState&&!!window.auremLivePrice?.isLiveActive?.();
+ if(!ready()&&!liveActive){selectTab('import');toast('Import your files first.');return}
+ if(state.walkStatus==='finished'){toast('Floor walk finished. Reopen scanning by selecting Save Floor Walk.');return}
+ const barcode=barcodeText(raw);if(!barcode)return;
  if(fromCamera){cameraLast=barcode;cameraLastAt=Date.now()}
-
- const result=resolveCode(barcode,state.master,state.overrides);state.totalScans++;scanCameraNext=result.status==='MATCH'&&fromCamera;
-
+ const result=ready()?resolveCode(barcode,state.master,state.overrides):{status:'NO_EXCEL'};
+ state.totalScans++;scanCameraNext=result.status==='MATCH'&&fromCamera;
  if(result.status==='MATCH' && isNonCoreProduct(result.product)){
-
   $('barcodeInput').value='';setMessage('scanResult','WRONG SECTION — NON-CORE PRODUCT. Scan in NON-CORE: '+result.product.name,'error');renderScan();return;
-
  }
-
  if(result.status==='MATCH'){
-
   const existed=!!state.selected[result.code];if(existed)state.duplicates++;else state.selected[result.code]=initialChoice(result.code);
-
   editorCode=result.code;editorDirty=false;
-
   if(fromCamera){stopCamera();window.auremPlayScanSuccessSound?.();}
-
   setMessage('scanResult',`${existed?'ALREADY ON LIST':'PRODUCT FOUND'} — ${state.selected[result.code].name} • ${result.code}`,'good');
-
+ }else if(liveActive){
+  $('barcodeInput').value='';save().catch(e=>toast('Autosave failed: '+e.message));renderScan();requestCoreLiveLookupByBarcode(barcode,fromCamera);return;
  }else{
-
   const issue=state.issues[barcode]||{barcode,count:0,status:result.status,candidates:[]};issue.count++;issue.status=result.status;issue.candidates=result.candidates||[];state.issues[barcode]=issue;
-
   setMessage('scanResult',`${result.status} — ${barcode}. Not recognized; skipped. Continue scanning.`,'warn');
-
  }
-
- $('barcodeInput').value='';save().catch(e=>toast('Autosave failed: '+e.message));renderScan();if(result.status==='MATCH')$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});
-
+ $('barcodeInput').value='';save().catch(e=>toast('Autosave failed: '+e.message));renderScan();if(result.status==='MATCH'){requestCoreLiveLookup(result.code,barcode);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});}
 }
 
 function renderCoreProductMatches(){const q=$('coreProductSearch').value.trim().toLocaleLowerCase();const root=$('coreProductResults');if(!q){root.innerHTML='';return;}if(!ready()){root.innerHTML='<p class="quiet">Import stock data first.</p>';return;}const matches=Object.keys(state.master.products).filter(code=>{const p=state.master.products[code];return !isNonCoreProduct(p)&&productMatches(state.master,code,q,[verifiedName(code,p.name)]);}).slice(0,30);root.innerHTML=matches.length?matches.map(code=>{const p=state.master.products[code];return `<button type="button" class="product-search-result" role="option" data-core-product="${escape(code)}"><strong>${escape(verifiedName(code,p.name))}</strong><span>Bansal CODE ${escape(code)} · CORE${state.selected[code]?' · already added':''}</span></button>`;}).join(''):'<p class="quiet">No CORE products match that name.</p>';}
@@ -460,7 +743,7 @@ function startCoreManualBoard(){
  if(historyReturnState)return toast('Archived walks are read-only.');
  if(state.walkStatus==='finished')return toast('Select Save Floor Walk to reopen editing.');
  const key=newCoreManualKey();
- state.selected[key]={baseCode:key,isVariant:false,isManual:true,manualFormat:'',size:'1/8',style20:'standard',copies:1,name:'',qty:'',unit:'',mrpOverride:'',spOverride:''};
+ state.selected[key]={baseCode:key,isVariant:false,isManual:true,manualFormat:'',size:getLastCoreSize()||'1/8',style20:'standard',copies:1,name:'',qty:'',unit:'',mrpOverride:'',spOverride:''};
  editorCode=key;editorDirty=false;scanCameraNext=false;
  save().catch(e=>toast('Autosave failed: '+e.message));
  renderScan();
@@ -484,6 +767,7 @@ function renderCoreExtraSizes(groupEntries){
  for(const [vKey,vc] of extras){
   host.appendChild(createCoreExtraSizeRow(vKey,vc.size||'1/4',vc.copies||1,vc.style20||'standard'));
  }
+ updateCoreExtraSizesSummary();
 }
 function collectCoreSizeRows(){
  const rows=[{key:editorCode,size:$('editSize').value,copies:Number($('editCopies').value),style20:$('editStyle20').value==='mahir'?'mahir':'standard',primary:true}];
@@ -501,7 +785,7 @@ function collectCoreSizeRows(){
  }
  return rows;
 }
-function selectCoreProductByName(code){if(!ready()||!state.master.products[code]||isNonCoreProduct(state.master.products[code]))return;if(state.walkStatus==='finished')return toast('Floor walk finished. Reopen scanning by selecting Save Floor Walk.');const existed=!!state.selected[code];state.selected[code]??=initialChoice(code);editorCode=code;editorDirty=false;$('coreProductSearch').value='';$('coreProductResults').innerHTML='';if($('coreEditorSearch'))$('coreEditorSearch').value='';if($('coreEditorSearchResults'))$('coreEditorSearchResults').innerHTML='';setMessage('scanResult',`${existed?'ALREADY ON LIST':'PRODUCT SELECTED'} — ${state.selected[code].name} • ${code}`,'good');save().catch(e=>toast('Autosave failed: '+e.message));renderScan();if(window.innerWidth<730)$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});}
+function selectCoreProductByName(code){if(!ready()||!state.master.products[code]||isNonCoreProduct(state.master.products[code]))return;if(state.walkStatus==='finished')return toast('Floor walk finished. Reopen scanning by selecting Save Floor Walk.');const existed=!!state.selected[code];state.selected[code]??=initialChoice(code);editorCode=code;editorDirty=false;$('coreProductSearch').value='';$('coreProductResults').innerHTML='';if($('coreEditorSearch'))$('coreEditorSearch').value='';if($('coreEditorSearchResults'))$('coreEditorSearchResults').innerHTML='';setMessage('scanResult',`${existed?'ALREADY ON LIST':'PRODUCT SELECTED'} — ${state.selected[code].name} • ${code}`,'good');save().catch(e=>toast('Autosave failed: '+e.message));renderScan();requestCoreLiveLookup(code,code);if(window.innerWidth<730)$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});}
 async function resolveIssue(barcode,input){const code=normalizeBansal(input);if(!state.master.products[code])return toast('That Bansal CODE is not in the current stock report');if(isNonCoreProduct(state.master.products[code]))return toast('WRONG SECTION — NON-CORE product: use NON-CORE floor walk.');if(!confirm(`Confirm ${barcode} is ${code} (${state.master.products[code].name})?`))return;
 
  state.overrides[barcode]=code;delete state.issues[barcode];state.selected[code]??=initialChoice(code);editorCode=code;await save();renderScan();toast('Barcode resolved to '+code);
@@ -512,8 +796,9 @@ function editorControls(force=false){
  const c=editorCode?state.selected?.[editorCode]:null;
  const baseCode=c?baseKeyOf(editorCode,c):'';
  const manual=!!(c&&isCoreManualCode(editorCode,c));
+ const liveOnlyVerified=!!(c&&c.liveOnly&&c.liveSnapshot?.verified);
  const base=manual?null:(baseCode?state.master?.products?.[baseCode]:null);
- const valid=!!c&&(manual||(ready()&&!!base));
+ const valid=!!c&&(manual||liveOnlyVerified||(ready()&&!!base));
  $('editEmpty').classList.toggle('hidden',valid);$('editForm').classList.toggle('hidden',!valid);
  if(!valid){lastEditorRenderedCode=null;return;}
  if(editorCode!==baseCode&&state.selected[baseCode]&&c.isVariant){editorCode=baseCode;}
@@ -521,7 +806,9 @@ function editorControls(force=false){
  const activeChoice=state.selected[editorCode]||c;
  $('editItem').innerHTML=manual
   ?`${escape(activeChoice.name||'NEW MANUAL CORE BOARD')}<small>Manual CORE Board (No CODE)</small>`
-  :`${escape(activeChoice.name||verifiedName(baseCode,base.name))}<small>Bansal CODE ${escape(baseCode)} · MRP ₹${escape(base.mrp)} · RETAIL ₹${escape(base.retail)}</small>`;
+  :(base
+   ?`${escape(activeChoice.name||verifiedName(baseCode,base.name))}<small>Bansal CODE ${escape(baseCode)} · MRP ₹${escape(base.mrp)} · RETAIL ₹${escape(base.retail)}</small>`
+   :`${escape(activeChoice.name||activeChoice.liveSnapshot?.productName||baseCode)}<small>Bansal CODE ${escape(baseCode)} · LIVE-only (not in Excel)</small>`);
 
  if(force||lastEditorRenderedCode!==editorCode||document.activeElement!==$('editName'))$('editName').value=activeChoice.name||'';
  const switched=force||lastEditorRenderedCode!==editorCode;
@@ -530,6 +817,7 @@ function editorControls(force=false){
  $('restoreAutoFormatBtn')?.classList.toggle('hidden',!normalizeManualCoreFormat(activeChoice.manualFormat||''));
  $('editSize').value=activeChoice.size||'1/8';$('editStyle20').value=activeChoice.style20==='mahir'?'mahir':'standard';$('editCopies').value=activeChoice.copies||1;$('editQty').value=activeChoice.qty??'';$('editUnit').value=['KG','G','LTR','ML','NOS'].includes(activeChoice.unit)?activeChoice.unit:'';
  if(switched)renderCoreExtraSizes(groupEntries);
+ else updateCoreExtraSizesSummary();
 
  $('editMrp').value=activeChoice.mrpOverride||'';$('editSp').value=activeChoice.spOverride||'';
  const addDet=$('coreAdditionalInfo'),priceDet=$('corePriceDetails'),priceSum=$('corePriceSummary');
@@ -543,6 +831,7 @@ function editorControls(force=false){
  for(const id of ['editName','editManualFormat','restoreAutoFormatBtn','editSize','editStyle20','editCopies','editQty','editUnit','editMrp','editSp','saveEdit','resetBoardName','coreAddSizeBtn'])if($(id))$(id).disabled=locked;
 
  refreshEditorOffer();
+ renderCoreLivePriceBar(editorCode);
 }
 
 function refreshEditorOffer(){if(!editorCode||!state.selected[editorCode])return;const ch=state.selected[editorCode],p=selectedProduct(editorCode),manualFmt=normalizeManualCoreFormat($('editManualFormat')?.value ?? ch.manualFormat ?? '');const fmt=boardFormat(p,new Set(state.permanent),new Set(state.focus),manualFmt),u=unitPrice(p,fmt,ch);
@@ -561,15 +850,16 @@ function refreshEditorOffer(){if(!editorCode||!state.selected[editorCode])return
  }
 }
 
-function draftEditor(){if(state.walkStatus==='finished'&&!historyReturnState)return;if(!editorCode||!state.selected[editorCode])return;const c=state.selected[editorCode];c.name=$('editName').value;c.manualFormat=normalizeManualCoreFormat($('editManualFormat')?.value||'');c.size=$('editSize').value;c.style20=$('editStyle20').value==='mahir'?'mahir':'standard';c.copies=Number($('editCopies').value);c.qty=$('editQty').value.trim();c.unit=$('editUnit').value;c.mrpOverride=$('editMrp').value.trim();c.spOverride=$('editSp').value.trim();editorDirty=true;refreshEditorOffer();if(!historyReturnState)save().catch(e=>toast('Autosave failed: '+e.message));}
+function draftEditor(){if(state.walkStatus==='finished'&&!historyReturnState)return;if(!editorCode||!state.selected[editorCode])return;const c=state.selected[editorCode];c.name=$('editName').value;c.manualFormat=normalizeManualCoreFormat($('editManualFormat')?.value||'');c.size=$('editSize').value;c.style20=$('editStyle20').value==='mahir'?'mahir':'standard';c.copies=Number($('editCopies').value);c.qty=$('editQty').value.trim();c.unit=$('editUnit').value;c.mrpOverride=$('editMrp').value.trim();c.spOverride=$('editSp').value.trim();if(c.liveSnapshot?.verified){if(isLiveFieldEdited(c.liveSnapshot,c.mrpOverride,c.spOverride))c.liveSnapshot.edited=true;renderCoreLivePriceBar(editorCode);}editorDirty=true;refreshEditorOffer();if(!historyReturnState)save().catch(e=>toast('Autosave failed: '+e.message));}
 
 async function saveEdit(){if(state.walkStatus==='finished'&&!historyReturnState)return toast('Select Save Floor Walk to reopen editing.');if(!editorCode||!state.selected[editorCode])return;draftEditor();
  const primaryKey=editorCode;
  const c=state.selected[primaryKey];
  const baseCode=baseKeyOf(primaryKey,c);
  const manual=isCoreManualCode(primaryKey,c);
+ const liveOnlyVerified=!!(c.liveOnly&&c.liveSnapshot?.verified);
  const p=manual?null:(state.master?.products?.[baseCode]||historyReturnState?.master?.products?.[baseCode]);
- if(!manual&&!p)return toast('Product record not found in REG-STAT.');
+ if(!manual&&!liveOnlyVerified&&!p)return toast('Product record not found in REG-STAT.');
  if(!c.name.trim())return toast('Please enter a board name.');
  const sizeRows=collectCoreSizeRows();
  for(let rIdx=0;rIdx<sizeRows.length;rIdx++){
@@ -605,16 +895,18 @@ async function saveEdit(){if(state.walkStatus==='finished'&&!historyReturnState)
    if(!historyReturnState&&!manual&&/^\d{9}$/.test(baseCode)){
     await saveVerified(baseCode,{name,qty:c.qty,unit:c.unit,size:sizeRows[0].size,coreSize:sizeRows[0].size,kind:'core'});
    }
+   setLastCoreSize(sizeRows[0].size);
    state.selected[primaryKey]={...c,...common,isVariant:false,size:sizeRows[0].size,copies:sizeRows[0].copies,style20:sizeRows[0].style20};
    if(historyReturnState)coreHistorySelectedCodes.add(primaryKey);
    const prod0=selectedProduct(primaryKey);
    const fmt0=boardFormat(prod0,perms,focus,common.manualFormat);
    savedVariants.push({kind:'core',code:primaryKey,title:name,meta:`${fmt0.detail||fmt0.format} · SP ₹${money(fmt0.spCents)} · ${sizeRows[0].size} · ${sizeRows[0].copies} copy/copies`,svg:boardSvg(prod0,fmt0,state.selected[primaryKey]).svg});
 
+   const variantLiveFields={...(c.liveOnly?{liveOnly:true}:{}),...(c.liveSnapshot?{liveSnapshot:structuredClone(c.liveSnapshot)}:{}),...(c.liveError?{liveError:structuredClone(c.liveError)}:{})};
    for(const extra of sizeRows.slice(1)){
-    const vKey=extra.key&&state.selected[extra.key]?extra.key:newCoreVariantKey(baseCode);
+    const vKey=extra.key&&state.selected[extra.key]&&extra.key!==primaryKey?extra.key:newCoreVariantKey(baseCode);
     keepExtraKeys.add(vKey);
-    state.selected[vKey]={...common,isVariant:true,size:extra.size,copies:extra.copies,style20:extra.style20};
+    state.selected[vKey]={...common,...variantLiveFields,isVariant:true,size:extra.size,copies:extra.copies,style20:extra.style20};
     if(historyReturnState)coreHistorySelectedCodes.add(vKey);
     const vProd=selectedProduct(vKey);
     const vFmt=boardFormat(vProd,perms,focus,common.manualFormat);
@@ -754,12 +1046,12 @@ function renderRecent(){
  $('recentChevron')&&($('recentChevron').textContent=coreRecentExpanded?'▴':'▾');
  $('recentListToggle')?.setAttribute('aria-expanded',coreRecentExpanded?'true':'false');
  $('recentItems')?.classList.toggle('hidden',!coreRecentExpanded);
- $('recentItems').innerHTML=codes.length?codes.map(code=>{const c=state.selected[code],p=state.master?.products?.[code];const isExp=expandedRecentCodes.has(code);const mrp=c.mrpOverride||p?.mrp||'',sp=c.spOverride||p?.retail||'';const fmtLabel=p?boardFormat({...p,mrp,retail:sp},new Set(state.permanent||[]),new Set(state.focus||[]),c.manualFormat||'').format:'';return `<div class="recent-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head"><button type="button" class="compact-row-toggle" data-rtoggle="${escape(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${escape(c.name||p?.name||code)}</span><span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${escape(code)} · MRP ₹${escape(mrp)} · SP ₹${escape(sp)}${fmtLabel?' · '+escape(fmtLabel):''} · ${escape(c.size)} · ${escape(String(c.copies))} copies</div><div class="board-actions"><button data-edit="${escape(code)}">Edit</button><button data-cpreview="${escape(code)}">Preview</button><button data-rdelete="${escape(code)}">Remove</button></div></div>`:''}</div>`;}).join(''):'<p class="quiet">Nothing scanned yet.</p>';
+ $('recentItems').innerHTML=codes.length?codes.map(code=>{const c=state.selected[code],baseCode=baseKeyOf(code,c),p=state.master?.products?.[baseCode];const isExp=expandedRecentCodes.has(code);const manual=isCoreManualCode(code,c);const incomplete=manual&&isCoreManualIncomplete(code,c).incomplete;const mrp=c.mrpOverride||p?.mrp||'',sp=c.spOverride||p?.retail||'';const fmtLabel=p?boardFormat({...p,mrp,retail:sp},new Set(state.permanent||[]),new Set(state.focus||[]),c.manualFormat||'').format:'';const prov=(c.liveSnapshot?.verified||historyReturnState)?deriveBoardPriceProvenance(c,p,{isHistory:!!historyReturnState}):null;const provTag=prov&&prov.provenance!=='EXCEL_REG_STAT'&&prov.provenance!=='MANUAL'&&prov.provenance!=='UNKNOWN'?` <span class="live-prov-pill ${prov.tone==='live'?'is-live':(prov.tone==='edited'?'is-edited':'is-snap')}">${escape(prov.label)}</span>`:'';const grpCount=coreGroupEntries(baseCode).length;const sizeTag=`<span class="tag compact-size-tag">${escape(c.size)}×${escape(String(c.copies))}${grpCount>1&&!c.isVariant?` · ${grpCount} sizes`:''}</span>`;return `<div class="recent-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head"><button type="button" class="compact-row-toggle" data-rtoggle="${escape(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${escape(c.name||p?.name||(manual?'UNFINISHED MANUAL':code))}${provTag}</span>${incomplete?'<span class="manual-badge">INCOMPLETE</span>':(manual?'<span class="manual-badge">MANUAL</span>':'')}${sizeTag}<span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${manual?'MANUAL (NO CODE)':escape(baseCode)} · MRP ₹${escape(mrp)} · SP ₹${escape(sp)}${fmtLabel?' · '+escape(fmtLabel):''} · ${escape(c.size)} · ${escape(String(c.copies))} copies</div><div class="board-actions"><button data-edit="${escape(code)}">Edit</button><button data-cpreview="${escape(code)}">Preview</button><button data-rdelete="${escape(code)}">Remove</button></div></div>`:''}</div>`;}).join(''):'<p class="quiet">Nothing scanned yet.</p>';
 }
 
-function renderScan(){const yes=ready();$('scanGuard').classList.toggle('hidden',yes&&saveOK);if(!saveOK)setMessage('scanGuard','Offline storage is unavailable; do not use for a real floor walk. Open via localhost or HTTPS.','error');
+function renderScan(){const liveActive=!historyReturnState&&!!window.auremLivePrice?.isLiveActive?.();const yes=ready();const canScan=yes||liveActive;$('scanGuard').classList.toggle('hidden',canScan&&saveOK);if(!saveOK)setMessage('scanGuard','Offline storage is unavailable; do not use for a real floor walk. Open via localhost or HTTPS.','error');
 
- $('cameraBtn').disabled=!yes||state.walkStatus==='finished';$('barcodeInput').disabled=!yes;$('addBarcode').disabled=!yes||state.walkStatus==='finished';
+ $('cameraBtn').disabled=!canScan||state.walkStatus==='finished';$('barcodeInput').disabled=!canScan;$('addBarcode').disabled=!canScan||state.walkStatus==='finished';
 
  const issues=Object.values(state.issues),codes=Object.keys(state.selected);$('statScans').textContent=String(state.totalScans);$('statBoards').textContent=String(codes.length);$('statPending').textContent=String(issues.length);$('pendingBadge').textContent=String(issues.length);
 
@@ -767,22 +1059,29 @@ function renderScan(){const yes=ready();$('scanGuard').classList.toggle('hidden'
 
  $('pendingList').textContent='';
 
- renderRecent();editorControls();renderWalkInfo();
+ renderRecent();editorControls();renderWalkInfo();updateCoreUnfinishedUi(partitionCoreWalk().incompleteManualCodes);
 
 }
 
 function allBoardChecks(){
- if(!ready())return'Import fresh stock and EAN reports first.';
  syncCoreBoardSelections();
  const selSet=activeCoreSelectionSet();
  const codes=Object.keys(state.selected||{});
  if(!codes.length)return'Scan products first.';
  if(!selSet.size)return'Select at least one board in Boards to prepare.';
- const srcMap=selections(selSet);
- if(codes.some(code=>state.master?.products?.[code]&&isNonCoreProduct(state.master.products[code])))return'NON-CORE product found in CORE board list. Remove it before printing.';
+ const {completedCodes,incompleteManualCodes}=partitionCoreWalk(selSet);
+ if(!completedCodes.size){
+  return incompleteManualCodes.length
+   ?'Complete or remove the unfinished manual entry before printing.'
+   :'Select at least one board in Boards to prepare.';
+ }
+ const srcMap=selections(completedCodes);
+ const hasExcelItems=srcMap.some(it=>!isCoreManualCode(it.product.code,it.choice)&&!(it.choice?.liveOnly&&it.choice?.liveSnapshot?.verified));
+ if(hasExcelItems&&!ready())return'Import fresh stock and EAN reports first.';
+ if(srcMap.some(it=>state.master?.products?.[it.product.baseCode||it.product.code]&&isNonCoreProduct(state.master.products[it.product.baseCode||it.product.code])))return'NON-CORE product found in CORE board list. Remove it before printing.';
  const srcPerms=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent;
  const srcFocus=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus;
- if(!historyReturnState&&(!srcFocus?.length||!srcPerms?.length))return'Import Focus and Permanent lists before PDF output.';
+ if(hasExcelItems&&!historyReturnState&&(!srcFocus?.length||!srcPerms?.length))return'Import Focus and Permanent lists before PDF output.';
  for(const it of srcMap){
   if(!String(it.choice.name||'').trim())return`Empty name: ${it.product.code}`;
   if(!Number.isInteger(Number(it.choice.copies))||Number(it.choice.copies)<1||Number(it.choice.copies)>300)return`Invalid copies: ${it.product.code}`;
@@ -792,9 +1091,13 @@ function allBoardChecks(){
  return null;
 }
 
-function selectedPages(){
+function selectedPrintableCodes(){
  syncCoreBoardSelections();
- const items=selections(activeCoreSelectionSet());
+ return partitionCoreWalk(activeCoreSelectionSet()).completedCodes;
+}
+
+function selectedPages(){
+ const items=selections(selectedPrintableCodes());
  const all=planByPaper(items,state.printMode||'standard',Number(state.saverMargin)||0);
  return state.paperSelection&&state.paperSelection!=='ALL'?all.filter(p=>p.paper===state.paperSelection):all;
 }
@@ -827,7 +1130,7 @@ async function chooseUnfinishedWalk(){const d=$('walkDecisionDialog');if(!d)retu
 
 async function clearCoreWalk(){if(!confirm('Clear products from this CORE floor walk? Imported stock, corrected names, audit records, custom boards, settings, and history will remain.'))return;state.selected={};state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;state.walkId='CORE-'+Date.now().toString(36);state.walkStatus='in-progress';editorCode=null;coreBulkUndoSnapshot=null;coreBulkEditOpen=false;await save();renderScan();toast('Current CORE floor walk cleared.')}
 async function startCoreWalk(){const has=Object.keys(state.selected||{}).length>0;if(has){const choice=await chooseUnfinishedWalk();if(choice==='cancel')return;if(choice==='save'){try{await archiveCoreWalk('saved')}catch(e){return toast('Could not save this unfinished walk: '+e.message)}}}else if(!confirm('Start a new CORE floor walk?'))return;state.selected={};state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;state.walkId='CORE-'+Date.now().toString(36);state.walkStatus='in-progress';editorCode=null;coreBulkUndoSnapshot=null;coreBulkEditOpen=false;await save();renderScan();toast('New CORE floor walk started.')}
-async function finishWalk(){const problem=allBoardChecks();if(problem){setMessage('finishNotice',problem,'error');return toast(problem)}const prev=structuredClone(state);try{await archiveCoreWalk('completed');state.selected={};state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;state.walkId='CORE-'+Date.now().toString(36);state.walkStatus='in-progress';editorCode=null;coreBulkUndoSnapshot=null;coreBulkEditOpen=false;await save();renderScan();renderBoards();setMessage('finishNotice','Floor walk archived to HISTORY. A new empty walk is ready.','good');toast('Floor walk saved to HISTORY.')}catch(e){state=prev;renderScan();renderBoards();toast('History save failed; the active floor walk is still available. '+e.message)}}
+async function finishWalk(){const part=partitionCoreWalk();if(!part.completedCodes.size){const msg=part.incompleteManualCodes.length?'No completed boards to archive yet. Complete or remove the unfinished manual entry.':'Scan products first.';setMessage('finishNotice',msg,'error');return toast(msg);}const problem=allBoardChecks();if(problem){setMessage('finishNotice',problem,'error');return toast(problem)}const prev=structuredClone(state);try{await archiveCoreWalk('completed');const kept=structuredClone(part.incompleteManualMap);const keptCount=part.incompleteManualCodes.length;state.selected=kept;state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;state.walkId='CORE-'+Date.now().toString(36);state.walkStatus='in-progress';editorCode=keptCount?part.incompleteManualCodes[0]:null;coreBulkUndoSnapshot=null;coreBulkEditOpen=false;coreSelectedBoardCodes=new Set(part.incompleteManualCodes);coreKnownBoardCodes=new Set(part.incompleteManualCodes);await save();renderScan();renderBoards();const doneMsg=keptCount?`Completed boards archived (${part.completedCodes.size}). ${formatIncompleteManualWarning(keptCount)}`:'Floor walk archived to HISTORY. A new empty walk is ready.';setMessage('finishNotice',doneMsg,keptCount?'warn':'good');toast(doneMsg)}catch(e){state=prev;renderScan();renderBoards();toast('History save failed; the active floor walk is still available. '+e.message)}}
 
 function transferPayload(){
 
@@ -1065,7 +1368,7 @@ async function addAllFocus(){
 
 function renderCoreBoardMatches(){/* Consolidated into #coreBoardSearch */}
 function openBoardQuickEdit(code){const c=state.selected[code];if(!c)return;if(!isCoreManualCode(code,c)&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');quickEditCode=code;$('quickEditTitle').textContent='Quick edit · '+(isCoreManualCode(code,c)?'MANUAL CORE':baseKeyOf(code,c));$('quickName').value=c.name;if($('quickManualFormat'))$('quickManualFormat').value=normalizeManualCoreFormat(c.manualFormat||'');$('quickSize').value=c.size;$('quickCopies').value=c.copies;$('quickQty').value=c.qty||'';$('quickUnit').value=['KG','G','LTR','ML','NOS'].includes(c.unit)?c.unit:'';$('boardQuickEdit')?.classList.remove('hidden');$('quickBoardForm')?.classList.remove('hidden');$('boardQuickEdit')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
-async function saveBoardQuickEdit(){const code=quickEditCode;if(!code||!state.selected[code])return;const c=state.selected[code],baseCode=baseKeyOf(code,c),manual=isCoreManualCode(code,c);if(!manual&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');const name=$('quickName').value.trim().replace(/\s+/g,' ').toUpperCase(),qty=$('quickQty').value.trim(),unit=$('quickUnit').value,size=$('quickSize').value,copies=Number($('quickCopies').value),manualFormat=normalizeManualCoreFormat($('quickManualFormat')?.value ?? c.manualFormat ?? '');if(!name)return toast('Board name cannot be empty.');if(qty&&(!/^\d+(?:\.\d+)?$/.test(qty)||Number(qty)<=0))return toast('Enter a positive total quantity.');if(!['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].includes(size))return toast('Select a valid board size.');if(!Number.isInteger(copies)||copies<1||copies>300)return toast('Copies must be a whole number between 1 and 300.');const choice={...c,name,qty,unit,size,copies,manualFormat},product={...selectedProduct(code),name};const fmt=boardFormat(product,new Set(state.permanent),new Set(state.focus),manualFormat);if(fmt.error)return toast(fmt.detail||'Check board pricing and type.');const rendered=boardSvg(product,fmt,choice);if(rendered?.overflow)return toast('Name does not fit the original board. Shorten the name; nothing changed.');state.selected[code]=choice;if(!manual&&state.master?.products?.[baseCode]){if(name!==state.master.products[baseCode].name)state.nameOverrides[baseCode]=name;else delete state.nameOverrides[baseCode];}try{if(!historyReturnState&&!manual&&!choice.isVariant&&/^\d{9}$/.test(baseCode))await saveVerified(baseCode,{name,qty,unit,size,coreSize:size,kind:'core'});if(!historyReturnState)await save();quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');renderScan();renderBoards();if(rendered){showMiniPreview({kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,variants:[{kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,svg:rendered.svg}],svg:rendered.svg,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}toast(historyReturnState?'Board updated in saved walk view. Tap Save Changes to keep.':'Board saved.')}catch(e){toast('Save failed: '+e.message)}}
+async function saveBoardQuickEdit(){const code=quickEditCode;if(!code||!state.selected[code])return;const c=state.selected[code],baseCode=baseKeyOf(code,c),manual=isCoreManualCode(code,c);if(!manual&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');const name=$('quickName').value.trim().replace(/\s+/g,' ').toUpperCase(),qty=$('quickQty').value.trim(),unit=$('quickUnit').value,size=$('quickSize').value,copies=Number($('quickCopies').value),manualFormat=normalizeManualCoreFormat($('quickManualFormat')?.value ?? c.manualFormat ?? '');if(!name)return toast('Board name cannot be empty.');if(qty&&(!/^\d+(?:\.\d+)?$/.test(qty)||Number(qty)<=0))return toast('Enter a positive total quantity.');if(!['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].includes(size))return toast('Select a valid board size.');if(!Number.isInteger(copies)||copies<1||copies>300)return toast('Copies must be a whole number between 1 and 300.');const choice={...c,name,qty,unit,size,copies,manualFormat},product={...selectedProduct(code),name};const fmt=boardFormat(product,new Set(state.permanent),new Set(state.focus),manualFormat);if(fmt.error)return toast(fmt.detail||'Check board pricing and type.');const rendered=boardSvg(product,fmt,choice);if(rendered?.overflow)return toast('Name does not fit the original board. Shorten the name; nothing changed.');state.selected[code]=choice;setLastCoreSize(size);if(!manual&&state.master?.products?.[baseCode]){if(name!==state.master.products[baseCode].name)state.nameOverrides[baseCode]=name;else delete state.nameOverrides[baseCode];}try{if(!historyReturnState&&!manual&&!choice.isVariant&&/^\d{9}$/.test(baseCode))await saveVerified(baseCode,{name,qty,unit,size,coreSize:size,kind:'core'});if(!historyReturnState)await save();quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');renderScan();renderBoards();if(rendered){showMiniPreview({kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,variants:[{kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,svg:rendered.svg}],svg:rendered.svg,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}toast(historyReturnState?'Board updated in saved walk view. Tap Save Changes to keep.':'Board saved.')}catch(e){toast('Save failed: '+e.message)}}
 function printHistoryJob(pages){
 
  const ids=new Set();for(const page of pages)for(const it of page.items)ids.add(it.product.code);
@@ -1158,22 +1461,25 @@ function renderBoards(){
  }
 
  const visibleList=selections().filter(it=>!q||it.product.code.toLowerCase().includes(q)||(it.product.baseCode||'').toLowerCase().includes(q)||it.choice.name.toLowerCase().includes(q));
- $('boardList').innerHTML=!codes.length?'<p class="quiet">No boards yet. Scan a product or tap + Quick Manual first.</p>':(visibleList.length?visibleList.map(it=>{const code=it.product.code,baseCode=it.product.baseCode||code,manual=isCoreManualCode(code,it.choice),isExp=expandedCoreBoardCodes.has(code),paperTag=it.format.focus?'★ YELLOW':'WHITE',styleStr=it.choice.size==='1/20'?' '+(it.choice.style20==='mahir'&&['B1G1','B1G2','B2G2'].includes(it.format.format)?'Mahir’s Style':'Standard'):'';const checked=selSet.has(code);const histControls=`<div class="hist-row-inline"><label class="hist-check-label"><input type="checkbox" data-cboard-check="${escape(code)}" ${checked?'checked':''} aria-label="Include ${escape(it.choice.name)}"></label>${historyReturnState?`<input type="number" class="hist-copies-input" min="1" max="300" step="1" data-cboard-copies="${escape(code)}" value="${escape(String(it.choice.copies||1))}" aria-label="Copies">`:''}</div>`;return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head">${histControls}<button type="button" class="compact-row-toggle" data-btoggle="${escape(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${escape(it.choice.name)}</span>${manual?'<span class="manual-badge">MANUAL</span>':''}<span class="tag compact-size-tag">${escape(it.choice.size)}×${escape(String(it.choice.copies))}</span><span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${manual?'MANUAL (NO CODE)':escape(baseCode)}${it.product.mrp?` · MRP ₹${escape(it.product.mrp)}`:''} · SP ₹${escape(it.product.retail)} · ${escape(it.format.format)}${it.choice.manualFormat?' (Manual)':''} · ${escape(it.choice.size)}${styleStr} · ${escape(String(it.choice.copies))} copies · ${paperTag}</div><div class="board-actions"><button data-quick="${escape(code)}">Edit</button><button data-cpreview="${escape(code)}">Preview</button><button data-delete="${escape(code)}">Remove</button></div></div>`:''}</div>`;}).join(''):'<p class="quiet">No boards match that search.</p>');
+ $('boardList').innerHTML=!codes.length?'<p class="quiet">No boards yet. Scan a product or tap + Quick Manual first.</p>':(visibleList.length?visibleList.map(it=>{const code=it.product.code,baseCode=it.product.baseCode||code,manual=isCoreManualCode(code,it.choice),incomplete=manual&&isCoreManualIncomplete(code,it.choice).incomplete,isExp=expandedCoreBoardCodes.has(code),paperTag=it.format.focus?'★ YELLOW':'WHITE',styleStr=it.choice.size==='1/20'?' '+(it.choice.style20==='mahir'&&['B1G1','B1G2','B2G2'].includes(it.format.format)?'Mahir’s Style':'Standard'):'';const checked=selSet.has(code);const histControls=`<div class="hist-row-inline"><label class="hist-check-label"><input type="checkbox" data-cboard-check="${escape(code)}" ${checked?'checked':''} aria-label="Include ${escape(it.choice.name)}"></label>${historyReturnState?`<input type="number" class="hist-copies-input" min="1" max="300" step="1" data-cboard-copies="${escape(code)}" value="${escape(String(it.choice.copies||1))}" aria-label="Copies">`:''}</div>`;return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head">${histControls}<button type="button" class="compact-row-toggle" data-btoggle="${escape(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${escape(it.choice.name||(manual?'UNFINISHED MANUAL':baseCode))}</span>${incomplete?'<span class="manual-badge">INCOMPLETE</span>':(manual?'<span class="manual-badge">MANUAL</span>':'')}<span class="tag compact-size-tag">${escape(it.choice.size)}×${escape(String(it.choice.copies))}</span><span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${manual?'MANUAL (NO CODE)':escape(baseCode)}${it.product.mrp?` · MRP ₹${escape(it.product.mrp)}`:''} · SP ₹${escape(it.product.retail)} · ${escape(it.format.format)}${it.choice.manualFormat?' (Manual)':''} · ${escape(it.choice.size)}${styleStr} · ${escape(String(it.choice.copies))} copies · ${paperTag}</div><div class="board-actions"><button data-quick="${escape(code)}">Edit</button><button data-cpreview="${escape(code)}">Preview</button><button data-delete="${escape(code)}">Remove</button></div></div>`:''}</div>`;}).join(''):'<p class="quiet">No boards match that search.</p>');
 
- const problem=allBoardChecks();$('downloadTestPdf').disabled=!!problem;$('printReview').disabled=!!problem;setMessage('pdfWarning',problem||'Ready · verify paper & preview',problem?'error':'good');
+ const {incompleteManualCodes}=partitionCoreWalk();
+ updateCoreUnfinishedUi(incompleteManualCodes);
+ const skippedMsg=formatIncompleteManualWarning(incompleteManualCodes.length);
+ const problem=allBoardChecks();$('downloadTestPdf').disabled=!!problem;$('printReview').disabled=!!problem;if($('shareWhatsAppBtn'))$('shareWhatsAppBtn').disabled=!!problem;setMessage('pdfWarning',problem||(skippedMsg?`Ready · ${skippedMsg}`:'Ready · verify paper & preview'),problem?'error':(skippedMsg?'warn':'good'));
  $('pdfWarning')?.classList.add('compact-pill');
 
  if(!codes.length||(!valid&&!hasManual)){$('boardPreview').innerHTML='<p class="quiet">A4 preview will appear here.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}
 
  try{
 
-  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
+  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No completed boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No completed products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
 
   $('previewProduct').textContent=`${page.paper} paper · ${page.mode==='saver'?'Page Saver':page.size+' Standard'} · ${page.items.length} boards on this sheet`;
 
   $('previousBoard').disabled=previewPage===0;$('nextBoard').disabled=previewPage===pages.length-1;
 
-  setMessage('previewWarning',problem?`REVIEW: ${problem}`:'Preview is ready. Confirm lettering and physical print size before printing.',problem?'warn':'good');
+  setMessage('previewWarning',problem?`REVIEW: ${problem}`:(skippedMsg?skippedMsg:'Preview is ready. Confirm lettering and physical print size before printing.'),problem?'warn':(skippedMsg?'warn':'good'));
 
  }catch(e){setMessage('previewWarning','Layout cannot be generated: '+e.message,'error')}
 
@@ -1183,7 +1489,7 @@ async function shareWhatsApp(){if(!(await window.auremEnsureOwnerAccess()))retur
  try{
   const pages=selectedPages();if(!pages.length)throw Error("No boards in this paper group");
   toast("Generating PDF for WhatsApp…");
-  const srcs=selections(activeCoreSelectionSet());
+  const srcs=selections(selectedPrintableCodes());
   const {descriptors,planningMs}=coreBoardPdfDescriptors(srcs,pages);
   const fileName="AUREM_"+(state.paperSelection||"ALL")+"_BOARDS.pdf";
   const res=await exportDescriptorPdf({
@@ -1203,7 +1509,7 @@ async function downloadPdf(){if(!(await window.auremEnsureOwnerAccess()))return;
  try{
   const pages=selectedPages();if(!pages.length)throw Error('No boards in this paper group');
   const pdfStarted=performance.now();
-  const srcs=selections(activeCoreSelectionSet());
+  const srcs=selections(selectedPrintableCodes());
   const {descriptors,planningMs}=coreBoardPdfDescriptors(srcs,pages);
   const fileName='AUREM_'+(state.paperSelection||'ALL')+'_BOARDS.pdf';
   let pipeline=null;
@@ -1246,7 +1552,7 @@ async function printPreview(){
 
    toast('Preparing print layout…');
 
-   const srcs=selections(activeCoreSelectionSet());
+   const srcs=selections(selectedPrintableCodes());
    const {descriptors,planningMs}=coreBoardPdfDescriptors(srcs,pages);
    await exportDescriptorPdf({
     keyPrefix:'core',
@@ -1556,15 +1862,22 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
   const usedSizes=new Set([$('editSize').value,...[...host.querySelectorAll('.extra-size-select')].map(s=>s.value)]);
   const nextSize=CORE_ALL_SIZES.find(s=>!usedSizes.has(s))||'1/4';
   host.appendChild(createCoreExtraSizeRow('',nextSize,1,'standard'));
+  syncCoreExtraSizesToState(true);
  });
  $('coreExtraSizes')?.addEventListener('click',e=>{
   const rm=e.target.closest('.extra-remove-btn');
-  if(rm)rm.closest('.extra-size-row')?.remove();
+  if(rm){rm.closest('.extra-size-row')?.remove();syncCoreExtraSizesToState(true);}
  });
  $('coreExtraSizes')?.addEventListener('change',e=>{
   const sel=e.target.closest('.extra-size-select');
   if(sel){sel.closest('.extra-size-row')?.querySelector('.extra-style20-select')?.classList.toggle('hidden',sel.value!=='1/20');}
+  syncCoreExtraSizesToState(true);
  });
+ $('coreExtraSizes')?.addEventListener('input',e=>{
+  if(e.target.closest('.extra-copies-input'))syncCoreExtraSizesToState(true);
+ });
+ $('coreScanResumeUnfinishedBtn')?.addEventListener('click',openFirstCoreUnfinishedManual);
+ $('coreBoardsResumeUnfinishedBtn')?.addEventListener('click',openFirstCoreUnfinishedManual);
  $('restoreAutoFormatBtn')?.addEventListener('click',()=>{
   if(!editorCode||!state.selected[editorCode])return;
   if($('editManualFormat'))$('editManualFormat').value='';
@@ -1647,9 +1960,10 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
 
  $('pendingList').addEventListener('click',e=>{const b=e.target.closest('[data-resolve]');if(!b)return;const inp=[...$('pendingList').querySelectorAll('[data-code-for]')].find(x=>x.dataset.codeFor===b.dataset.resolve);resolveIssue(b.dataset.resolve,inp?.value||'')});
 
- $('recentItems').addEventListener('click',e=>{const tog=e.target.closest('[data-rtoggle]');if(tog){const code=tog.dataset.rtoggle;if(expandedRecentCodes.has(code))expandedRecentCodes.delete(code);else expandedRecentCodes.add(code);renderRecent();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),fmt=boardFormat(prod,new Set(state.permanent),new Set(state.focus),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>{editorCode=cur?.code||code;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:cur=>{previewCode=cur?.code||code;selectTab('boards');}});}return;}const rdel=e.target.closest('[data-rdelete]');if(rdel){const code=rdel.dataset.rdelete,name=state.selected[code]?.name||code;if(confirm('Remove this board from walk?\n\n'+name)){delete state.selected[code];coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);if(editorCode===code)editorCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const b=e.target.closest('[data-edit]');if(!b)return;editorCode=b.dataset.edit;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
+ $('recentItems').addEventListener('click',e=>{const tog=e.target.closest('[data-rtoggle]');if(tog){const code=tog.dataset.rtoggle;if(expandedRecentCodes.has(code))expandedRecentCodes.delete(code);else expandedRecentCodes.add(code);renderRecent();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),fmt=boardFormat(prod,new Set(state.permanent),new Set(state.focus),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>{editorCode=cur?.code||code;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:cur=>{previewCode=cur?.code||code;selectTab('boards');}});}return;}const rdel=e.target.closest('[data-rdelete]');if(rdel){const code=rdel.dataset.rdelete,name=state.selected[code]?.name||code;if(confirm('Remove this board from walk?\n\n'+name)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const b=e.target.closest('[data-edit]');if(!b)return;editorCode=b.dataset.edit;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
 
  for(const id of ['editName','editManualFormat','editSize','editStyle20','editCopies','editQty','editUnit','editMrp','editSp'])$(id)?.addEventListener('input',draftEditor);
+ $('editSize')?.addEventListener('change',()=>{if($('editSize')?.value)setLastCoreSize($('editSize').value);});
  attachAutoUppercase($('editName'));
  attachAutoUppercase($('coreProductSearch'));
  attachAutoUppercase($('coreEditorSearch'));
@@ -1659,7 +1973,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('saveEdit').addEventListener('click',saveEdit);$('resetBoardName').addEventListener('click',resetName);
 
  $('coreBoardSearch')?.addEventListener('input',renderBoards);let coreNameSearchTimer;$('coreProductSearch').addEventListener('input',()=>{clearTimeout(coreNameSearchTimer);coreNameSearchTimer=setTimeout(renderCoreProductMatches,90)});$('coreProductResults').addEventListener('click',e=>{const b=e.target.closest('[data-core-product]');if(b)selectCoreProductByName(b.dataset.coreProduct)});
- $('boardList').addEventListener('click',e=>{const tog=e.target.closest('[data-btoggle]');if(tog){const code=tog.dataset.btoggle;if(expandedCoreBoardCodes.has(code))expandedCoreBoardCodes.delete(code);else expandedCoreBoardCodes.add(code);renderBoards();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),srcP=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent,srcF=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus,fmt=boardFormat(prod,new Set(srcP||[]),new Set(srcF||[]),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const del=e.target.closest('[data-delete]');if(del){const code=del.dataset.delete,name=state.selected[code]?.name||state.master?.products?.[code]?.name||code;const promptMsg=historyReturnState?`Remove this board from this saved walk view?\n\n${name}`:`Remove this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){delete state.selected[code];coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);if(editorCode===code)editorCode=null;if(quickEditCode===code)quickEditCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const q=e.target.closest('[data-quick]');if(q)return openBoardQuickEdit(q.dataset.quick);const b=e.target.closest('[data-jump]');if(!b)return;editorCode=b.dataset.jump;selectTab('scan');$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
+ $('boardList').addEventListener('click',e=>{const tog=e.target.closest('[data-btoggle]');if(tog){const code=tog.dataset.btoggle;if(expandedCoreBoardCodes.has(code))expandedCoreBoardCodes.delete(code);else expandedCoreBoardCodes.add(code);renderBoards();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),srcP=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent,srcF=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus,fmt=boardFormat(prod,new Set(srcP||[]),new Set(srcF||[]),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const del=e.target.closest('[data-delete]');if(del){const code=del.dataset.delete,name=state.selected[code]?.name||state.master?.products?.[code]?.name||code;const promptMsg=historyReturnState?`Remove this board from this saved walk view?\n\n${name}`:`Remove this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(quickEditCode===code)quickEditCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const q=e.target.closest('[data-quick]');if(q)return openBoardQuickEdit(q.dataset.quick);const b=e.target.closest('[data-jump]');if(!b)return;editorCode=b.dataset.jump;selectTab('scan');$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
  $('boardList').addEventListener('change',e=>{const chk=e.target.closest('[data-cboard-check],[data-chist-check]');if(chk){const code=chk.dataset.cboardCheck||chk.dataset.chistCheck;const selSet=activeCoreSelectionSet();if(chk.checked)selSet.add(code);else selSet.delete(code);previewPage=0;renderBoards();return;}const cp=e.target.closest('[data-cboard-copies],[data-chist-copies]');if(cp){const code=cp.dataset.cboardCopies||cp.dataset.chistCopies,n=Number(cp.value);if(state.selected[code]&&Number.isInteger(n)&&n>=1&&n<=300){state.selected[code].copies=n;previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards();}else if(state.selected[code]){cp.value=String(state.selected[code].copies||1);toast('Copies must be 1 to 300');}}});
 
  $('addAllFocus').addEventListener('click',addAllFocus);$('saveQuickEdit').addEventListener('click',saveBoardQuickEdit);$('cancelQuickEdit').addEventListener('click',()=>{quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');maybeAutoPresentUpdateModal();});$('historyList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reuse-history]');if(b)return reusePrintJob(b.dataset.reuseHistory);const one=e.target.closest('[data-reuse-one]');if(one){const picker=[...$('historyList').querySelectorAll('[data-history-product]')].find(x=>x.dataset.historyProduct===one.dataset.reuseOne);if(picker?.value)reusePrintJob(one.dataset.reuseOne,picker.value)}});
@@ -1679,6 +1993,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('previousBoard').addEventListener('click',()=>{previewPage--;renderBoards()});$('nextBoard').addEventListener('click',()=>{previewPage++;renderBoards()});$('downloadTestPdf').addEventListener('click',downloadPdf);$('shareWhatsAppBtn')?.addEventListener('click',shareWhatsApp);document.querySelectorAll('[data-history-filter]').forEach(btn=>btn.addEventListener('click',()=>renderWalkHistory(btn.dataset.historyFilter)));$('floorWalkHistoryList')?.addEventListener('click',e=>{const d=e.target.closest('[data-delete-floor-history]');if(d)deleteFloorHistory(Number(d.dataset.deleteFloorHistory));});$('printReview').addEventListener('click',printPreview);
 
  window.addEventListener('pagehide',stopCamera);
+ window.addEventListener('aurem-live-price-state-changed',()=>{renderCoreLivePriceBar();renderScan();});
 
 }
 

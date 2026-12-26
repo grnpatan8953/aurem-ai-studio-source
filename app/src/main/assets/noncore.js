@@ -31,6 +31,8 @@ import {
  computeGujaratiLayout
 } from './noncore_helpers.js';
 import {applyBulkEditToMap,undoBulkEditOnMap,computeDualPriceMetrics} from './phase1_helpers.js';
+import {formatLiveBarHtml,getLiveErrorMessage,parsePositiveDecimal} from './rsoft_live.js';
+import {readLastBoardSize,saveLastBoardSize,isNonCoreManualIncomplete,partitionWalkEntries,formatIncompleteManualWarning,removeBoardKeyPreservingGroup,computeGroupSizeSummary} from './floor_walk_helpers.js';
 const N$=id=>document.getElementById(id);
 const ne=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const nums=s=>Number(String(s??'').replace(/[^0-9.]/g,''));
@@ -386,6 +388,88 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
  const newManualKey=()=>`MANUAL-${Date.now().toString(36)}-${(++manualSeq).toString(36)}`;
  const newNVariantKey=baseCode=>`${baseCode}__V${Date.now().toString(36)}${(++varSeq).toString(36)}`;
  const nGroupEntries=baseCode=>{const all=Object.entries(ns.selected||{}).filter(([k,c])=>nBaseKeyOf(k,c)===baseCode);all.sort(([ka,a],[kb,b])=>Number(!!a.isVariant)-Number(!!b.isVariant)||(ka===baseCode?-1:kb===baseCode?1:ka.localeCompare(kb)));return all;};
+ const getLastNonCoreSize=()=>readLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'noncore',NSIZE_KEYS);
+ const setLastNonCoreSize=size=>saveLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'noncore',size,NSIZE_KEYS);
+ function partitionNonCoreWalk(onlyCodes=null){
+  const src=onlyCodes?Object.fromEntries(Object.entries(ns.selected||{}).filter(([k])=>onlyCodes.has(k))):(ns.selected||{});
+  return partitionWalkEntries(src,(code,choice)=>isNonCoreManualIncomplete(code,choice));
+ }
+ function updateNonCoreUnfinishedUi(incompleteCodes){
+  const list=Array.isArray(incompleteCodes)?incompleteCodes:[];
+  const count=list.length;
+  const msg=formatIncompleteManualWarning(count);
+  for(const [barId,textId] of [['nScanUnfinishedBar','nScanUnfinishedText'],['nBoardsUnfinishedBar','nBoardsUnfinishedText']]){
+   const bar=N$(barId),txt=N$(textId);
+   if(bar)bar.classList.toggle('hidden',!count);
+   if(txt)txt.textContent=msg;
+  }
+ }
+ function openFirstNonCoreUnfinishedManual(){
+  const {incompleteManualCodes}=partitionNonCoreWalk();
+  if(!incompleteManualCodes.length)return nToast('No unfinished manual entries left.');
+  const target=incompleteManualCodes[0];
+  const ch=ns.selected?.[target];
+  selCode=target;
+  showSub('scan');
+  updateEditor(true);
+  N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});
+  setTimeout(()=>{
+   if(!String(ch?.name||'').trim())N$('nName')?.focus();
+   else{
+    if(N$('nAdditionalInfo'))N$('nAdditionalInfo').open=true;
+    N$('nSP')?.focus();
+   }
+  },60);
+  nToast('Opened unfinished manual board.');
+ }
+ function updateNExtraSizesSummary(){
+  const el=N$('nExtraSizesSummary');
+  if(!el)return;
+  if(!selCode||!ns.selected?.[selCode]){el.textContent='Additional board sizes (optional)';return;}
+  const baseCode=nBaseKeyOf(selCode,ns.selected[selCode]);
+  const summary=computeGroupSizeSummary(nGroupEntries(baseCode));
+  el.textContent=summary.label?`Sizes for this product (${summary.label})`:'Additional board sizes (optional)';
+ }
+ let nExtraSaveTimer=null;
+ function syncNonCoreExtraSizesToState(persist=true){
+  if(!selCode||!ns.selected?.[selCode])return;
+  if(ns.walkStatus==='finished'&&!historyReadonly)return;
+  const primaryKey=selCode;
+  const c=ns.selected[primaryKey];
+  const baseCode=nBaseKeyOf(primaryKey,c);
+  const box=N$('nExtraSizes');
+  if(!box)return;
+  const rowEls=[...box.querySelectorAll('.extra-size-row')];
+  const keepKeys=new Set();
+  for(const row of rowEls){
+   const sizeVal=row.querySelector('[data-nextra-size]')?.value||'1/4';
+   const rawCopies=Number(row.querySelector('[data-nextra-copies]')?.value);
+   const copiesVal=(Number.isInteger(rawCopies)&&rawCopies>=1&&rawCopies<=300)?rawCopies:Math.max(1,Math.min(300,Number(ns.selected[row.dataset.nvarKey]?.copies)||1));
+   let vk=row.dataset.nvarKey||'';
+   if(!vk||vk===primaryKey||!ns.selected[vk]){
+    vk=newNVariantKey(baseCode);
+    row.dataset.nvarKey=vk;
+   }
+   keepKeys.add(vk);
+   ns.selected[vk]={...structuredClone(c),baseCode,isVariant:true,size:nSizes[sizeVal]?sizeVal:'1/4',copies:copiesVal};
+   if(historyReadonly)historySelectedCodes.add(vk);
+  }
+  for(const [k,v] of Object.entries(ns.selected||{})){
+   if(k!==primaryKey&&nBaseKeyOf(k,v)===baseCode&&v?.isVariant&&!keepKeys.has(k)){
+    delete ns.selected[k];
+    nSelectedBoardCodes.delete(k);
+    historySelectedCodes.delete(k);
+    nKnownBoardCodes.delete(k);
+   }
+  }
+  updateNExtraSizesSummary();
+  if(persist&&!historyReadonly){
+   clearTimeout(nExtraSaveTimer);
+   nExtraSaveTimer=setTimeout(()=>saveN().then(()=>renderN()).catch(e=>nToast('Autosave failed: '+e.message)),120);
+  }else{
+   renderN();
+  }
+ }
  const nBoardMeta=(c,p)=>{if(c.kind==='dual'){const rawSp=(c.sp===null||c.sp===undefined||c.sp==='')?cleanNumVal(p?.retail):cleanNumVal(c.sp);const p1=(Number.isFinite(rawSp)&&rawSp>0)?rawSp:cleanNumVal(c.price1);const p2=cleanNumVal(c.price2);return `₹${nmoney(p1>0?p1:0)} / ₹${nmoney(p2>0?p2:0)} · DUAL · ${c.size} · ${c.copies} copy/copies`;}const spNum=c.sp!==''?cleanNumVal(c.sp):cleanNumVal(p?.retail);return `₹${nmoney(spNum)} · ${c.size} · ${c.copies} copy/copies`;};
  let savedNsForHistory=null,historyReadonly=false,historySnapshotRecord=null,historyRecordIndex=-1,historyPriceMode='snapshot';
  const historySelectedCodes=new Set();
@@ -425,7 +509,11 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
    if(c)return {code:lookup,name:c.name||'SAVED BOARD',mrp:c.mrp??'',retail:c.sp??'',main:'NON CORE',_legacyMissing:true};
    return null;
   }
-  return context().master?.products?.[lookup]||null;
+  const masterProd=context().master?.products?.[lookup]||null;
+  if(!masterProd&&c?.liveOnly&&c?.liveSnapshot?.verified){
+   return {code:lookup,name:c.name||c.liveSnapshot.productName||lookup,mrp:(c.mrp!==''&&c.mrp!==undefined)?c.mrp:(c.liveSnapshot.mrp||''),retail:(c.sp!==''&&c.sp!==undefined)?c.sp:(c.liveSnapshot.effectiveSellingPrice||c.liveSnapshot.sellingPrice||''),main:'NON CORE',liveOnly:true};
+  }
+  return masterProd;
  }
  function effectiveHistoryChoice(code,c){
   if(!historyReadonly||isManualCode(code,c)||historyPriceMode!=='latest')return c;
@@ -434,12 +522,14 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
   if(!live)return c;
   return {...c,sp:'',mrp:''};
  }
- function latestItems(){
+ function latestItems(onlyCompleted=false){
   syncNBoardSelections();
   const selSet=activeNSelectionSet();
+  const completedSet=onlyCompleted?partitionNonCoreWalk(selSet).completedCodes:null;
   const out=[];
   for(const [code,c]of Object.entries(ns.selected||{})){
    if(!selSet.has(code))continue;
+   if(completedSet&&!completedSet.has(code))continue;
    const effChoice=historyReadonly?effectiveHistoryChoice(code,c):c;
    const p=product(code);
    if(p)out.push({product:{...p,code},choice:effChoice});
@@ -459,7 +549,7 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
     isVariant:false,
     isManual:true,
     name:String(m.name||'').trim().replace(/\s+/g,' ').toUpperCase(),
-    size:nSizes[m.size]?m.size:'1/8',
+    size:nSizes[m.size]?m.size:(getLastNonCoreSize()||'1/8'),
     copies:Math.max(1,Math.min(300,Number(m.copies)||1)),
     kind,
     footerKind,
@@ -489,7 +579,7 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
     gujaratiName:m.gujaratiName||''
    };
   }
-  const p=product(code);const v=verifiedChoice(code);const savedKind=(v.noncoreKind==='final'||v.noncoreKind==='save'||v.noncoreKind==='dual')?v.noncoreKind:'';const initKind=savedKind||(N$('nDefaultType')?.value||'final');const parsedHome=parseDoormatSize(v.homeSize||'',customDoormatUnits,v.homeDims||'',v.homeUnit||'');return {...v,baseCode:code,isVariant:false,name:verifiedName(code,p.name),size:v.noncoreSize||v.size||'1/8',copies:1,kind:initKind,footerKind:initKind==='save'?'save':'final',image:'',fit:'cover',opacity:15,sp:'',mrp:'',price1:'',price2:'',homeDims:v.homeDims||parsedHome.dims||'',homeUnit:v.homeUnit||parsedHome.unit||'CM',homeSize:parsedHome.formatted||v.homeSize||'',infoVolume:!!v.infoVolume,volumeAmount:v.volumeAmount||'',volumeUnit:v.volumeUnit||'ML',infoWarranty:!!v.infoWarranty,warrantyDuration:v.warrantyDuration||'1',warrantyUnit:v.warrantyUnit||'YEAR',warrantyText:v.warrantyText||'',useGujarati:!!v.useGujarati,gujaratiName:v.gujaratiName||''};
+  const p=product(code);const v=verifiedChoice(code);const savedKind=(v.noncoreKind==='final'||v.noncoreKind==='save'||v.noncoreKind==='dual')?v.noncoreKind:'';const initKind=savedKind||(N$('nDefaultType')?.value||'final');const parsedHome=parseDoormatSize(v.homeSize||'',customDoormatUnits,v.homeDims||'',v.homeUnit||'');const defaultSize=getLastNonCoreSize()||v.noncoreSize||v.size||'1/8';return {...v,baseCode:code,isVariant:false,name:verifiedName(code,p.name),size:nSizes[defaultSize]?defaultSize:'1/8',copies:1,kind:initKind,footerKind:initKind==='save'?'save':'final',image:'',fit:'cover',opacity:15,sp:'',mrp:'',price1:'',price2:'',homeDims:v.homeDims||parsedHome.dims||'',homeUnit:v.homeUnit||parsedHome.unit||'CM',homeSize:parsedHome.formatted||v.homeSize||'',infoVolume:!!v.infoVolume,volumeAmount:v.volumeAmount||'',volumeUnit:v.volumeUnit||'ML',infoWarranty:!!v.infoWarranty,warrantyDuration:v.warrantyDuration||'1',warrantyUnit:v.warrantyUnit||'YEAR',warrantyText:v.warrantyText||'',useGujarati:!!v.useGujarati,gujaratiName:v.gujaratiName||''};
  };
  function requiredValidation(){
   syncNBoardSelections();
@@ -511,8 +601,10 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
    if(!(Number.isInteger(Number(c.copies))&&Number(c.copies)>=1&&Number(c.copies)<=300))return `${labelCode}: copies must be 1 to 300`;
    return '';
   };
-  const chosen=latestItems();
-  if(!chosen.length)return 'Select at least one board in Boards to prepare.';
+  const selSet=activeNSelectionSet();
+  const part=partitionNonCoreWalk(selSet);
+  const chosen=latestItems(true);
+  if(!chosen.length)return part.incompleteManualCodes.length?'Complete or remove the unfinished manual entry before printing.':'Select at least one board in Boards to prepare.';
   if(historyReadonly){
    for(const it of chosen){
     const c=it.choice,p=it.product,label=nBaseKeyOf(p.code,c);
@@ -521,10 +613,11 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
    }
    return '';
   }
-  const hasCoded=chosen.some(it=>!isManualCode(it.product.code,it.choice));
+  const isLiveOnlyItem=it=>!!(it.choice?.liveOnly&&it.choice?.liveSnapshot?.verified);
+  const hasCoded=chosen.some(it=>!isManualCode(it.product.code,it.choice)&&!isLiveOnlyItem(it));
   if(hasCoded&&!isReady())return 'Import fresh REG-STAT and ITEM_EANS under CORE → Import first.';
-  if(chosen.some(it=>!isManualCode(it.product.code,it.choice)&&product(it.product.code)&&!isNonCoreProduct(product(it.product.code))))return 'CORE product found in NON-CORE boards. Remove it before printing.';
-  const unavailable=chosen.filter(it=>!isManualCode(it.product.code,it.choice)&&!product(it.product.code)).map(it=>nBaseKeyOf(it.product.code,it.choice));
+  if(chosen.some(it=>!isManualCode(it.product.code,it.choice)&&!isLiveOnlyItem(it)&&product(it.product.code)&&!isNonCoreProduct(product(it.product.code))))return 'CORE product found in NON-CORE boards. Remove it before printing.';
+  const unavailable=chosen.filter(it=>!isManualCode(it.product.code,it.choice)&&!isLiveOnlyItem(it)&&!product(it.product.code)).map(it=>nBaseKeyOf(it.product.code,it.choice));
   if(unavailable.length)return 'Selected codes absent from the latest imported stock report: '+[...new Set(unavailable)].slice(0,5).join(', ');
   for(const it of chosen){
    const c=it.choice,p=it.product,label=nBaseKeyOf(p.code,c);
@@ -542,7 +635,7 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
  <div class="nsection" id="n-scan">
  <section class="card hidden" id="nHistoryToolbar"><div class="section-title"><div class="notice good compact-pill" id="nHistoryLabel">Saved NON-CORE walk</div><button id="nHistoryClose" class="action ghost compact-action">Back to active walk</button></div><div class="history-replay-bar"><div class="control-row" role="radiogroup" aria-label="History price source"><span class="control-label">Prices</span><div class="segmented-pills"><label class="seg-pill"><input type="radio" name="nHistPriceMode" value="snapshot" checked/><span>Saved Snapshot</span></label><label class="seg-pill"><input type="radio" name="nHistPriceMode" value="latest"/><span>Latest REG-STAT</span></label></div></div><div id="nHistPriceNote" class="mini history-price-note">Showing exact saved snapshot prices (REG-STAT unchanged).</div><div class="action-grid"><button type="button" id="nHistSelectAll" class="action ghost compact-action">Select All</button><button type="button" id="nHistSelectNone" class="action ghost compact-action">Select None</button></div><div class="action-grid"><button type="button" id="nHistSaveChanges" class="action primary">Save Changes</button><button type="button" id="nHistSaveCopy" class="action ghost">Save as Copy</button></div><div class="action-grid"><button type="button" id="nHistPrintSelected" class="action primary">Print Selected</button><button type="button" id="nHistRestoreSelected" class="action ghost">Restore Selected to Queue</button></div></div></section>
  <div class="scan-columns">
- <section class="card"><div class="section-title"><h2>Non-Core floor walk</h2><button type="button" class="action ghost compact-action" id="nNewManualScan">+ Quick Manual</button></div><label class="field">Default ONLY type<select id="nDefaultType"><option value="final">Final Price on the Product</option><option value="save">MRP / SAVE</option></select></label><div class="scan-row"><input type="text" id="nBarcode" placeholder="Barcode or Bansal CODE" autocomplete="off"/><button class="action primary" id="nScan"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Find</button><button class="action ghost" id="nScanCamera">Scan</button></div><label class="field">Search product name<input id="nProductSearch" type="search" autocomplete="off" placeholder="Type NON-CORE product name"></label><div id="nProductResults" class="product-search-results" role="listbox" aria-label="Matching NON-CORE products"></div><div id="nScanResult" class="notice compact-pill">Ready</div><div class="counters"><div><b id="nScannedCount">0</b><span>Products</span></div><div><b id="nUnknownCount">0</b><span>Unrecognized</span></div><div><b id="nFocusCount">0</b><span>Focus</span></div></div><div class="n-walk-actions"><div class="action-grid-3"><button class="action ghost" id="nClearWalk">Clear Walk</button><button class="action ghost" id="nFreshWalk">Start New Walk</button><button class="action ghost" id="nSaveWalk">Save Walk</button></div><button class="action primary n-walk-finish" id="nFinishWalk"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>Finish Floor Walk</button></div></section>
+  <section class="card"><div class="section-title"><h2>Non-Core floor walk</h2><button type="button" class="action ghost compact-action" id="nNewManualScan">+ Quick Manual</button></div><label class="field">Default ONLY type<select id="nDefaultType"><option value="final">Final Price on the Product</option><option value="save">MRP / SAVE</option></select></label><div class="scan-row"><input type="text" id="nBarcode" placeholder="Barcode or Bansal CODE" autocomplete="off"/><button class="action primary" id="nScan"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Find</button><button class="action ghost" id="nScanCamera">Scan</button></div><label class="field">Search product name<input id="nProductSearch" type="search" autocomplete="off" placeholder="Type NON-CORE product name"></label><div id="nProductResults" class="product-search-results" role="listbox" aria-label="Matching NON-CORE products"></div><div id="nScanResult" class="notice compact-pill">Ready</div><div id="nScanUnfinishedBar" class="compact-status-row hidden"><span id="nScanUnfinishedText" class="notice warn compact-pill"></span><button type="button" id="nScanResumeUnfinishedBtn" class="action ghost compact-action">Resume</button></div><div class="counters"><div><b id="nScannedCount">0</b><span>Products</span></div><div><b id="nUnknownCount">0</b><span>Unrecognized</span></div><div><b id="nFocusCount">0</b><span>Focus</span></div></div><div class="n-walk-actions"><div class="action-grid-3"><button class="action ghost" id="nClearWalk">Clear Walk</button><button class="action ghost" id="nFreshWalk">Start New Walk</button><button class="action ghost" id="nSaveWalk">Save Walk</button></div><button class="action primary n-walk-finish" id="nFinishWalk"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>Finish Floor Walk</button></div></section>
  <section class="card" id="nWalkEditCard"><div class="section-title"><h2>Board editor</h2></div><div class="editor-search-scan-row"><input id="nEditorQuickSearch" type="search" autocomplete="off" placeholder="Search Name or CODE…"><button type="button" id="nEditorQuickScan" class="action primary compact-action">Scan</button></div><div id="nEditorQuickResults" class="product-search-results" role="listbox"></div><div id="nWalkChosen" class="notice compact-pill">Scan a product or tap + Quick Manual</div><div id="nWalkEditorSlot"></div></section>
  </div>
  <section class="card"><div class="collapse-head-row"><button type="button" class="collapse-list-head" id="nScanListToggle" aria-expanded="false"><span>Scanned Non-Core products (<span id="nScanListCount">0</span>)</span><span class="collapse-chevron" id="nScanListChevron">▾</span></button><button type="button" id="nRecentRemoveAll" class="action ghost compact-action danger-text" disabled>Remove All</button></div><div id="nScanList" class="hidden"></div></section>
@@ -550,7 +643,7 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
  </div>
  <div class="nsection hidden" id="n-boards">
  <section class="card"><div class="section-title"><h2>ALL Focus boards</h2><button type="button" class="info-chip-btn" id="nFocusInfoBtn" title="Paper rule details" aria-label="Paper rule details">ⓘ</button></div><button class="action primary" id="nAllFocus"><svg class="btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>Add ALL Focus boards</button><div id="nFocusInfo" class="notice compact-pill">Focus = YELLOW · Others = WHITE</div></section>
- <section class="card"><div class="section-title"><h2>Board editor</h2><button type="button" class="action ghost compact-action" id="nNewManualBoards">+ Quick Manual</button></div><div class="editor-search-scan-row"><input id="nBoardSearch" type="search" autocomplete="off" placeholder="Search Name or Bansal CODE…"><button type="button" id="nBoardsQuickScan" class="action primary compact-action">Scan</button></div><div id="nBoardQuickResults" class="product-search-results" role="listbox"></div><label class="field">Select product<select id="nChoose"><option value="">Select a scanned product</option></select></label><div id="nBoardsEditorSlot"><div id="nEditor" class="hidden"><div id="nProductTitle" class="item-ident"></div><div id="nStockPriceSummary" class="stock-price-summary"></div><label class="field">Board name<div class="clearable-input-wrap"><input id="nName" type="text"/><button type="button" id="clearNName" class="input-clear-btn" aria-label="Clear board name" title="Clear board name">×</button></div></label><div class="input-grid"><label class="field">ONLY-board type<select id="nKind"><option value="final">Final Price on the Product</option><option value="save">MRP / SAVE</option></select></label><label class="field">Board size<select id="nSize">${Object.keys(nSizes).map(k=>`<option value="${k}">${k}</option>`).join('')}</select></label><label class="field">Physical copies<input id="nCopies" type="number" min="1" max="300" value="1"/></label></div><details id="nAdditionalInfo" class="correction"><summary>Additional Product Information</summary><div class="additional-info-body"><div class="gujarati-field-group"><label class="field checkbox-label"><span><input id="nUseGujarati" type="checkbox"> ENABLE GUJARATI PRODUCT NAME</span></label><div id="nGujaratiRow" class="hidden"><label class="field">Gujarati product name (Unicode)<div class="gujarati-input-row"><input id="nGujaratiName" type="text" lang="gu" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="e.g. શાકભાજી કટર"/><button type="button" id="nGenerateGujarati" class="action ghost gujarati-gen-btn">GENERATE GUJARATI NAME</button><button type="button" id="nPasteGujarati" class="action ghost gujarati-paste-btn">Paste</button></div></label><p id="nGujaratiStatus" class="mini gujarati-note">Generate online or type/paste Gujarati.</p></div></div><label class="checkbox-inline n-dual-toggle"><input id="nDualPrice" type="checkbox"/> Dual Price Board</label><div id="nDualSecondWrap" class="input-grid hidden"><label class="field">Second SP ₹<input id="nPrice2" type="number" min="0.01" step="0.01" placeholder="e.g. 149"/></label></div><div id="nStandardPriceBox" class="input-grid"><label class="field">Primary SP ₹ (blank = latest)<input id="nSP" type="number" min="0" step="0.01" placeholder="Latest REG-STAT"/></label><label class="field">MRP ₹ (blank = latest)<input id="nMRP" type="number" min="0" step="0.01" placeholder="Optional / REG-STAT"/></label></div><div id="nExtraSizesBox" class="extra-sizes-box"><div class="extra-sizes-head"><span>Additional board sizes (optional)</span><button type="button" id="nAddSizeBtn" class="action ghost compact-action">+ Add Board Size</button></div><div id="nExtraSizes" class="extra-sizes-list"></div></div><div class="nbg n-product-info-box"><h3>Product information</h3><div class="input-grid"><label class="field"><span class="n-check-head"><input id="nInfoPcs" type="checkbox"> PCS SET</span><input id="nPcs" type="text" inputmode="text" placeholder="3 or 5+1"></label><label class="field"><span class="n-check-head"><input id="nInfoUnder" type="checkbox"> SIZE (UNDERGARMENT)</span><input id="nUnderSize" placeholder="90 CM"></label><div class="field doormat-field-group"><label class="checkbox-inline"><input id="nInfoHome" type="checkbox"> SIZE (DOORMAT)</label><div class="doormat-controls"><input id="nHomeDims" type="text" placeholder="225 X 250" aria-label="Doormat Dimensions"><select id="nHomeUnit" aria-label="Doormat Unit"><option value="CM">CM</option><option value="INCH">INCH</option><option value="FEET">FEET</option><option value="__ADD_NEW__">Add New Unit</option></select></div><div id="nHomeNewUnitRow" class="doormat-new-unit hidden"><input id="nHomeCustomUnit" type="text" placeholder="e.g. MM or MTR" aria-label="New custom unit"><button type="button" id="nHomeAddUnitBtn" class="action ghost">Add Unit</button><button type="button" id="nHomeCancelUnitBtn" class="action ghost">Cancel</button></div><div id="nHomePreview" class="mini doormat-preview"></div><input id="nHomeSize" type="hidden"></div><div class="field volume-field-group"><label class="checkbox-inline"><input id="nInfoVolume" type="checkbox"> VOLUME / CAPACITY</label><div class="volume-controls"><input id="nVolumeAmount" type="text" inputmode="decimal" placeholder="250" aria-label="Volume amount"><select id="nVolumeUnit" aria-label="Volume unit"><option value="ML">ML</option><option value="LTR">LTR</option><option value="GM">GM</option><option value="KG">KG</option><option value="__ADD_NEW__">Add New Unit</option></select></div><div id="nVolumeNewUnitRow" class="volume-new-unit hidden"><input id="nVolumeCustomUnit" type="text" placeholder="e.g. MG or PACK" aria-label="New custom volume unit"><button type="button" id="nVolumeAddUnitBtn" class="action ghost">Add Unit</button><button type="button" id="nVolumeCancelUnitBtn" class="action ghost">Cancel</button></div><div id="nVolumePreview" class="mini volume-preview"></div></div></div></div><div class="warranty-field-group"><label class="field checkbox-label"><span><input id="nInfoWarranty" type="checkbox"> WARRANTY</span></label><div class="warranty-input-row" id="nWarrantyRow"><label class="field">Duration<select id="nWarrantyDuration"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label><label class="field">Unit<select id="nWarrantyUnit"><option value="YEAR">YEAR</option><option value="YEARS">YEARS</option><option value="MONTH">MONTH</option><option value="MONTHS">MONTHS</option></select></label></div></div></div></details><details id="nBgDetails" class="nbg nbg-details"><summary class="nbg-summary"><span>Background image</span><span id="nBgAddedBadge" class="tag hidden">Image Added</span></summary><div class="nbg-body"><label class="upload">Choose image<input id="nImage" type="file" accept="image/png,image/jpeg,image/webp"/></label><div class="input-grid"><label class="field">Placement<select id="nFit"><option value="cover">Fill entire board</option><option value="contain">Fit inside board</option></select></label><label class="field">Opacity <strong id="nOpacityLabel">15%</strong><input id="nOpacity" class="n-range-input" type="range" min="0" max="100" step="1" value="15"/></label></div><button class="text-button" id="nRemoveImage">Remove background image</button></div></details><div class="action-grid"><button id="nSaveEdit" class="action primary">Save Non-Core board</button><button id="nRemove" class="action ghost">Remove from walk</button></div><div id="nEditMsg" class="notice hidden"></div></div></div></section>
+ <section class="card"><div class="section-title"><h2>Board editor</h2><button type="button" class="action ghost compact-action" id="nNewManualBoards">+ Quick Manual</button></div><div class="editor-search-scan-row"><input id="nBoardSearch" type="search" autocomplete="off" placeholder="Search Name or Bansal CODE…"><button type="button" id="nBoardsQuickScan" class="action primary compact-action">Scan</button></div><div id="nBoardQuickResults" class="product-search-results" role="listbox"></div><label class="field">Select product<select id="nChoose"><option value="">Select a scanned product</option></select></label><div id="nBoardsEditorSlot"><div id="nEditor" class="hidden"><div id="nProductTitle" class="item-ident"></div><div id="nStockPriceSummary" class="stock-price-summary"></div><div id="nLivePriceBar" class="live-price-bar hidden" role="status" aria-live="polite"></div><label class="field">Board name<div class="clearable-input-wrap"><input id="nName" type="text"/><button type="button" id="clearNName" class="input-clear-btn" aria-label="Clear board name" title="Clear board name">×</button></div></label><div class="input-grid"><label class="field">ONLY-board type<select id="nKind"><option value="final">Final Price on the Product</option><option value="save">MRP / SAVE</option></select></label><label class="field">Board size<select id="nSize">${Object.keys(nSizes).map(k=>`<option value="${k}">${k}</option>`).join('')}</select></label><label class="field">Physical copies<input id="nCopies" type="number" min="1" max="300" value="1"/></label></div><details id="nAdditionalInfo" class="correction"><summary>Additional Product Information</summary><div class="additional-info-body"><div class="gujarati-field-group"><label class="field checkbox-label"><span><input id="nUseGujarati" type="checkbox"> ENABLE GUJARATI PRODUCT NAME</span></label><div id="nGujaratiRow" class="hidden"><label class="field">Gujarati product name (Unicode)<div class="gujarati-input-row"><input id="nGujaratiName" type="text" lang="gu" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="e.g. શાકભાજી કટર"/><button type="button" id="nGenerateGujarati" class="action ghost gujarati-gen-btn">GENERATE GUJARATI NAME</button><button type="button" id="nPasteGujarati" class="action ghost gujarati-paste-btn">Paste</button></div></label><p id="nGujaratiStatus" class="mini gujarati-note">Generate online or type/paste Gujarati.</p></div></div><label class="checkbox-inline n-dual-toggle"><input id="nDualPrice" type="checkbox"/> Dual Price Board</label><div id="nDualSecondWrap" class="input-grid hidden"><label class="field">Second SP ₹<input id="nPrice2" type="number" min="0.01" step="0.01" placeholder="e.g. 149"/></label></div><div id="nStandardPriceBox" class="input-grid"><label class="field">Primary SP ₹ (blank = latest)<input id="nSP" type="number" min="0" step="0.01" placeholder="Latest REG-STAT"/></label><label class="field">MRP ₹ (blank = latest)<input id="nMRP" type="number" min="0" step="0.01" placeholder="Optional / REG-STAT"/></label></div><div id="nExtraSizesBox" class="extra-sizes-box"><div class="extra-sizes-head"><span id="nExtraSizesSummary">Additional board sizes (optional)</span><button type="button" id="nAddSizeBtn" class="action ghost compact-action">+ Add Board Size</button></div><div id="nExtraSizes" class="extra-sizes-list"></div></div><div class="nbg n-product-info-box"><h3>Product information</h3><div class="input-grid"><label class="field"><span class="n-check-head"><input id="nInfoPcs" type="checkbox"> PCS SET</span><input id="nPcs" type="text" inputmode="text" placeholder="3 or 5+1"></label><label class="field"><span class="n-check-head"><input id="nInfoUnder" type="checkbox"> SIZE (UNDERGARMENT)</span><input id="nUnderSize" placeholder="90 CM"></label><div class="field doormat-field-group"><label class="checkbox-inline"><input id="nInfoHome" type="checkbox"> SIZE (DOORMAT)</label><div class="doormat-controls"><input id="nHomeDims" type="text" placeholder="225 X 250" aria-label="Doormat Dimensions"><select id="nHomeUnit" aria-label="Doormat Unit"><option value="CM">CM</option><option value="INCH">INCH</option><option value="FEET">FEET</option><option value="__ADD_NEW__">Add New Unit</option></select></div><div id="nHomeNewUnitRow" class="doormat-new-unit hidden"><input id="nHomeCustomUnit" type="text" placeholder="e.g. MM or MTR" aria-label="New custom unit"><button type="button" id="nHomeAddUnitBtn" class="action ghost">Add Unit</button><button type="button" id="nHomeCancelUnitBtn" class="action ghost">Cancel</button></div><div id="nHomePreview" class="mini doormat-preview"></div><input id="nHomeSize" type="hidden"></div><div class="field volume-field-group"><label class="checkbox-inline"><input id="nInfoVolume" type="checkbox"> VOLUME / CAPACITY</label><div class="volume-controls"><input id="nVolumeAmount" type="text" inputmode="decimal" placeholder="250" aria-label="Volume amount"><select id="nVolumeUnit" aria-label="Volume unit"><option value="ML">ML</option><option value="LTR">LTR</option><option value="GM">GM</option><option value="KG">KG</option><option value="__ADD_NEW__">Add New Unit</option></select></div><div id="nVolumeNewUnitRow" class="volume-new-unit hidden"><input id="nVolumeCustomUnit" type="text" placeholder="e.g. MG or PACK" aria-label="New custom volume unit"><button type="button" id="nVolumeAddUnitBtn" class="action ghost">Add Unit</button><button type="button" id="nVolumeCancelUnitBtn" class="action ghost">Cancel</button></div><div id="nVolumePreview" class="mini volume-preview"></div></div></div></div><div class="warranty-field-group"><label class="field checkbox-label"><span><input id="nInfoWarranty" type="checkbox"> WARRANTY</span></label><div class="warranty-input-row" id="nWarrantyRow"><label class="field">Duration<select id="nWarrantyDuration"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option></select></label><label class="field">Unit<select id="nWarrantyUnit"><option value="YEAR">YEAR</option><option value="YEARS">YEARS</option><option value="MONTH">MONTH</option><option value="MONTHS">MONTHS</option></select></label></div></div></div></details><details id="nBgDetails" class="nbg nbg-details"><summary class="nbg-summary"><span>Background image</span><span id="nBgAddedBadge" class="tag hidden">Image Added</span></summary><div class="nbg-body"><label class="upload">Choose image<input id="nImage" type="file" accept="image/png,image/jpeg,image/webp"/></label><div class="input-grid"><label class="field">Placement<select id="nFit"><option value="cover">Fill entire board</option><option value="contain">Fit inside board</option></select></label><label class="field">Opacity <strong id="nOpacityLabel">15%</strong><input id="nOpacity" class="n-range-input" type="range" min="0" max="100" step="1" value="15"/></label></div><button class="text-button" id="nRemoveImage">Remove background image</button></div></details><div class="action-grid"><button id="nSaveEdit" class="action primary">Save Non-Core board</button><button id="nRemove" class="action ghost">Remove from walk</button></div><div id="nEditMsg" class="notice hidden"></div></div></div></section>
  <section class="card"><h2>A4 print preview</h2>
  <div class="preview-controls-bar">
    <div class="control-row" role="radiogroup" aria-label="Paper filter">
@@ -569,7 +662,7 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
      </div>
    </div>
  </div>
- <div id="nPreview" class="sheet-stage"><p class="quiet">No Non-Core boards yet.</p></div><p class="quiet" id="nPageCaption"></p><div class="pager"><button class="action ghost" id="nPrev">← Previous</button><span id="nPageStatus" class="tag">0 / 0</span><button class="action ghost" id="nNext">Next →</button></div><div class="pdf-actions"><button class="action primary" id="nShareWhatsApp"><span style="display:inline-flex;align-items:center;gap:6px"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2zm0 18.12c-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.106 8.106 0 0 1-1.25-4.35c0-4.48 3.65-8.13 8.14-8.13 2.17 0 4.22.85 5.75 2.39a8.09 8.09 0 0 1 2.38 5.75c0 4.49-3.65 8.14-8.13 8.14zm4.46-6.1c-.24-.12-1.45-.71-1.67-.79-.23-.08-.39-.12-.56.12-.17.24-.64.79-.79.95-.14.16-.29.18-.53.06-.24-.12-1.03-.38-1.96-1.21-.72-.65-1.21-1.45-1.35-1.69-.14-.24-.02-.37.1-.49.11-.11.24-.29.37-.43.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.56-1.35-.77-1.85-.2-.49-.41-.42-.56-.43h-.48c-.16 0-.43.06-.66.31-.23.24-.87.85-.87 2.08s.89 2.42 1.01 2.58c.12.16 1.75 2.67 4.24 3.74.59.26 1.06.41 1.42.52.6.19 1.14.16 1.57.1.48-.07 1.45-.59 1.66-1.16.2-.57.2-1.06.14-1.16-.06-.1-.22-.16-.46-.28z"/></svg>Share on WhatsApp</span> <span>→</span></button><button class="action ghost" id="nPDF"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Save PDF</button><button class="action ghost print-secondary" id="nPrint"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Android Print Spooler / Print Dialog</button></div><div id="nPrintGuard" class="notice compact-pill">Select WHITE or YELLOW paper before printing.</div></section>
+ <div id="nPreview" class="sheet-stage"><p class="quiet">No Non-Core boards yet.</p></div><p class="quiet" id="nPageCaption"></p><div class="pager"><button class="action ghost" id="nPrev">← Previous</button><span id="nPageStatus" class="tag">0 / 0</span><button class="action ghost" id="nNext">Next →</button></div><div class="pdf-actions"><button class="action primary" id="nShareWhatsApp"><span style="display:inline-flex;align-items:center;gap:6px"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0 0 12.04 2zm0 18.12c-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.106 8.106 0 0 1-1.25-4.35c0-4.48 3.65-8.13 8.14-8.13 2.17 0 4.22.85 5.75 2.39a8.09 8.09 0 0 1 2.38 5.75c0 4.49-3.65 8.14-8.13 8.14zm4.46-6.1c-.24-.12-1.45-.71-1.67-.79-.23-.08-.39-.12-.56.12-.17.24-.64.79-.79.95-.14.16-.29.18-.53.06-.24-.12-1.03-.38-1.96-1.21-.72-.65-1.21-1.45-1.35-1.69-.14-.24-.02-.37.1-.49.11-.11.24-.29.37-.43.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.56-1.35-.77-1.85-.2-.49-.41-.42-.56-.43h-.48c-.16 0-.43.06-.66.31-.23.24-.87.85-.87 2.08s.89 2.42 1.01 2.58c.12.16 1.75 2.67 4.24 3.74.59.26 1.06.41 1.42.52.6.19 1.14.16 1.57.1.48-.07 1.45-.59 1.66-1.16.2-.57.2-1.06.14-1.16-.06-.1-.22-.16-.46-.28z"/></svg>Share on WhatsApp</span> <span>→</span></button><button class="action ghost" id="nPDF"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Save PDF</button><button class="action ghost print-secondary" id="nPrint"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Android Print Spooler / Print Dialog</button></div><div id="nPrintGuard" class="notice compact-pill">Select WHITE or YELLOW paper before printing.</div><div id="nBoardsUnfinishedBar" class="compact-status-row hidden"><span id="nBoardsUnfinishedText" class="notice warn compact-pill"></span><button type="button" id="nBoardsResumeUnfinishedBtn" class="action ghost compact-action">Resume</button></div></section>
  <section class="card"><div class="section-title prep-section-head"><div><h2>Boards to prepare</h2><span class="mini" id="nBoardsSelSummary">0 / 0 selected</span></div><div class="prep-head-actions"><span class="tag" id="nBoardsCountTag">0</span><button type="button" id="nBoardsSelectToggle" class="action ghost compact-action">Deselect All</button><button type="button" id="nBulkEditToggle" class="action ghost compact-action" aria-expanded="false">Bulk Edit</button><button type="button" id="nBoardsRemoveAll" class="action ghost compact-action danger-text" disabled>Remove All</button><button type="button" id="nBoardsToggleBtn" class="action ghost compact-action" aria-expanded="false">View All (0)</button></div></div><div id="nBulkEditPanel" class="bulk-edit-panel hidden"><div class="input-grid"><label class="field">Target boards<select id="nBulkScope"><option value="selected">Selected Boards</option><option value="all">All Prepared Boards</option></select></label><label class="field">Board Size<select id="nBulkSize"><option value="">Keep existing</option>${NSIZE_KEYS.map(k=>`<option value="${k}">${k}</option>`).join('')}</select></label><label class="field">Copies (1–300)<input id="nBulkCopies" type="number" min="1" max="300" step="1" placeholder="Keep existing"></label></div><div class="action-grid"><button type="button" id="nBulkApplyBtn" class="action primary compact-action">Apply Bulk Edit</button><button type="button" id="nBulkUndoBtn" class="action ghost compact-action hidden" disabled>Undo Last Bulk Edit</button></div></div><div class="editor-search-scan-row prep-search-row"><input id="nPrepBoardSearch" type="search" autocomplete="off" placeholder="Search added boards (Name or CODE)…" aria-label="Search added NON-CORE boards"><button type="button" id="nPrepBoardsScanBtn" class="action primary compact-action">Scan</button></div><div id="nBoardsDrawer" class="hidden"><div id="nBoardList"></div></div></section>
  </div>
  <div class="nsection hidden" id="n-custom"><div class="custom-grid">
@@ -587,9 +680,199 @@ export function mountNonCore({getContext,coreSelectTab,coreToast}){
  function placeEditor(){const ed=N$('nEditor');if(!ed)return;const slot=view==='scan'?N$('nWalkEditorSlot'):view==='boards'?N$('nBoardsEditorSlot'):null;if(slot&&ed.parentElement!==slot)slot.appendChild(ed);const btn=N$('nSaveEdit');if(btn)btn.textContent=view==='scan'?'Save Product & Scan Next ✓':'Save Non-Core board';}
  function showSub(key){view=key;h.querySelectorAll('[data-nsub]').forEach(b=>b.classList.toggle('active',b.dataset.nsub===key));h.querySelectorAll('.nsection').forEach(s=>s.classList.toggle('hidden',s.id!=='n-'+key));if(key!=='scan')stopNCamera();placeEditor();renderN()}
  function renderNonCoreProductMatches(){const q=N$('nProductSearch').value.trim().toLocaleLowerCase(),root=N$('nProductResults');if(!q){root.innerHTML='';return;}if(!isReady()){root.innerHTML='<p class="quiet">Import stock data first.</p>';return;}const master=context().master;const matches=Object.keys(master.products).filter(code=>{const p=product(code);return isNonCoreProduct(p)&&productMatches(master,code,q,[verifiedName(code,p.name)]);}).slice(0,30);root.innerHTML=matches.length?matches.map(code=>{const p=product(code);return `<button type="button" class="product-search-result" role="option" data-n-product="${ne(code)}"><strong>${ne(verifiedName(code,p.name))}</strong><span>Bansal CODE ${ne(code)} · NON-CORE${ns.selected[code]?' · already added':''}</span></button>`;}).join(''):'<p class="quiet">No NON-CORE products match that name.</p>';}
-function selectNonCoreProductByName(code){if(!isReady()||!isNonCoreProduct(product(code)))return;if(ns.walkStatus==='finished')return nNotice('This Non-Core floor walk is finished. Start a new walk to scan again.','warn');if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nProductSearch').value='';N$('nProductResults').innerHTML='';N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';ns.importedAt=context().importedAt;saveN().catch(e=>nToast('Autosave FAILED: '+e.message));showSub('scan');updateEditor(true);}
-function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;if(!isReady())return nNotice('Import current stock data in CORE → Import first.','warn');if(ns.walkStatus==='finished')return nNotice('This Non-Core floor walk is finished. Start a new walk to scan again.','warn');const text=barcodeText(raw);if(!text)return nToast('Scan a barcode or Bansal CODE.');const result=resolveCode(text,context().master,{});N$('nBarcode').value='';if(result.status==='MATCH'&&!isNonCoreProduct(result.product)){N$('nScanResult').textContent='WRONG SECTION — CORE PRODUCT. Scan in CORE: '+result.product.name;N$('nScanResult').className='notice error';return;}if(result.status==='MATCH'){if(camera){stopNCamera();window.auremPlayScanSuccessSound?.();}const code=result.code;if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';}
- else{const a=ns.pending[text]||{count:0,reason:result.status,candidates:result.candidates||[]};a.count++;ns.pending[text]=a;N$('nScanResult').textContent=`${result.status}: ${text}. Not recognized; skipped. Keep scanning.`;N$('nScanResult').className='notice warn'}ns.importedAt=context().importedAt;saveN().catch(e=>nToast('Autosave FAILED: '+e.message));if(result.status==='MATCH'){showSub('scan');updateEditor(true);if(camera)setTimeout(()=>N$('nWalkEditCard').scrollIntoView({behavior:'smooth',block:'start'}),80)}else{renderN();}}
+const nLiveReqTokens=new Map();
+let nLiveSeq=0,nLiveLoadingCode='';
+function renderNonCoreLivePriceBar(codeOverride=null){
+ const bar=N$('nLivePriceBar');if(!bar)return;
+ const code=codeOverride||selCode,c=code?ns.selected?.[code]:null;
+ if(!c){bar.classList.add('hidden');bar.innerHTML='';return;}
+ const base=isManualCode(code,c)?null:product(code);
+ const liveActive=!historyReadonly&&!!window.auremLivePrice?.isLiveActive?.();
+ const html=formatLiveBarHtml({loading:nLiveLoadingCode===code,choice:c,baseProduct:base,isHistory:!!historyReadonly,liveActive});
+ bar.innerHTML=html;
+ bar.classList.toggle('hidden',!html);
+}
+function buildNonCoreLiveSnapshot(prod){
+ return {
+  barcode:prod.barcode,
+  originalBarcode:prod.originalBarcode||prod.barcode,
+  bansalCode9:prod.bansalCode9,
+  itemCode:prod.itemCode||'',
+  productName:prod.productName,
+  itemQty:prod.itemQty||'',
+  itemUom:prod.itemUom||'',
+  mrp:prod.mrp||'',
+  masterRetailPrice:prod.masterRetailPrice||'',
+  scannedItemRate:prod.scannedItemRate||'',
+  effectiveSellingPrice:prod.effectiveSellingPrice||prod.sellingPrice||'',
+  sellingPrice:prod.sellingPrice||prod.effectiveSellingPrice||'',
+  wholesalePrice:prod.wholesalePrice||'',
+  closingStock:prod.closingStock||'',
+  specialDiscountRaw:prod.specialDiscountRaw||'',
+  discountOnMrpRaw:prod.discountOnMrpRaw||'',
+  discountPeriodRaw:prod.discountPeriodRaw||'',
+  applicableWeekdaysRaw:prod.applicableWeekdaysRaw||'',
+  priceBasis:prod.priceBasis||'UNKNOWN',
+  mrpBasis:prod.mrpBasis||'UNKNOWN',
+  mrpUom:prod.mrpUom||'',
+  spUom:prod.spUom||'',
+  priceComparisonStatus:prod.priceComparisonStatus||'EQUIVALENT_OK',
+  discountVerified:!!prod.discountVerified,
+  mrpCents:prod.mrpCents??0,
+  sellingPriceCents:prod.sellingPriceCents??0,
+  masterRetailPriceCents:prod.masterRetailPriceCents??0,
+  scannedItemRateCents:prod.scannedItemRateCents??0,
+  lookupTimestampMs:prod.lookupTimestampMs,
+  sourceTimestampMs:prod.sourceTimestampMs,
+  provenance:'RSOFT_LIVE',
+  verified:true,
+  edited:false
+ };
+}
+function isNonCoreLiveEdited(snap,rawMrp,rawSp){
+ if(!snap?.verified)return false;
+ const curMrp=String(rawMrp??'').trim();
+ const curSp=String(rawSp??'').trim();
+ const snapMrp=String(snap.mrp??'').trim();
+ const snapSp=String(snap.effectiveSellingPrice||snap.sellingPrice||'').trim();
+ const curMrpD=curMrp?parsePositiveDecimal(curMrp,4):null;
+ const snapMrpD=snapMrp?parsePositiveDecimal(snapMrp,4):null;
+ const curSpD=curSp?parsePositiveDecimal(curSp,4):null;
+ const snapSpD=snapSp?parsePositiveDecimal(snapSp,4):null;
+ const mrpChanged=snapMrpD?(!curMrpD||curMrpD.scaled!==snapMrpD.scaled):(curMrp!=='');
+ const spChanged=snapSpD?(!curSpD||curSpD.scaled!==snapSpD.scaled):(curSp!=='');
+ return mrpChanged||spChanged;
+}
+function requestNonCoreLiveLookupByBarcode(barcode,camera=false){
+ if(historyReadonly||!barcode)return;
+ const ctrl=window.auremLivePrice;
+ if(!ctrl?.isLiveActive?.())return;
+ const token=++nLiveSeq;
+ nLiveReqTokens.set('__barcode__',token);
+ nLiveLoadingCode='__barcode__';
+ if(N$('nScanResult')){N$('nScanResult').textContent='Checking live price from R-SOFT PC…';N$('nScanResult').className='notice';}
+ ctrl.lookupProduct(barcode,'').then(res=>{
+  if(nLiveReqTokens.get('__barcode__')!==token)return;
+  if(nLiveLoadingCode==='__barcode__')nLiveLoadingCode='';
+  if(historyReadonly)return;
+  if(!res||res.status==='DUPLICATE_IGNORED'||res.status==='STALE_REJECTED'||res.status==='CANCELLED'||res.status==='DISABLED')return;
+  if(res.ok&&res.status==='FOUND'&&res.product){
+   const prod=res.product;
+   const code=prod.bansalCode9;
+   const excelProd=context().master?.products?.[code]||null;
+   if(excelProd&&!isNonCoreProduct(excelProd)){
+    if(N$('nScanResult')){N$('nScanResult').textContent='WRONG SECTION — CORE PRODUCT. Scan in CORE: '+excelProd.name;N$('nScanResult').className='notice error';}
+    return;
+   }
+   const effSp=prod.effectiveSellingPrice||prod.sellingPrice;
+   const initKind=(N$('nDefaultType')?.value==='save'&&prod.mrp)?'save':'final';
+   if(!ns.selected[code]){
+    ns.selected[code]={
+     baseCode:code,
+     isVariant:false,
+     isManual:false,
+     liveOnly:!excelProd,
+     name:prod.productName||code,
+     size:getLastNonCoreSize()||'1/8',
+     copies:1,
+     kind:initKind,
+     footerKind:initKind,
+     image:'',
+     fit:'cover',
+     opacity:15,
+     sp:effSp,
+     mrp:prod.mrp||'',
+     price1:'',
+     price2:'',
+     infoPcs:false,pcs:'',infoUnder:false,underSize:'',infoHome:false,homeDims:'',homeUnit:'CM',homeSize:'',infoVolume:false,volumeAmount:'',volumeUnit:'ML',infoWarranty:false,warrantyDuration:'1',warrantyUnit:'YEAR',warrantyText:'',useGujarati:false,gujaratiName:''
+    };
+   }
+   const ch=ns.selected[code];
+   ch.liveOnly=!excelProd;
+   ch.liveSnapshot=buildNonCoreLiveSnapshot(prod);
+   ch.liveError=null;
+   ch.mrp=prod.mrp||'';
+   ch.sp=effSp;
+   if(prod.productName)ch.name=prod.productName;
+   selCode=code;
+   if(camera){stopNCamera();window.auremPlayScanSuccessSound?.();}
+   if(N$('nScanResult')){N$('nScanResult').textContent=`LIVE${ch.liveOnly?' (LIVE-only)':''} — ${ch.name}${prod.mrp?' · MRP ₹'+prod.mrp:''} · SP ₹${effSp}`;N$('nScanResult').className='notice good';}
+   saveN().catch(()=>{});
+   showSub('scan');
+   updateEditor(true);
+   renderNonCoreLivePriceBar(code);
+   if(camera)setTimeout(()=>N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'}),80);
+  }else{
+   const errObj={status:res.status,errorCode:res.errorCode||res.status,message:res.message||'',connectionState:res.connectionState||'',atMs:Date.now()};
+   if(N$('nScanResult')){N$('nScanResult').textContent=getLiveErrorMessage(errObj);N$('nScanResult').className='notice warn';}
+   renderN();
+  }
+ });
+}
+function requestNonCoreLiveLookup(code,barcode){
+ if(historyReadonly||!code||!ns.selected?.[code]||isManualCode(code,ns.selected[code]))return;
+ const ctrl=window.auremLivePrice;
+ if(!ctrl?.isLiveActive?.())return;
+ const token=++nLiveSeq;
+ nLiveReqTokens.set(code,token);
+ nLiveLoadingCode=code;
+ ns.selected[code].liveError=null;
+ renderNonCoreLivePriceBar(code);
+ ctrl.lookupProduct(barcode||code,code).then(res=>{
+  if(nLiveReqTokens.get(code)!==token)return;
+  if(nLiveLoadingCode===code)nLiveLoadingCode='';
+  if(historyReadonly||!ns.selected?.[code])return;
+  if(!res||res.status==='DUPLICATE_IGNORED'||res.status==='STALE_REJECTED'||res.status==='CANCELLED'||res.status==='DISABLED'){
+   renderNonCoreLivePriceBar(code);return;
+  }
+  const ch=ns.selected[code];
+  if(res.ok&&res.status==='FOUND'&&res.product){
+   const prod=res.product;
+   const effSp=prod.effectiveSellingPrice||prod.sellingPrice;
+   ch.liveSnapshot=buildNonCoreLiveSnapshot(prod);
+   ch.liveError=null;
+   ch.mrp=prod.mrp||'';
+   ch.sp=effSp;
+   if(prod.productName)ch.name=prod.productName;
+   if(selCode===code){
+    if(N$('nMRP'))N$('nMRP').value=prod.mrp||'';
+    if(N$('nSP'))N$('nSP').value=effSp;
+    if(N$('nName')&&document.activeElement!==N$('nName'))N$('nName').value=ch.name;
+   }
+   if(N$('nScanResult')){N$('nScanResult').textContent=`LIVE — ${ch.name}${prod.mrp?' · MRP ₹'+prod.mrp:''} · SP ₹${effSp}`;N$('nScanResult').className='notice good';}
+   saveN().catch(()=>{});
+  }else{
+   ch.liveSnapshot=null;
+   ch.liveError={status:res.status,errorCode:res.errorCode||res.status,message:res.message||'',connectionState:res.connectionState||'',atMs:Date.now()};
+   if(N$('nScanResult')){N$('nScanResult').textContent=getLiveErrorMessage(ch.liveError);N$('nScanResult').className='notice warn';}
+  }
+  renderNonCoreLivePriceBar(code);
+ });
+}
+function selectNonCoreProductByName(code){if(!isReady()||!isNonCoreProduct(product(code)))return;if(ns.walkStatus==='finished')return nNotice('This Non-Core floor walk is finished. Start a new walk to scan again.','warn');if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nProductSearch').value='';N$('nProductResults').innerHTML='';N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';ns.importedAt=context().importedAt;saveN().catch(e=>nToast('Autosave FAILED: '+e.message));showSub('scan');updateEditor(true);requestNonCoreLiveLookup(code,code);}
+function scanN(raw,camera=false){
+ if(camera)stopNCamera();
+ wasCameraScan=!!camera;
+ const liveActive=!historyReadonly&&!!window.auremLivePrice?.isLiveActive?.();
+ if(!isReady()&&!liveActive)return nNotice('Import current stock data in CORE → Import first.','warn');
+ if(ns.walkStatus==='finished')return nNotice('This Non-Core floor walk is finished. Start a new walk to scan again.','warn');
+ const text=barcodeText(raw);if(!text)return nToast('Scan a barcode or Bansal CODE.');
+ const result=isReady()?resolveCode(text,context().master,{}):{status:'NO_EXCEL'};
+ N$('nBarcode').value='';
+ if(result.status==='MATCH'&&!isNonCoreProduct(result.product)){N$('nScanResult').textContent='WRONG SECTION — CORE PRODUCT. Scan in CORE: '+result.product.name;N$('nScanResult').className='notice error';return;}
+ if(result.status==='MATCH'){
+  if(camera){stopNCamera();window.auremPlayScanSuccessSound?.();}
+  const code=result.code;if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';
+ }else if(liveActive){
+  saveN().catch(e=>nToast('Autosave FAILED: '+e.message));
+  requestNonCoreLiveLookupByBarcode(text,camera);
+  return;
+ }else{
+  const a=ns.pending[text]||{count:0,reason:result.status,candidates:result.candidates||[]};a.count++;ns.pending[text]=a;N$('nScanResult').textContent=`${result.status}: ${text}. Not recognized; skipped. Keep scanning.`;N$('nScanResult').className='notice warn';
+ }
+ ns.importedAt=context().importedAt;saveN().catch(e=>nToast('Autosave FAILED: '+e.message));
+ if(result.status==='MATCH'){showSub('scan');updateEditor(true);requestNonCoreLiveLookup(result.code,text);if(camera)setTimeout(()=>N$('nWalkEditCard').scrollIntoView({behavior:'smooth',block:'start'}),80)}else{renderN();}
+}
  async function startNOcr(){if(!isReady())return nToast('Import stock first');window.auremScanNumbers?.(digits=>scanN(digits,true))}
  async function startNCamera(){if(!isReady())return nToast('Import reports first');if(window.auremScannerActive?.()){stopNCamera();return}try{await window.auremOpenScanner?.(raw=>scanN(raw,true),'barcode')}catch(e){nToast('Camera unavailable: '+e.message)}}
  function stopNCamera(){window.auremStopScanner?.();if(N$('nScanCamera'))N$('nScanCamera').textContent='Scan'}
@@ -764,6 +1047,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
  function renderNExtraSizes(groupEntries){
   const box=N$('nExtraSizes');if(!box)return;
   box.innerHTML=groupEntries.slice(1).map(([k,v])=>nExtraSizeRowHtml(k,v)).join('');
+  updateNExtraSizesSummary();
  }
  function renderNEditorQuickSearch(inputId,resultsId){
   const q=(N$(inputId)?.value||'').trim().toLocaleLowerCase(),root=N$(resultsId);
@@ -787,7 +1071,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
   ];
   root.innerHTML=parts.length?parts.join(''):'<p class="quiet">No matching NON-CORE boards or stock items.</p>';
  }
- function updateEditor(force=false){const rawCode=selCode,rawC=ns.selected[rawCode],ed=N$('nEditor');if(!ed)return;ed.classList.toggle('hidden',!rawC);if(!rawC){editorRenderedCode=null;if(N$('nWalkChosen'))N$('nWalkChosen').textContent='Scan a product or tap + Quick Manual';return}const baseCode=nBaseKeyOf(rawCode,rawC);if(rawCode!==baseCode&&ns.selected[baseCode]&&rawC.isVariant){selCode=baseCode;}const code=selCode,c=ns.selected[code];const manual=isManualCode(code,c);const groupEntries=nGroupEntries(baseCode);const switchedProduct=editorRenderedCode!==code;if(switchedProduct&&activeGujaratiReq){if(activeGujaratiReq.timer)clearTimeout(activeGujaratiReq.timer);activeGujaratiReq=null;}if(N$('nWalkChosen'))N$('nWalkChosen').textContent=manual?`Manual Board — ${c.name||'NEW ITEM'}`:'Bansal CODE '+baseCode+' — '+c.name;N$('nProductTitle').textContent=manual?`Manual NON-CORE Board (No Barcode)${c.name?' · '+c.name:''}`:`${product(code)?.name||c.name} · Bansal CODE ${baseCode}`;const stockProd=manual?null:product(code);if(N$('nStockPriceSummary')){if(manual){N$('nStockPriceSummary').innerHTML='<span>Manual Board</span><strong>Enter price in Additional Product Information</strong>';}else{const mrpTxt=stockProd?.mrp!==''&&stockProd?.mrp!==undefined?`₹${ne(stockProd.mrp)}`:'—';const spTxt=stockProd?.retail!==''&&stockProd?.retail!==undefined?`₹${ne(stockProd.retail)}`:'—';N$('nStockPriceSummary').innerHTML=`<span>Stock Report MRP: <strong>${mrpTxt}</strong></span><span>Stock Report SP: <strong>${spTxt}</strong></span>`;}}if(force||switchedProduct||document.activeElement!==N$('nName'))N$('nName').value=c.name;if(force||switchedProduct||document.activeElement!==N$('nGujaratiName')){if(N$('nGujaratiName'))N$('nGujaratiName').value=c.gujaratiName||'';}editorRenderedCode=code;if(N$('nUseGujarati'))N$('nUseGujarati').checked=!!c.useGujarati;N$('nGujaratiRow')?.classList.toggle('hidden',!c.useGujarati);refreshGujaratiUi();const isDual=(c.kind==='dual');if(N$('nDualPrice'))N$('nDualPrice').checked=isDual;N$('nKind').value=(isDual?(c.footerKind==='save'?'save':'final'):(c.kind==='save'?'save':'final'));N$('nSize').value=c.size;N$('nCopies').value=c.copies;N$('nSP').value=(c.sp!==''&&c.sp!==undefined)?c.sp:(isDual&&(c.price1||'')?c.price1:'');N$('nMRP').value=c.mrp??'';if(N$('nPrice2'))N$('nPrice2').value=c.price2??'';syncDualPriceUi();if(force||switchedProduct)renderNExtraSizes(groupEntries);if(switchedProduct&&N$('nAdditionalInfo'))N$('nAdditionalInfo').open=false;if(N$('nSP'))N$('nSP').placeholder=manual?'Required Selling Price ₹':'Latest REG-STAT';if(N$('nMRP'))N$('nMRP').placeholder=manual?'Optional MRP (blank = Final)':'Latest REG-STAT';N$('nFit').value=c.fit||'cover';N$('nOpacity').value=c.opacity??15;N$('nOpacityLabel').textContent=(c.opacity??15)+'%';N$('nInfoPcs').checked=!!c.infoPcs;N$('nInfoUnder').checked=!!c.infoUnder;N$('nInfoHome').checked=!!c.infoHome;N$('nPcs').value=c.pcs||'';N$('nUnderSize').value=c.underSize||'';
+ function updateEditor(force=false){const rawCode=selCode,rawC=ns.selected[rawCode],ed=N$('nEditor');if(!ed)return;ed.classList.toggle('hidden',!rawC);if(!rawC){editorRenderedCode=null;if(N$('nWalkChosen'))N$('nWalkChosen').textContent='Scan a product or tap + Quick Manual';return}const baseCode=nBaseKeyOf(rawCode,rawC);if(rawCode!==baseCode&&ns.selected[baseCode]&&rawC.isVariant){selCode=baseCode;}const code=selCode,c=ns.selected[code];const manual=isManualCode(code,c);const liveOnlyItem=!!(c?.liveOnly&&c?.liveSnapshot?.verified);const groupEntries=nGroupEntries(baseCode);const switchedProduct=editorRenderedCode!==code;if(switchedProduct&&activeGujaratiReq){if(activeGujaratiReq.timer)clearTimeout(activeGujaratiReq.timer);activeGujaratiReq=null;}if(N$('nWalkChosen'))N$('nWalkChosen').textContent=manual?`Manual Board — ${c.name||'NEW ITEM'}`:'Bansal CODE '+baseCode+' — '+c.name;N$('nProductTitle').textContent=manual?`Manual NON-CORE Board (No Barcode)${c.name?' · '+c.name:''}`:`${product(code)?.name||c.name} · Bansal CODE ${baseCode}${liveOnlyItem?' (LIVE-only)':''}`;const stockProd=manual?null:product(code);if(N$('nStockPriceSummary')){if(manual){N$('nStockPriceSummary').innerHTML='<span>Manual Board</span><strong>Enter price in Additional Product Information</strong>';}else if(liveOnlyItem&&!context().master?.products?.[baseCode]){const mrpTxt=c.liveSnapshot?.mrp?`₹${ne(c.liveSnapshot.mrp)}`:'—';const spTxt=(c.liveSnapshot?.effectiveSellingPrice||c.liveSnapshot?.sellingPrice)?`₹${ne(c.liveSnapshot.effectiveSellingPrice||c.liveSnapshot.sellingPrice)}`:'—';N$('nStockPriceSummary').innerHTML=`<span>LIVE-only (not in Excel) MRP: <strong>${mrpTxt}</strong></span><span>LIVE SP: <strong>${spTxt}</strong></span>`;}else{const mrpTxt=stockProd?.mrp!==''&&stockProd?.mrp!==undefined?`₹${ne(stockProd.mrp)}`:'—';const spTxt=stockProd?.retail!==''&&stockProd?.retail!==undefined?`₹${ne(stockProd.retail)}`:'—';N$('nStockPriceSummary').innerHTML=`<span>Stock Report MRP: <strong>${mrpTxt}</strong></span><span>Stock Report SP: <strong>${spTxt}</strong></span>`;}}if(force||switchedProduct||document.activeElement!==N$('nName'))N$('nName').value=c.name;if(force||switchedProduct||document.activeElement!==N$('nGujaratiName')){if(N$('nGujaratiName'))N$('nGujaratiName').value=c.gujaratiName||'';}editorRenderedCode=code;if(N$('nUseGujarati'))N$('nUseGujarati').checked=!!c.useGujarati;N$('nGujaratiRow')?.classList.toggle('hidden',!c.useGujarati);refreshGujaratiUi();const isDual=(c.kind==='dual');if(N$('nDualPrice'))N$('nDualPrice').checked=isDual;N$('nKind').value=(isDual?(c.footerKind==='save'?'save':'final'):(c.kind==='save'?'save':'final'));N$('nSize').value=c.size;N$('nCopies').value=c.copies;N$('nSP').value=(c.sp!==''&&c.sp!==undefined)?c.sp:(isDual&&(c.price1||'')?c.price1:'');N$('nMRP').value=c.mrp??'';if(N$('nPrice2'))N$('nPrice2').value=c.price2??'';syncDualPriceUi();if(force||switchedProduct)renderNExtraSizes(groupEntries);else updateNExtraSizesSummary();if(switchedProduct&&N$('nAdditionalInfo'))N$('nAdditionalInfo').open=false;if(N$('nSP'))N$('nSP').placeholder=manual?'Required Selling Price ₹':'Latest REG-STAT';if(N$('nMRP'))N$('nMRP').placeholder=manual?'Optional MRP (blank = Final)':'Latest REG-STAT';N$('nFit').value=c.fit||'cover';N$('nOpacity').value=c.opacity??15;N$('nOpacityLabel').textContent=(c.opacity??15)+'%';N$('nInfoPcs').checked=!!c.infoPcs;N$('nInfoUnder').checked=!!c.infoUnder;N$('nInfoHome').checked=!!c.infoHome;N$('nPcs').value=c.pcs||'';N$('nUnderSize').value=c.underSize||'';
  const parsedHome=parseDoormatSize(c.homeSize||'',customDoormatUnits,c.homeDims||'',c.homeUnit||'');
  if(parsedHome.discoveredUnit&&!customDoormatUnits.includes(parsedHome.discoveredUnit)){customDoormatUnits=[...customDoormatUnits,parsedHome.discoveredUnit];saveCustomDoormatUnit(parsedHome.discoveredUnit,openNonCoreDb).catch(()=>{});}
  renderDoormatUnitDropdown(parsedHome.unit||'CM');
@@ -802,14 +1086,14 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
  if(force||switchedProduct||document.activeElement!==N$('nVolumeAmount')){if(N$('nVolumeAmount'))N$('nVolumeAmount').value=c.volumeAmount||'';}
  N$('nVolumeNewUnitRow')?.classList.add('hidden');
  syncVolumePreview();
- N$('nInfoWarranty').checked=!!c.infoWarranty;N$('nWarrantyDuration').value=c.warrantyDuration||'1';N$('nWarrantyUnit').value=c.warrantyUnit||'YEAR';N$('nImage').value='';if(switchedProduct&&N$('nBgDetails'))N$('nBgDetails').open=false;N$('nBgAddedBadge')?.classList.toggle('hidden',!c.image);if(N$('nEditMsg')){N$('nEditMsg').classList.toggle('hidden',!c.image);N$('nEditMsg').textContent=c.image?'Background image saved.':'';}}
- function buildCurrentPages(){const out=[];for(const color of ['WHITE','YELLOW']){if(ns.paper!=='ALL'&&ns.paper!==color)continue;const items=latestItems().filter(it=>{const fk=nBaseKeyOf(it.product.code,it.choice);return (!it.choice?.isManual&&focus().has(fk)?'YELLOW':'WHITE')===color;});if(items.length)for(const page of nPages(items,ns.layout))out.push({...page,paper:color});}return out;}
- function showPreview(){const guard=requiredValidation();try{currentPages=buildCurrentPages()}catch(e){currentPages=[];N$('nPrintGuard').textContent=e.message;N$('nPrintGuard').className='notice error'}
- const n=currentPages.length;ns.page=Math.max(0,Math.min(ns.page,n-1));N$('nPageStatus').textContent=n?`${ns.page+1} / ${n}`:'0 / 0';N$('nPrev').disabled=ns.page===0;N$('nNext').disabled=ns.page>=n-1;N$('nPreview').innerHTML=n?nPageSvg(currentPages[ns.page],context().nonCoreFocus||[],{showSafeGuide:true}):'<p class="quiet">No boards in this paper group.</p>';N$('nPageCaption').textContent=n?`${currentPages[ns.page].paper} paper · ${currentPages[ns.page].items.length} boards · ${currentPages[ns.page].size||'mixed sizes'} · sheet ${ns.page+1}`:'Choose WHITE/YELLOW paper filter.';
- N$('nPrintGuard').className='notice compact-pill '+(guard?'warn':'good');N$('nPrintGuard').textContent=guard||'Ready · check WHITE / YELLOW';N$('nPrint').disabled=N$('nPDF').disabled=!!guard||!n;
+ N$('nInfoWarranty').checked=!!c.infoWarranty;N$('nWarrantyDuration').value=c.warrantyDuration||'1';N$('nWarrantyUnit').value=c.warrantyUnit||'YEAR';N$('nImage').value='';if(switchedProduct&&N$('nBgDetails'))N$('nBgDetails').open=false;N$('nBgAddedBadge')?.classList.toggle('hidden',!c.image);if(N$('nEditMsg')){N$('nEditMsg').classList.toggle('hidden',!c.image);N$('nEditMsg').textContent=c.image?'Background image saved.':'';}renderNonCoreLivePriceBar(code);}
+ function buildCurrentPages(){const out=[];for(const color of ['WHITE','YELLOW']){if(ns.paper!=='ALL'&&ns.paper!==color)continue;const items=latestItems(true).filter(it=>{const fk=nBaseKeyOf(it.product.code,it.choice);return (!it.choice?.isManual&&focus().has(fk)?'YELLOW':'WHITE')===color;});if(items.length)for(const page of nPages(items,ns.layout))out.push({...page,paper:color});}return out;}
+ function showPreview(){const guard=requiredValidation();const {incompleteManualCodes}=partitionNonCoreWalk();updateNonCoreUnfinishedUi(incompleteManualCodes);const skippedMsg=formatIncompleteManualWarning(incompleteManualCodes.length);try{currentPages=buildCurrentPages()}catch(e){currentPages=[];N$('nPrintGuard').textContent=e.message;N$('nPrintGuard').className='notice error'}
+ const n=currentPages.length;ns.page=Math.max(0,Math.min(ns.page,n-1));N$('nPageStatus').textContent=n?`${ns.page+1} / ${n}`:'0 / 0';N$('nPrev').disabled=ns.page===0;N$('nNext').disabled=ns.page>=n-1;N$('nPreview').innerHTML=n?nPageSvg(currentPages[ns.page],context().nonCoreFocus||[],{showSafeGuide:true}):'<p class="quiet">No completed boards in this paper group.</p>';N$('nPageCaption').textContent=n?`${currentPages[ns.page].paper} paper · ${currentPages[ns.page].items.length} boards · ${currentPages[ns.page].size||'mixed sizes'} · sheet ${ns.page+1}`:'Choose WHITE/YELLOW paper filter.';
+ N$('nPrintGuard').className='notice compact-pill '+(guard?'warn':(skippedMsg?'warn':'good'));N$('nPrintGuard').textContent=guard||(skippedMsg?`Ready · ${skippedMsg}`:'Ready · check WHITE / YELLOW');N$('nPrint').disabled=N$('nPDF').disabled=!!guard||!n;if(N$('nShareWhatsApp'))N$('nShareWhatsApp').disabled=!!guard||!n;
  }
- function showRound(){N$('nRoundRows').innerHTML=(ns.roundRows||[]).map((x,i)=>`<div class="recent-item"><strong>₹${ne(nmoney(x.price))} × ${x.count} board(s)</strong><button data-round-remove="${i}" type="button">Remove</button></div>`).join('');const count=ns.roundPrices.length,total=Math.max(1,Math.ceil(count/15));ns.roundPage=Math.max(0,Math.min(ns.roundPage,total-1));N$('nRoundPreview').innerHTML=roundArt(ns.roundPrices,ns.roundPage*15);N$('nRoundPos').textContent=`${ns.roundPage+1} / ${total}`;N$('nRoundPrev').disabled=ns.roundPage===0;N$('nRoundNext').disabled=ns.roundPage===total-1;N$('nRoundMsg').textContent=count?`${count} round boards · ${total} A4 page(s)`:'Ready';}
- async function archiveNWalk(status='completed'){const codes=Object.keys(ns.selected||{});if(!codes.length)throw Error('There are no selected products to archive.');const products=Object.fromEntries(codes.map(code=>[code,product(code)]).filter(([,p])=>!!p)),selected=structuredClone(ns.selected),at=new Date(),totalCopies=Object.values(selected).reduce((n,x)=>n+(Number(x.copies)||1),0);return window.auremPersistWalkArchive({kind:'NONCORE',status,sessionId:ns.sessionId,completedAt:status==='completed'?at.toISOString():null,localDateTime:at.toLocaleString('en-IN'),productCount:codes.length,totalCopies,selected,master:{products,lookups:{},productCount:codes.length},nonCoreFocus:[...(context().nonCoreFocus||[])],focus:[...(context().focus||[])],permanent:[...(context().permanent||[])],paperSelection:ns.paper||'ALL',printMode:ns.layout||'standard',pending:structuredClone(ns.pending||{}),roundRows:structuredClone(ns.roundRows||[]),roundPrices:structuredClone(ns.roundPrices||[]),roundCount:ns.roundCount,replica:ns.replica,bannerText:ns.bannerText,bannerImage:ns.bannerImage})}
+ function showRound(){N$('nRoundRows').innerHTML=(ns.roundRows||[]).map((x,i)=>`<div class="recent-item"><strong>₹${ne(nmoney(x.price))} × ${x.count} board(s)</strong><button data-round-remove="${i}" type="button">Remove</button></div>`).join('');const count=ns.roundPrices.length,total=Math.max(1,Math.ceil(count/15));ns.roundPage=Math.max(0,Math.min(ns.roundPage,total-1));N$('nRoundPreview').innerHTML=roundArt(ns.roundPrices,ns.roundPage*15);N$('nRoundPos').textContent=`${ns.roundPage+1} / ${total}`;N$('nRoundPrev').disabled=ns.roundPage===0;N$('nRoundNext').disabled=ns.roundPage>=total-1;N$('nRoundMsg').textContent=count?`${count} round boards · ${total} A4 page(s)`:'Ready';}
+ async function archiveNWalk(status='completed'){const allEntries=Object.entries(ns.selected||{});const scopedEntries=status==='completed'?partitionNonCoreWalk().completedEntries:allEntries;const codes=scopedEntries.map(([k])=>k);if(!codes.length)throw Error('There are no completed products to archive.');const products=Object.fromEntries(codes.map(code=>[code,product(code)]).filter(([,p])=>!!p)),selected=Object.fromEntries(scopedEntries.map(([k,ch])=>[k,structuredClone(ch)])),at=new Date(),totalCopies=Object.values(selected).reduce((n,x)=>n+(Number(x.copies)||1),0);return window.auremPersistWalkArchive({kind:'NONCORE',status,sessionId:ns.sessionId,completedAt:status==='completed'?at.toISOString():null,localDateTime:at.toLocaleString('en-IN'),productCount:codes.length,totalCopies,selected,master:{products,lookups:{},productCount:codes.length},nonCoreFocus:[...(context().nonCoreFocus||[])],focus:[...(context().focus||[])],permanent:[...(context().permanent||[])],paperSelection:ns.paper||'ALL',printMode:ns.layout||'standard',pending:structuredClone(ns.pending||{}),roundRows:structuredClone(ns.roundRows||[]),roundPrices:structuredClone(ns.roundPrices||[]),roundCount:ns.roundCount,replica:ns.replica,bannerText:ns.bannerText,bannerImage:ns.bannerImage})}
  function syncHistoryControlsUi(){
   h.querySelectorAll('input[name=nHistPriceMode]').forEach(x=>x.checked=x.value===historyPriceMode);
   const note=N$('nHistPriceNote');
@@ -914,6 +1198,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
  function renderCompactBoardRow(code,c,isScanList){
   const baseCode=nBaseKeyOf(code,c);
   const manual=isManualCode(baseCode,c);
+  const incomplete=manual&&isNonCoreManualIncomplete(code,c).incomplete;
   const p=product(code);
   const effChoice=historyReadonly?effectiveHistoryChoice(code,c):c;
   const spVal=effChoice.sp===''?(p?.retail??''):effChoice.sp;
@@ -921,17 +1206,20 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
   const isExp=(isScanList?expandedScanCodes:expandedBoardCodes).has(code);
   const paperTag=!manual&&focus().has(baseCode)?'★ YELLOW':'WHITE';
   const codeTag=manual?'MANUAL (NO CODE)':ne(baseCode);
+  const grpCount=nGroupEntries(baseCode).length;
+  const grpTag=grpCount>1&&!c.isVariant?` · ${grpCount} sizes`:'';
   const dualP1=(effChoice.sp!==''&&effChoice.sp!==undefined)?effChoice.sp:(p?.retail||effChoice.price1||'');
   const priceBits=effChoice.kind==='dual'
    ?[dualP1?`SP ₹${ne(dualP1)}`:'',effChoice.price2?`SP2 ₹${ne(effChoice.price2)}`:'','DUAL',effChoice.footerKind==='save'?'MRP/SAVE':'FINAL ONLY']
    :[mrpVal!==''&&mrpVal!==undefined?`MRP ₹${ne(mrpVal)}`:'',spVal!==''&&spVal!==undefined?`SP ₹${ne(spVal)}`:'',effChoice.kind==='save'?'MRP/SAVE':'FINAL ONLY'];
   const metaBits=[codeTag,...priceBits,`${ne(effChoice.size)} × ${effChoice.copies}`,paperTag].filter(Boolean).join(' · ');
+  const badgeHtml=incomplete?'<span class="manual-badge">INCOMPLETE</span>':(manual?'<span class="manual-badge">MANUAL</span>':'');
   if(isScanList){
-   return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head"><button type="button" class="compact-row-toggle" data-ntoggle-scan="${ne(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${ne(c.name||'UNTITLED BOARD')}</span><span class="compact-row-size">${ne(effChoice.size)}×${effChoice.copies}</span>${manual?'<span class="manual-badge">MANUAL</span>':''}<span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${metaBits}</div><div class="board-actions"><button data-nedit="${ne(code)}">Edit</button><button data-npreview="${ne(code)}">Preview</button><button data-ndelete="${ne(code)}">Remove</button></div></div>`:''}</div>`;
+   return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head"><button type="button" class="compact-row-toggle" data-ntoggle-scan="${ne(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${ne(c.name||(manual?'UNFINISHED MANUAL':'UNTITLED BOARD'))}</span><span class="compact-row-size">${ne(effChoice.size)}×${effChoice.copies}${grpTag}</span>${badgeHtml}<span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${metaBits}</div><div class="board-actions"><button data-nedit="${ne(code)}">Edit</button><button data-npreview="${ne(code)}">Preview</button><button data-ndelete="${ne(code)}">Remove</button></div></div>`:''}</div>`;
   }
   const checked=activeNSelectionSet().has(code);
   const histControls=`<div class="hist-row-inline"><label class="hist-check-label"><input type="checkbox" data-nboard-check="${ne(code)}" ${checked?'checked':''} aria-label="Include ${ne(c.name||'board')}"></label>${historyReadonly?`<input type="number" class="hist-copies-input" min="1" max="300" step="1" data-nboard-copies="${ne(code)}" value="${ne(String(c.copies||1))}" aria-label="Copies">`:''}</div>`;
-  return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head">${histControls}<button type="button" class="compact-row-toggle" data-ntoggle-board="${ne(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${ne(c.name||'UNTITLED BOARD')}</span><span class="compact-row-size">${ne(effChoice.size)}×${effChoice.copies}</span>${manual?'<span class="manual-badge">MANUAL</span>':''}<span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${metaBits}</div><div class="board-actions"><button data-nedit="${ne(code)}">Edit</button><button data-npreview="${ne(code)}">Preview</button><button data-ndelete="${ne(code)}">Remove</button></div></div>`:''}</div>`;
+  return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head">${histControls}<button type="button" class="compact-row-toggle" data-ntoggle-board="${ne(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${ne(c.name||(manual?'UNFINISHED MANUAL':'UNTITLED BOARD'))}</span><span class="compact-row-size">${ne(effChoice.size)}×${effChoice.copies}${grpTag}</span>${badgeHtml}<span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${metaBits}</div><div class="board-actions"><button data-nedit="${ne(code)}">Edit</button><button data-npreview="${ne(code)}">Preview</button><button data-ndelete="${ne(code)}">Remove</button></div></div>`:''}</div>`;
  }
  function renderN(){if(!readyDone)return;syncNBoardSelections();const selSet=activeNSelectionSet();placeEditor();h.querySelectorAll('input[name=nPaper]').forEach(x=>x.checked=x.value===ns.paper);h.querySelectorAll('input[name=nLayout]').forEach(x=>x.checked=x.value===ns.layout);N$('nHistoryToolbar')?.classList.toggle('hidden',!historyReadonly);if(historyReadonly)syncHistoryControlsUi();for(const id of ['nClearWalk','nFreshWalk','nSaveWalk','nFinishWalk','nNewManualScan','nNewManualBoards'])if(N$(id))N$(id).hidden=historyReadonly;N$('nWalkEditCard')?.classList.toggle('hidden',historyReadonly);const contextReady=isReady();const c=Object.keys(ns.selected),pend=Object.keys(ns.pending);const hasManual=c.some(code=>isManualCode(code,ns.selected[code]));if(N$('nNotice')){N$('nNotice').textContent=historyReadonly?'Saved Walk View':(contextReady?'REG-STAT Ready':(hasManual?'Manual Mode (No REG-STAT)':'Offline · Quick Manual Ready'));N$('nNotice').className='notice compact-pill '+(contextReady||hasManual?'good':'warn');}N$('nScannedCount').textContent=c.length;N$('nUnknownCount').textContent=pend.length;N$('nFocusCount').textContent=c.filter(code=>!isManualCode(code,ns.selected[code])&&focus().has(nBaseKeyOf(code,ns.selected[code]))).length;
  if(N$('nScanListCount'))N$('nScanListCount').textContent=String(c.length);
@@ -974,7 +1262,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
   N$('nBulkUndoBtn').classList.toggle('hidden',!canUndo);
   N$('nBulkUndoBtn').disabled=!canUndo;
  }
- N$('nChoose').innerHTML='<option value="">Select a product</option>'+c.filter((code,idx,arr)=>{const bc=nBaseKeyOf(code,ns.selected[code]);return arr.findIndex(x=>nBaseKeyOf(x,ns.selected[x])===bc)===idx;}).map(code=>{const ch=ns.selected[code],bc=nBaseKeyOf(code,ch);return `<option value="${ne(bc)}">${ne(ch.name||'NEW MANUAL')} — ${isManualCode(bc,ch)?'MANUAL':ne(bc)}</option>`;}).join('');if(selCode&&!ns.selected[selCode])selCode=null;N$('nChoose').value=selCode?nBaseKeyOf(selCode,ns.selected[selCode]):'';updateEditor();
+ N$('nChoose').innerHTML='<option value="">Select a product</option>'+c.filter((code,idx,arr)=>{const bc=nBaseKeyOf(code,ns.selected[code]);return arr.findIndex(x=>nBaseKeyOf(x,ns.selected[x])===bc)===idx;}).map(code=>{const ch=ns.selected[code],bc=nBaseKeyOf(code,ch),prim=nGroupEntries(bc)[0]?.[0]||code;return `<option value="${ne(prim)}">${ne(ch.name||'NEW MANUAL')} — ${isManualCode(bc,ch)?'MANUAL':ne(bc)}</option>`;}).join('');if(selCode&&!ns.selected[selCode])selCode=null;N$('nChoose').value=selCode?(nGroupEntries(nBaseKeyOf(selCode,ns.selected[selCode]))[0]?.[0]||selCode):'';updateEditor();
  N$('nBoardList').innerHTML=filteredBoardCodes.length?filteredBoardCodes.map(code=>renderCompactBoardRow(code,ns.selected[code],false)).join(''):'<p class="quiet">No Non-Core boards match.</p>';
  renderNonCorePrintHistory();
  N$('nAllFocus').disabled=!contextReady||!context().nonCoreFocus?.length||historyReadonly;N$('nSaveWalk').disabled=(!contextReady&&!c.length)||historyReadonly;
@@ -1029,7 +1317,9 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
  if(infoVolume&&!volumeAmount)return failAdditional('nVolumeAmount','Enter a valid positive volume / capacity amount (e.g. 250).');
  if(N$('nInfoUnder').checked&&!nextUnder)return failAdditional('nUnderSize','Enter garment size');if(N$('nInfoHome').checked&&!homeDims)return failAdditional('nHomeDims','Enter doormat-style dimensions');if(N$('nInfoUnder').checked&&N$('nInfoHome').checked)return failAdditional('nInfoUnder','Choose one size style, not both');
  const sharedFields={baseCode,isManual:manual,name,useGujarati,gujaratiName,kind:nextKind,footerKind,sp,mrp,price1,price2,fit:N$('nFit').value,opacity:Number(N$('nOpacity').value),image:c.image||'',infoPcs:N$('nInfoPcs').checked,pcs:nextPcs||rawPcs,infoUnder:N$('nInfoUnder').checked,underSize:nextUnder,infoHome:N$('nInfoHome').checked,homeDims,homeUnit,homeSize:nextHome,infoVolume,volumeAmount,volumeUnit,infoWarranty,warrantyDuration,warrantyUnit,warrantyText};
+ if(c.liveSnapshot?.verified&&isNonCoreLiveEdited(c.liveSnapshot,mrp,sp))c.liveSnapshot.edited=true;
  Object.assign(c,{...sharedFields,isVariant:false,size:nextSize,copies});
+ setLastNonCoreSize(nextSize);
  if(historyReadonly)historySelectedCodes.add(selCode);
  const keepVariantKeys=new Set();
  for(const er of extraRows){
@@ -1041,7 +1331,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
  for(const [k,v] of Object.entries(ns.selected)){
   if(k!==selCode&&nBaseKeyOf(k,v)===baseCode&&v?.isVariant&&!keepVariantKeys.has(k)){delete ns.selected[k];historySelectedCodes.delete(k);nSelectedBoardCodes.delete(k);}
  }
- if(!historyReadonly&&!manual&&/^\d{9}$/.test(baseCode)){
+ if(!historyReadonly&&!manual&&!c.liveOnly&&/^\d{9}$/.test(baseCode)){
   await saveVerified(baseCode,{name:c.name,useGujarati,gujaratiName,kind:'noncore',noncoreKind:c.kind,size:c.size,noncoreSize:c.size,pcs:c.pcs,underSize:c.underSize,homeDims:c.homeDims,homeUnit:c.homeUnit,homeSize:c.homeSize,infoPcs:c.infoPcs,infoUnder:c.infoUnder,infoHome:c.infoHome,infoVolume,volumeAmount,volumeUnit,infoWarranty,warrantyDuration,warrantyUnit,warrantyText});
  }
  if(!historyReadonly)await saveN();
@@ -1316,6 +1606,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
  N$('nGenerateGujarati')?.addEventListener('click',()=>requestGujaratiSuggestion(true));
  N$('nPasteGujarati')?.addEventListener('click',async()=>{try{if(!navigator.clipboard?.readText)throw Error('Tap and hold inside the Gujarati field, then choose Paste.');const txt=(await navigator.clipboard.readText()||'').trim().replace(/\s+/g,' ');if(!txt)return nToast('Clipboard is empty.');if(N$('nGujaratiName'))N$('nGujaratiName').value=txt;if(N$('nUseGujarati'))N$('nUseGujarati').checked=true;N$('nGujaratiRow')?.classList.remove('hidden');refreshGujaratiUi('Pasted Gujarati text. Tap Save to apply.','good');nToast('Pasted Gujarati text. Tap Save to apply.');}catch(e){nToast(e.message);N$('nGujaratiName')?.focus();}});
  window.addEventListener('aurem-auth-changed',()=>{if(selCode&&N$('nUseGujarati')?.checked)refreshGujaratiUi();});
+ window.addEventListener('aurem-live-price-state-changed',()=>{renderNonCoreLivePriceBar();});
  N$('nInfoUnder')?.addEventListener('change',()=>{if(N$('nInfoUnder').checked)N$('nInfoHome').checked=false});
  N$('nInfoHome')?.addEventListener('change',()=>{if(N$('nInfoHome').checked)N$('nInfoUnder').checked=false});
  let nonCoreNameSearchTimer;N$('nProductSearch').addEventListener('input',()=>{clearTimeout(nonCoreNameSearchTimer);nonCoreNameSearchTimer=setTimeout(renderNonCoreProductMatches,90)});N$('nProductResults').addEventListener('click',e=>{const b=e.target.closest('[data-n-product]');if(b)selectNonCoreProductByName(b.dataset.nProduct)});N$('nScan').addEventListener('click',()=>scanN(N$('nBarcode').value));N$('nBarcode').addEventListener('keydown',e=>{if(e.key==='Enter')scanN(N$('nBarcode').value)});N$('nScanCamera').addEventListener('click',startNCamera);N$('nHistoryClose')?.addEventListener('click',()=>window.auremCloseFloorHistory?.());
@@ -1365,7 +1656,7 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
   renderN();
   nToast(`Restored ${restoredCount} selected NON-CORE board(s) to active queue.`);
  });
-  N$('nSaveWalk').addEventListener('click',async()=>{await saveN();nToast('Non-Core floor walk saved locally')});N$('nFinishWalk').addEventListener('click',async()=>{const err=requiredValidation();if(err)return nToast(err);const prev=structuredClone(ns);try{await archiveNWalk('completed');ns={...emptyN(),floorWalkHistory:prev.floorWalkHistory||[],roundCommand:prev.roundCommand,roundRows:prev.roundRows,roundPrices:prev.roundPrices,roundCount:prev.roundCount,replica:prev.replica,bannerText:prev.bannerText,bannerImage:prev.bannerImage};selCode=null;nBulkEditOpen=false;nBulkUndoSnapshot=null;await saveN();renderN();showSub('scan');nToast('Non-Core floor walk saved to HISTORY. A new empty walk is ready.')}catch(e){ns=prev;nToast('History could not be saved; active walk retained. '+e.message)}});N$('nClearWalk').addEventListener('click',async()=>{if(!confirm('Clear products from this NON-CORE floor walk? Custom boards, imported stock, corrections, audit records, and history will remain.'))return;ns.selected={};ns.pending={};ns.sessionId='NC-'+Date.now().toString(36);ns.walkStatus='in-progress';selCode=null;nBulkEditOpen=false;nBulkUndoSnapshot=null;await saveN();renderN();nToast('Current NON-CORE floor walk cleared.')});N$('nFreshWalk').addEventListener('click',async()=>{const has=Object.keys(ns.selected).length||Object.keys(ns.pending||{}).length;if(has){const choice=await window.auremChooseUnfinishedWalk?.();if(!choice||choice==='cancel')return;if(choice==='save'){try{await archiveNWalk('saved')}catch(e){return nToast('Could not save unfinished walk: '+e.message)}}}else if(!confirm('Start a new NON-CORE floor walk?'))return;const prev=ns;ns={...emptyN(),floorWalkHistory:prev.floorWalkHistory||[],roundCommand:prev.roundCommand,roundRows:prev.roundRows,roundPrices:prev.roundPrices,roundCount:prev.roundCount,replica:prev.replica,bannerText:prev.bannerText,bannerImage:prev.bannerImage};selCode=null;nBulkEditOpen=false;nBulkUndoSnapshot=null;await saveN();renderN();nToast('New NON-Core floor walk started.')});
+  N$('nSaveWalk').addEventListener('click',async()=>{await saveN();nToast('Non-Core floor walk saved locally')});N$('nFinishWalk').addEventListener('click',async()=>{const part=partitionNonCoreWalk();if(!part.completedCodes.size)return nToast(part.incompleteManualCodes.length?'No completed boards to archive yet. Complete or remove the unfinished manual entry.':'No Non-Core products selected');const err=requiredValidation();if(err)return nToast(err);const prev=structuredClone(ns);try{await archiveNWalk('completed');const kept=structuredClone(part.incompleteManualMap);const keptCount=part.incompleteManualCodes.length;ns={...emptyN(),selected:kept,floorWalkHistory:prev.floorWalkHistory||[],roundCommand:prev.roundCommand,roundRows:prev.roundRows,roundPrices:prev.roundPrices,roundCount:prev.roundCount,replica:prev.replica,bannerText:prev.bannerText,bannerImage:prev.bannerImage};selCode=keptCount?part.incompleteManualCodes[0]:null;nSelectedBoardCodes.clear();nKnownBoardCodes.clear();for(const k of part.incompleteManualCodes){nSelectedBoardCodes.add(k);nKnownBoardCodes.add(k);}nBulkEditOpen=false;nBulkUndoSnapshot=null;await saveN();renderN();showSub('scan');nToast(keptCount?`Completed boards archived (${part.completedCodes.size}). ${formatIncompleteManualWarning(keptCount)}`:'Non-Core floor walk saved to HISTORY. A new empty walk is ready.')}catch(e){ns=prev;nToast('History could not be saved; active walk retained. '+e.message)}});N$('nClearWalk').addEventListener('click',async()=>{if(!confirm('Clear products from this NON-CORE floor walk? Custom boards, imported stock, corrections, audit records, and history will remain.'))return;ns.selected={};ns.pending={};ns.sessionId='NC-'+Date.now().toString(36);ns.walkStatus='in-progress';selCode=null;nBulkEditOpen=false;nBulkUndoSnapshot=null;await saveN();renderN();nToast('Current NON-CORE floor walk cleared.')});N$('nFreshWalk').addEventListener('click',async()=>{const has=Object.keys(ns.selected).length||Object.keys(ns.pending||{}).length;if(has){const choice=await window.auremChooseUnfinishedWalk?.();if(!choice||choice==='cancel')return;if(choice==='save'){try{await archiveNWalk('saved')}catch(e){return nToast('Could not save unfinished walk: '+e.message)}}}else if(!confirm('Start a new NON-CORE floor walk?'))return;const prev=ns;ns={...emptyN(),floorWalkHistory:prev.floorWalkHistory||[],roundCommand:prev.roundCommand,roundRows:prev.roundRows,roundPrices:prev.roundPrices,roundCount:prev.roundCount,replica:prev.replica,bannerText:prev.bannerText,bannerImage:prev.bannerImage};selCode=null;nBulkEditOpen=false;nBulkUndoSnapshot=null;await saveN();renderN();nToast('New NON-Core floor walk started.')});
  N$('nScanListToggle')?.addEventListener('click',()=>{nScanListOpen=!nScanListOpen;renderN();});
  N$('nRecentRemoveAll')?.addEventListener('click',async()=>{
   const count=Object.keys(ns.selected||{}).length;
@@ -1453,12 +1744,17 @@ function scanN(raw,camera=false){if(camera)stopNCamera();wasCameraScan=!!camera;
    N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
   }).catch(e=>nToast('Camera unavailable: '+e.message));
  });
- N$('nScanList').addEventListener('click',e=>{const t=e.target.closest('[data-ntoggle-scan]');if(t){const code=t.dataset.ntoggleScan;if(expandedScanCodes.has(code))expandedScanCodes.delete(code);else expandedScanCodes.add(code);renderN();return;}const pv=e.target.closest('[data-npreview]');if(pv){const code=pv.dataset.npreview,c=ns.selected[code],p=product(code);if(c&&p){const baseCode=nBaseKeyOf(code,c),manual=isManualCode(baseCode,c),isFocus=!manual&&focus().has(baseCode),variants=nGroupEntries(baseCode).map(([k,ch])=>({code:k,title:ch.name,meta:nBoardMeta(ch,product(k)||p),svg:nBoard({product:product(k)||p,choice:ch},isFocus)}));const startIdx=Math.max(0,variants.findIndex(v=>v.code===code));window.auremShowMiniPreview?.({kind:'noncore',code:baseCode,title:c.name,meta:variants[startIdx]?.meta||nBoardMeta(c,p),variants,svg:variants[startIdx]?.svg||nBoard({product:p,choice:c},isFocus),onEdit:cur=>{const tc=cur?.code||baseCode;selCode=baseCode;showSub('scan');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:()=>{selCode=baseCode;showSub('boards');}});}return;}const d=e.target.closest('[data-ndelete]');if(d){const code=d.dataset.ndelete,name=ns.selected[code]?.name||code;if(confirm('Remove this board from the walk?\n\n'+name)){delete ns.selected[code];nSelectedBoardCodes.delete(code);historySelectedCodes.delete(code);if(selCode===code)selCode=null;if(!historyReadonly)saveN().then(()=>renderN()).catch(x=>nToast('Delete failed: '+x.message));else renderN();}return;}const b=e.target.closest('[data-nedit]');if(b){const code=b.dataset.nedit,c=ns.selected[code];selCode=c?nBaseKeyOf(code,c):code;showSub('scan');updateEditor(true);N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});}});
- N$('nBoardList').addEventListener('click',e=>{const t=e.target.closest('[data-ntoggle-board]');if(t){const code=t.dataset.ntoggleBoard;if(expandedBoardCodes.has(code))expandedBoardCodes.delete(code);else expandedBoardCodes.add(code);renderN();return;}const pv=e.target.closest('[data-npreview]');if(pv){const code=pv.dataset.npreview,c=ns.selected[code],p=product(code);if(c&&p){const baseCode=nBaseKeyOf(code,c),manual=isManualCode(baseCode,c),isFocus=!manual&&focus().has(baseCode),variants=nGroupEntries(baseCode).map(([k,ch])=>{const eff=historyReadonly?effectiveHistoryChoice(k,ch):ch;const pr=product(k)||p;return {code:k,title:eff.name,meta:nBoardMeta(eff,pr),svg:nBoard({product:pr,choice:eff},isFocus)};});const startIdx=Math.max(0,variants.findIndex(v=>v.code===code));const effCur=historyReadonly?effectiveHistoryChoice(code,c):c;window.auremShowMiniPreview?.({kind:'noncore',code:baseCode,title:effCur.name,meta:variants[startIdx]?.meta||nBoardMeta(effCur,p),variants,svg:variants[startIdx]?.svg||nBoard({product:p,choice:effCur},isFocus),onEdit:cur=>{const tc=cur?.code||baseCode;selCode=baseCode;showSub('boards');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:()=>{N$('nPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const d=e.target.closest('[data-ndelete]');if(d){const code=d.dataset.ndelete,name=ns.selected[code]?.name||code;const promptMsg=historyReadonly?`Remove this board from this saved walk view?\n\n${name}`:`Delete this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){delete ns.selected[code];nSelectedBoardCodes.delete(code);historySelectedCodes.delete(code);if(selCode===code)selCode=null;if(!historyReadonly)saveN().then(()=>{renderN();showPreview()}).catch(x=>nToast('Delete failed: '+x.message));else{renderN();showPreview();}}return}const b=e.target.closest('[data-nedit]');if(b){const code=b.dataset.nedit,c=ns.selected[code];selCode=c?nBaseKeyOf(code,c):code;showSub('boards');updateEditor(true);N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});}});
+ N$('nScanList').addEventListener('click',e=>{const t=e.target.closest('[data-ntoggle-scan]');if(t){const code=t.dataset.ntoggleScan;if(expandedScanCodes.has(code))expandedScanCodes.delete(code);else expandedScanCodes.add(code);renderN();return;}const pv=e.target.closest('[data-npreview]');if(pv){const code=pv.dataset.npreview,c=ns.selected[code],p=product(code);if(c&&p){const baseCode=nBaseKeyOf(code,c),manual=isManualCode(baseCode,c),isFocus=!manual&&focus().has(baseCode),variants=nGroupEntries(baseCode).map(([k,ch])=>({code:k,title:ch.name,meta:nBoardMeta(ch,product(k)||p),svg:nBoard({product:product(k)||p,choice:ch},isFocus)}));const startIdx=Math.max(0,variants.findIndex(v=>v.code===code));window.auremShowMiniPreview?.({kind:'noncore',code:baseCode,title:c.name,meta:variants[startIdx]?.meta||nBoardMeta(c,p),variants,svg:variants[startIdx]?.svg||nBoard({product:p,choice:c},isFocus),onEdit:cur=>{const tc=cur?.code||baseCode;selCode=nGroupEntries(baseCode)[0]?.[0]||baseCode;showSub('scan');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:()=>{selCode=nGroupEntries(baseCode)[0]?.[0]||baseCode;showSub('boards');}});}return;}const d=e.target.closest('[data-ndelete]');if(d){const code=d.dataset.ndelete,name=ns.selected[code]?.name||code;if(confirm('Remove this board from the walk?\n\n'+name)){const rem=removeBoardKeyPreservingGroup(ns.selected,code,nBaseKeyOf);ns.selected=rem.nextMap;nSelectedBoardCodes.delete(code);historySelectedCodes.delete(code);nKnownBoardCodes.delete(code);if(selCode===code)selCode=rem.promotedKey||null;if(!historyReadonly)saveN().then(()=>renderN()).catch(x=>nToast('Delete failed: '+x.message));else renderN();}return;}const b=e.target.closest('[data-nedit]');if(b){const code=b.dataset.nedit,c=ns.selected[code],bc=c?nBaseKeyOf(code,c):code;selCode=nGroupEntries(bc)[0]?.[0]||code;showSub('scan');updateEditor(true);N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});}});
+ N$('nBoardList').addEventListener('click',e=>{const t=e.target.closest('[data-ntoggle-board]');if(t){const code=t.dataset.ntoggleBoard;if(expandedBoardCodes.has(code))expandedBoardCodes.delete(code);else expandedBoardCodes.add(code);renderN();return;}const pv=e.target.closest('[data-npreview]');if(pv){const code=pv.dataset.npreview,c=ns.selected[code],p=product(code);if(c&&p){const baseCode=nBaseKeyOf(code,c),manual=isManualCode(baseCode,c),isFocus=!manual&&focus().has(baseCode),variants=nGroupEntries(baseCode).map(([k,ch])=>{const eff=historyReadonly?effectiveHistoryChoice(k,ch):ch;const pr=product(k)||p;return {code:k,title:eff.name,meta:nBoardMeta(eff,pr),svg:nBoard({product:pr,choice:eff},isFocus)};});const startIdx=Math.max(0,variants.findIndex(v=>v.code===code));const effCur=historyReadonly?effectiveHistoryChoice(code,c):c;window.auremShowMiniPreview?.({kind:'noncore',code:baseCode,title:effCur.name,meta:variants[startIdx]?.meta||nBoardMeta(effCur,p),variants,svg:variants[startIdx]?.svg||nBoard({product:p,choice:effCur},isFocus),onEdit:cur=>{const tc=cur?.code||baseCode;selCode=nGroupEntries(baseCode)[0]?.[0]||baseCode;showSub('boards');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:()=>{N$('nPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const d=e.target.closest('[data-ndelete]');if(d){const code=d.dataset.ndelete,name=ns.selected[code]?.name||code;const promptMsg=historyReadonly?`Remove this board from this saved walk view?\n\n${name}`:`Delete this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){const rem=removeBoardKeyPreservingGroup(ns.selected,code,nBaseKeyOf);ns.selected=rem.nextMap;nSelectedBoardCodes.delete(code);historySelectedCodes.delete(code);nKnownBoardCodes.delete(code);if(selCode===code)selCode=rem.promotedKey||null;if(!historyReadonly)saveN().then(()=>{renderN();showPreview()}).catch(x=>nToast('Delete failed: '+x.message));else{renderN();showPreview();}}return}const b=e.target.closest('[data-nedit]');if(b){const code=b.dataset.nedit,c=ns.selected[code],bc=c?nBaseKeyOf(code,c):code;selCode=nGroupEntries(bc)[0]?.[0]||code;showSub('boards');updateEditor(true);N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});}});
  N$('nBoardList').addEventListener('change',e=>{const chk=e.target.closest('[data-nboard-check],[data-nhist-check]');if(chk){const code=chk.dataset.nboardCheck||chk.dataset.nhistCheck;const selSet=activeNSelectionSet();if(chk.checked)selSet.add(code);else selSet.delete(code);ns.page=0;renderN();return;}const cp=e.target.closest('[data-nboard-copies],[data-nhist-copies]');if(cp){const code=cp.dataset.nboardCopies||cp.dataset.nhistCopies,n=Number(cp.value);if(ns.selected[code]&&Number.isInteger(n)&&n>=1&&n<=300){ns.selected[code].copies=n;ns.page=0;if(!historyReadonly)saveN().catch(()=>{});renderN();}else if(ns.selected[code]){cp.value=String(ns.selected[code].copies||1);nToast('Copies must be 1 to 300');}}});
  N$('nPending').addEventListener('click',async e=>{const btn=e.target.closest('[data-napply]');if(!btn)return;const code=btn.dataset.napply,value=N$('nPending').querySelector(`[data-nresolve="${CSS.escape(code)}"]`)?.value||'';const resolved=normalizeBansal(value);if(!product(resolved))return nToast('Bansal CODE not in current stock report');if(!isNonCoreProduct(product(resolved)))return nToast('WRONG SECTION — CORE product. Use CORE floor walk.');if(!confirm(`Map ${code} to ${resolved}?`))return;ns.selected[resolved]??=nDefault(resolved);delete ns.pending[code];selCode=resolved;await saveN();renderN()});
- N$('nAddSizeBtn')?.addEventListener('click',()=>{if(!selCode)return;const used=new Set([N$('nSize')?.value,...[...(N$('nExtraSizes')?.querySelectorAll('[data-nextra-size]')||[])].map(el=>el.value)].filter(Boolean));const nextSize=NSIZE_KEYS.find(s=>!used.has(s))||'1/4';N$('nExtraSizes')?.insertAdjacentHTML('beforeend',nExtraSizeRowHtml('',{size:nextSize,copies:1}));});
- N$('nExtraSizes')?.addEventListener('click',e=>{const rm=e.target.closest('[data-nextra-remove]');if(rm)rm.closest('.extra-size-row')?.remove();});
+ N$('nAddSizeBtn')?.addEventListener('click',()=>{if(!selCode)return;const used=new Set([N$('nSize')?.value,...[...(N$('nExtraSizes')?.querySelectorAll('[data-nextra-size]')||[])].map(el=>el.value)].filter(Boolean));const nextSize=NSIZE_KEYS.find(s=>!used.has(s))||'1/4';N$('nExtraSizes')?.insertAdjacentHTML('beforeend',nExtraSizeRowHtml('',{size:nextSize,copies:1}));syncNonCoreExtraSizesToState(true);});
+ N$('nExtraSizes')?.addEventListener('click',e=>{const rm=e.target.closest('[data-nextra-remove]');if(rm){rm.closest('.extra-size-row')?.remove();syncNonCoreExtraSizesToState(true);}});
+ N$('nExtraSizes')?.addEventListener('change',()=>syncNonCoreExtraSizesToState(true));
+ N$('nExtraSizes')?.addEventListener('input',e=>{if(e.target.closest('[data-nextra-copies]'))syncNonCoreExtraSizesToState(true);});
+ N$('nSize')?.addEventListener('change',()=>{if(N$('nSize')?.value)setLastNonCoreSize(N$('nSize').value);});
+ N$('nScanResumeUnfinishedBtn')?.addEventListener('click',openFirstNonCoreUnfinishedManual);
+ N$('nBoardsResumeUnfinishedBtn')?.addEventListener('click',openFirstNonCoreUnfinishedManual);
  const nBindQuickSearch=(inputId,resultsId)=>{let tmr;N$(inputId)?.addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(()=>renderNEditorQuickSearch(inputId,resultsId),80);});N$(inputId)?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const first=N$(resultsId)?.querySelector('button');if(first)first.click();else if(isReady()&&/^\d{5,18}$/.test(e.currentTarget.value.trim())){scanN(e.currentTarget.value.trim(),false);e.currentTarget.value='';renderNEditorQuickSearch(inputId,resultsId);}}});N$(resultsId)?.addEventListener('click',e=>{const eq=e.target.closest('[data-n-eq]');if(eq){const c=ns.selected[eq.dataset.nEq];selCode=c?nBaseKeyOf(eq.dataset.nEq,c):eq.dataset.nEq;if(N$(inputId))N$(inputId).value='';N$(resultsId).innerHTML='';updateEditor(true);return;}const pr=e.target.closest('[data-n-product]');if(pr){selectNonCoreProductByName(pr.dataset.nProduct);if(N$(inputId))N$(inputId).value='';N$(resultsId).innerHTML='';}});};
  nBindQuickSearch('nEditorQuickSearch','nEditorQuickResults');
  nBindQuickSearch('nBoardSearch','nBoardQuickResults');

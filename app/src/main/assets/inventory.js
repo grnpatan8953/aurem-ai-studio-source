@@ -241,7 +241,8 @@ export function mountInventory({getContext}){
   </div>
  </section>
  <section class="card inv-bc-card" id="invBcFormCard">
-  <div class="section-title"><h2>Generate Bansal Barcode</h2><span class="tag">Code 128</span></div>
+  <div class="section-title"><h2>Generate Bansal Barcode</h2><div class="inv-bc-title-tags"><button type="button" id="invLivePriceToggle" class="inv-live-toggle-btn hidden" aria-pressed="false" title="R-SOFT Live Price Mode">LIVE OFF</button><span class="tag">Code 128</span></div></div>
+  <div id="invLivePriceStatus" class="notice compact-pill inv-live-status hidden" role="status" aria-live="polite"></div>
   <div class="field"><label for="invBcCode">Bansal CODE (9 digits)</label>
    <div class="inv-bc-scan-row">
     <input id="invBcCode" type="text" inputmode="numeric" maxlength="9" autocomplete="off" spellcheck="false" placeholder="e.g. 013005586">
@@ -320,6 +321,55 @@ export function mountInventory({getContext}){
    barcodeDataUrl='';barcodeCode9='';
    if($('invBcImg'))$('invBcImg').removeAttribute('src');
    if(prevCard)prevCard.classList.add('hidden');
+  }
+  syncLivePriceToggleUi(bAllowed);
+ }
+
+ function syncLivePriceToggleUi(bAllowedOverride=null){
+  const btn=$('invLivePriceToggle'),stEl=$('invLivePriceStatus');
+  if(!btn)return;
+  const ctrl=window.auremLivePrice;
+  const st=ctrl?ctrl.getState():{liveEnabled:false,busy:false,authorized:false,connectionState:'DISABLED',lastMessage:''};
+  const ownerSt=readOwnerState();
+  const enforced=!!ownerSt.enforcementActive;
+  const bAllowed=bAllowedOverride!==null?!!bAllowedOverride:(enforced?(!ownerSt.blocked&&!ownerSt.isOfflineError&&(!!ownerSt.barcodeAllowed||!!ownerSt.barcodePermission?.allowed)):true);
+  const canShow=bAllowed&&!!ctrl;
+  btn.classList.toggle('hidden',!canShow);
+  if(!canShow){
+   btn.classList.remove('is-on');
+   btn.setAttribute('aria-pressed','false');
+   btn.textContent='LIVE OFF';
+   if(stEl)stEl.classList.add('hidden');
+   return;
+  }
+  const on=!!st.liveEnabled&&!!st.authorized;
+  btn.disabled=!!st.busy;
+  btn.classList.toggle('is-on',on);
+  btn.setAttribute('aria-pressed',on?'true':'false');
+  btn.textContent=st.busy?'LIVE…':(on?'LIVE ON':'LIVE OFF');
+  if(stEl){
+   let msg='',cls='notice compact-pill inv-live-status';
+   if(on){
+    if(st.connectionState==='NOT_CONFIGURED'){
+     msg='R-SOFT PC bridge not configured yet. Prices will NOT be labeled LIVE.';
+     cls+=' warn';
+    }else if(st.connectionState==='CONNECTED'){
+     msg='R-SOFT LIVE active for CORE / NON-CORE / Loose Grocery scans.';
+     cls+=' good';
+    }else if(st.connectionState==='DISCONNECTED'||st.connectionState==='TIMEOUT'){
+     msg=st.lastMessage||'Store PC unavailable. Prices are NOT verified live.';
+     cls+=' warn';
+    }else if(st.lastMessage){
+     msg=st.lastMessage;
+     cls+=' warn';
+    }
+   }else if(st.connectionState==='UNAUTHORIZED'&&st.lastMessage){
+    msg=st.lastMessage;
+    cls+=' error';
+   }
+   stEl.textContent=msg;
+   stEl.className=cls;
+   stEl.classList.toggle('hidden',!msg);
   }
  }
 
@@ -640,6 +690,25 @@ export function mountInventory({getContext}){
 
  window.addEventListener('aurem-owner-access-changed',e=>{
   if(mode==='stock'&&stockSubtab==='barcode')syncBarcodePermissionUi(e?.detail||null);
+  else syncLivePriceToggleUi();
+ });
+
+ $('invLivePriceToggle')?.addEventListener('click',async()=>{
+  const ctrl=window.auremLivePrice;
+  if(!ctrl)return;
+  const cur=!!ctrl.getState().liveEnabled;
+  const btn=$('invLivePriceToggle');
+  if(btn)btn.disabled=true;
+  try{
+   const res=await ctrl.setLiveEnabled(!cur);
+   if(!res?.ok&&res?.message)bcNotice(res.message,'error');
+  }finally{
+   syncLivePriceToggleUi();
+  }
+ });
+
+ window.addEventListener('aurem-live-price-state-changed',()=>{
+  syncLivePriceToggleUi();
  });
 
  $('invBcCode')?.addEventListener('input',e=>{

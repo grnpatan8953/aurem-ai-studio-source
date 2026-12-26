@@ -467,6 +467,118 @@ class AUREMAndroidBridge(private val activity: Activity) {
     }
 
     @JavascriptInterface
+    fun getRSoftLiveState(): String {
+        val mainAct = activity as? MainActivity
+        val mgr = mainAct?.getOwnerAccessManagerOrNull()
+        val liveMgr = mainAct?.getRSoftLiveSessionManagerOrNull()
+        val decision = mgr?.currentDecisionSnapshot()
+        return liveMgr?.getStatusJson(decision)?.toString()
+            ?: JSONObject().apply {
+                put("liveEnabled", false)
+                put("authorized", false)
+                put("authReasonCode", "UNAVAILABLE")
+                put("authMessage", "LIVE price service unavailable.")
+                put("bridgeConfigured", false)
+                put("connectionState", LiveConnectionState.NOT_CONFIGURED.name)
+            }.toString()
+    }
+
+    @JavascriptInterface
+    fun setRSoftLiveEnabled(enabled: Boolean, requestId: String) {
+        val mainAct = activity as? MainActivity
+        val mgr = mainAct?.getOwnerAccessManagerOrNull()
+        val liveMgr = mainAct?.getRSoftLiveSessionManagerOrNull()
+        if (mainAct == null || mgr == null || liveMgr == null) {
+            val fallback = JSONObject().apply {
+                put("requestId", requestId)
+                put("ok", false)
+                put("liveEnabled", false)
+                put("authorized", false)
+                put("connectionState", LiveConnectionState.UNAUTHORIZED.name)
+                put("message", OwnerAccessManager.CONFIG_ERROR_MESSAGE)
+            }.toString()
+            activity.runOnUiThread {
+                webViewCallback("window.onAuremLivePriceToggleResult && window.onAuremLivePriceToggleResult(${JSONObject.quote(requestId)}, $fallback)")
+            }
+            return
+        }
+        if (!enabled) {
+            liveMgr.setLiveEnabled(false, mgr.currentDecisionSnapshot())
+            val stateObj = liveMgr.getStatusJson(mgr.currentDecisionSnapshot()).apply {
+                put("requestId", requestId)
+                put("ok", true)
+                put("message", "")
+            }.toString()
+            activity.runOnUiThread {
+                webViewCallback("window.onAuremLivePriceToggleResult && window.onAuremLivePriceToggleResult(${JSONObject.quote(requestId)}, $stateObj)")
+                webViewCallback("window.onAuremLivePriceStateChanged && window.onAuremLivePriceStateChanged($stateObj)")
+            }
+            return
+        }
+        // Always perform live server-side authorization check before enabling LIVE mode
+        barcodeExecutor.execute {
+            mgr.verifyBarcodeGenerationAccess({ mainAct.getGoogleIdToken() }) { allowed, denyMsg, decision ->
+                mainAct.publishOwnerDecision(decision)
+                val (ok, msg) = if (!allowed) {
+                    liveMgr.setLiveEnabled(false, decision)
+                    false to denyMsg.ifBlank { "LIVE price access requires Owner approval." }
+                } else {
+                    liveMgr.setLiveEnabled(true, decision)
+                }
+                val stateJson = liveMgr.getStatusJson(decision).apply {
+                    put("requestId", requestId)
+                    put("ok", ok)
+                    put("message", msg)
+                }.toString()
+                activity.runOnUiThread {
+                    webViewCallback("window.onAuremLivePriceToggleResult && window.onAuremLivePriceToggleResult(${JSONObject.quote(requestId)}, $stateJson)")
+                    webViewCallback("window.onAuremLivePriceStateChanged && window.onAuremLivePriceStateChanged($stateJson)")
+                }
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun lookupRSoftLivePrice(barcode: String, expectedCode9: String, requestId: String) {
+        val mainAct = activity as? MainActivity
+        val mgr = mainAct?.getOwnerAccessManagerOrNull()
+        val liveMgr = mainAct?.getRSoftLiveSessionManagerOrNull()
+        if (mainAct == null || mgr == null || liveMgr == null) {
+            val payload = JSONObject().apply {
+                put("ok", false)
+                put("status", "UNAUTHORIZED")
+                put("requestId", requestId)
+                put("connectionState", LiveConnectionState.UNAUTHORIZED.name)
+                put("errorCode", "UNAVAILABLE")
+                put("message", OwnerAccessManager.CONFIG_ERROR_MESSAGE)
+            }.toString()
+            activity.runOnUiThread {
+                webViewCallback("window.onAuremLivePriceResult && window.onAuremLivePriceResult(${JSONObject.quote(requestId)}, $payload)")
+            }
+            return
+        }
+        val decision = mgr.currentDecisionSnapshot()
+        liveMgr.lookupProductAsync(
+            barcodeRaw = barcode,
+            expectedCode9 = expectedCode9,
+            requestId = requestId,
+            decision = decision
+        ) { result ->
+            val resultJson = result.toJson().toString()
+            val stateJson = liveMgr.getStatusJson(mgr.currentDecisionSnapshot()).toString()
+            activity.runOnUiThread {
+                webViewCallback("window.onAuremLivePriceResult && window.onAuremLivePriceResult(${JSONObject.quote(requestId)}, $resultJson)")
+                webViewCallback("window.onAuremLivePriceStateChanged && window.onAuremLivePriceStateChanged($stateJson)")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun cancelRSoftLiveLookup(requestId: String) {
+        (activity as? MainActivity)?.getRSoftLiveSessionManagerOrNull()?.cancelRequest(requestId)
+    }
+
+    @JavascriptInterface
     fun launchNotebookCamera() {
         val blockedMsg = checkBridgeEnforcementBlocked()
         if (blockedMsg != null) {

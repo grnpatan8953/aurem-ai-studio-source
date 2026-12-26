@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var credentialManager: CredentialManager
     private lateinit var ownerAccessManager: OwnerAccessManager
+    private lateinit var rsoftLiveSessionManager: RSoftLiveSessionManager
     private lateinit var appUpdaterManager: AppUpdaterManager
     private lateinit var scanSoundPlayer: ScanSoundPlayer
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -585,6 +586,9 @@ class MainActivity : AppCompatActivity() {
     internal fun getOwnerAccessManagerOrNull(): OwnerAccessManager? =
         if (::ownerAccessManager.isInitialized) ownerAccessManager else null
 
+    internal fun getRSoftLiveSessionManagerOrNull(): RSoftLiveSessionManager? =
+        if (::rsoftLiveSessionManager.isInitialized) rsoftLiveSessionManager else null
+
     fun refreshGoogleIdTokenSilentlyForAction(): String = refreshGoogleIdTokenBlockingForOwnerCheck(false)
 
     fun publishOwnerDecision(decision: OwnerAccessManager.AccessDecision) {
@@ -633,10 +637,23 @@ class MainActivity : AppCompatActivity() {
             ownerAccessManager.syncPendingFcmTokenIfNeeded { getGoogleIdToken() }
             syncFirebaseMessagingTokenIfReady()
         }
+        val liveRevoked = ::rsoftLiveSessionManager.isInitialized &&
+            rsoftLiveSessionManager.onOwnerDecisionUpdated(decision)
+        val liveJson = if (liveRevoked) {
+            rsoftLiveSessionManager.getStatusJson(decision).toString()
+        } else {
+            null
+        }
         val json = decision.toJson().toString()
         runOnUiThread {
             if (::webView.isInitialized) {
                 webView.evaluateJavascript("window.onAuremOwnerAccessChanged && window.onAuremOwnerAccessChanged($json)", null)
+                if (liveJson != null) {
+                    webView.evaluateJavascript(
+                        "window.onAuremLivePriceStateChanged && window.onAuremLivePriceStateChanged($liveJson)",
+                        null
+                    )
+                }
                 if (!decision.blocked && isWebPageFinished) {
                     val authJson = getSignedInUserJson()
                     webView.evaluateJavascript("window.onAuremAuthChanged && window.onAuremAuthChanged($authJson)", null)
@@ -1073,6 +1090,9 @@ class MainActivity : AppCompatActivity() {
             context = applicationContext,
             silentTokenRefresher = { force -> refreshGoogleIdTokenBlockingForOwnerCheck(force) }
         )
+        rsoftLiveSessionManager = RSoftLiveSessionManager(
+            provider = UnconfiguredRSoftLivePriceProvider()
+        )
         appUpdaterManager = AppUpdaterManager(applicationContext).apply {
             onStateChanged = { stateJson ->
                 runOnUiThread {
@@ -1287,6 +1307,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         ownerCheckHandler.removeCallbacksAndMessages(null)
+        if (::rsoftLiveSessionManager.isInitialized) {
+            rsoftLiveSessionManager.shutdown()
+        }
         if (::scanSoundPlayer.isInitialized) {
             scanSoundPlayer.shutdown()
         }

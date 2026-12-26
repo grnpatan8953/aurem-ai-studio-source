@@ -8,6 +8,7 @@ import {money, parseMoneyCents, normalizeBansal, resolveCode} from './core.js';
 import {renderBoardPagesPdf} from './preview.js';
 import {exportDescriptorPdf} from './turbo_export.js';
 import {attachAutoUppercase} from './app.js';
+import {getLiveErrorMessage,formatLiveTimestamp,parsePositiveDecimal} from './rsoft_live.js';
 
 const L$ = id => document.getElementById(id);
 const lEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -641,8 +642,37 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
     };
   }
 
+  let looseLiveSeq = 0;
+  let looseLiveSnap = null;
+
+  function requestLooseLiveLookup(item) {
+    const ctrl = window.auremLivePrice;
+    if (!ctrl?.isLiveActive?.() || !item) return;
+    const canon = normalizeLooseCode(item.bansal);
+    if (!canon) return;
+    const token = ++looseLiveSeq;
+    looseLiveSnap = null;
+    setStatusText('Checking live price from R-SOFT PC…');
+    ctrl.lookupProduct(canon, canon).then(res => {
+      if (token !== looseLiveSeq || normalizeLooseCode(currentItem?.bansal) !== canon) return;
+      if (!res || res.status === 'DUPLICATE_IGNORED' || res.status === 'STALE_REJECTED' || res.status === 'CANCELLED' || res.status === 'DISABLED') return;
+      if (res.ok && res.status === 'FOUND' && res.product) {
+        looseLiveSnap = { ...res.product, verified: true, edited: false };
+        customPrice = res.product.sellingPrice;
+        if (L$('loosePriceInput')) L$('loosePriceInput').value = customPrice;
+        const ts = formatLiveTimestamp(res.product.lookupTimestampMs);
+        setStatusText(`R-SOFT LIVE: ₹${res.product.sellingPrice}${ts ? ' · ' + ts : ''} · CODE ${canon}`, 'good');
+        renderPreview();
+      } else {
+        looseLiveSnap = null;
+        setStatusText(`⚠ ${getLiveErrorMessage(res)} (Excel/manual price not marked LIVE)`, 'warn');
+      }
+    });
+  }
+
   function selectProduct(item) {
     currentItem = item;
+    looseLiveSnap = null;
     L$('looseSelectProduct').value = item.machine;
     L$('looseMachineCode').value = item.machine;
     L$('looseBansalCode').value = normalizeLooseCode(item.bansal);
@@ -654,6 +684,7 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
     L$('loosePriceInput').value = customPrice;
     setStatusText(prInfo.statusText, prInfo.tone);
     renderPreview();
+    requestLooseLiveLookup(item);
   }
 
   function renderPreview() {
@@ -712,11 +743,22 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
   });
 
   ['looseGujratiInput', 'looseEnglishInput', 'loosePriceInput', 'looseCopiesInput'].forEach(id => {
-    L$(id)?.addEventListener('input', renderPreview);
+    L$(id)?.addEventListener('input', () => {
+      if (id === 'loosePriceInput' && looseLiveSnap?.verified) {
+        const nextDec = parsePositiveDecimal(L$('loosePriceInput')?.value, 4);
+        const snapDec = parsePositiveDecimal(looseLiveSnap.effectiveSellingPrice || looseLiveSnap.sellingPrice, 4);
+        if (!nextDec || !snapDec || nextDec.scaled !== snapDec.scaled) {
+          looseLiveSnap.edited = true;
+          setStatusText(`LIVE · Edited (was ₹${looseLiveSnap.effectiveSellingPrice || looseLiveSnap.sellingPrice}) · CODE ${normalizeLooseCode(currentItem?.bansal)}`, 'warn');
+        }
+      }
+      renderPreview();
+    });
     L$(id)?.addEventListener('change', renderPreview);
   });
 
   L$('looseResetPriceBtn')?.addEventListener('click', () => {
+    looseLiveSnap = null;
     const canon = normalizeLooseCode(currentItem.bansal);
     const stock = getStockPrice(canon);
     if (stock) {
@@ -733,8 +775,8 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
 
   L$('looseSaveMemoryBtn')?.addEventListener('click', async () => {
     const p = L$('loosePriceInput').value.trim();
-    const cents = parseMoneyCents(p);
-    if (cents === null || cents <= 0) {
+    const dec = parsePositiveDecimal(p, 4);
+    if (!dec) {
       nToast('Please enter a valid price');
       return;
     }
@@ -744,7 +786,15 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
     priceMemory[canon] = p;
     priceMemory[currentItem.machine] = p;
     await saveLoosePriceMemory(priceMemory);
-    setStatusText(`Custom override saved: ₹${p} · CODE ${canon}`, 'good');
+    if (looseLiveSnap?.verified) {
+      const snapDec = parsePositiveDecimal(looseLiveSnap.effectiveSellingPrice || looseLiveSnap.sellingPrice, 4);
+      looseLiveSnap.edited = (!snapDec || dec.scaled !== snapDec.scaled);
+      setStatusText(looseLiveSnap.edited
+        ? `LIVE · Edited saved: ₹${p} (was ₹${looseLiveSnap.effectiveSellingPrice || looseLiveSnap.sellingPrice}) · CODE ${canon}`
+        : `R-SOFT LIVE saved: ₹${p} · CODE ${canon}`, looseLiveSnap.edited ? 'warn' : 'good');
+    } else {
+      setStatusText(`Custom override saved: ₹${p} · CODE ${canon}`, 'good');
+    }
     nToast(`Saved custom price ₹${p} for Machine Code ${currentItem.machine}`);
   });
 
