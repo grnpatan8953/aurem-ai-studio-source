@@ -32,7 +32,7 @@ import {
 } from './noncore_helpers.js';
 import {applyBulkEditToMap,undoBulkEditOnMap,computeDualPriceMetrics} from './phase1_helpers.js';
 import {formatLiveBarHtml,getLiveErrorMessage,parsePositiveDecimal} from './rsoft_live.js';
-import {readLastBoardSize,saveLastBoardSize,isNonCoreManualIncomplete,partitionWalkEntries,formatIncompleteManualWarning,removeBoardKeyPreservingGroup,computeGroupSizeSummary} from './floor_walk_helpers.js';
+import {readLastBoardSize,saveLastBoardSize,isNonCoreManualIncomplete,partitionWalkEntries,formatIncompleteManualWarning,removeBoardKeyPreservingGroup,computeGroupSizeSummary,findGroupVariants,shouldIgnoreDuplicateScan} from './floor_walk_helpers.js';
 const N$=id=>document.getElementById(id);
 const ne=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const nums=s=>Number(String(s??'').replace(/[^0-9.]/g,''));
@@ -192,8 +192,8 @@ export function nBoard(item,focus){
  const focusGlyph=focus?nStar(904,hasWarranty?168:96,hasWarranty?50:62):'';
  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="white"/>${bg}<rect x="8" y="8" width="984" height="689" fill="none" stroke="black" stroke-width="13"/>${warrantySvg}<text x="${rupeeX}" y="${rupeeY}" font-size="${rupeeFont}" font-weight="900" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,Arial,sans-serif" fill="black">₹</text><text x="${priceCenterX}" y="${priceY}" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,Arial,DejaVu Sans,sans-serif" font-size="${priceFont}" font-weight="900" stroke="black" stroke-width="4" paint-order="stroke" fill="black" textLength="${priceWidth.toFixed(2)}" lengthAdjust="spacingAndGlyphs">${ne(price)}</text><text x="${onlyX}" y="${onlyY}" text-anchor="end" font-size="${onlyFont}" font-family="AuremCondensed,AuremSans,Impact,Arial Narrow,Arial Black,sans-serif" font-weight="900" stroke="black" stroke-width="3" paint-order="stroke" fill="black" textLength="${onlyLen}" lengthAdjust="spacingAndGlyphs">ONLY</text>${gujaratiSvg}<text x="500" y="${nameY}" text-anchor="middle" font-family="AuremCondensed,AuremSans,Arial Narrow,DejaVu Sans Condensed,Arial,sans-serif" font-size="${nameFont}" font-weight="900" stroke="black" stroke-width="2.2" paint-order="stroke" fill="black" textLength="${nameWidth.toFixed(0)}" lengthAdjust="spacingAndGlyphs">${safeName}</text>${additional}<text x="500" y="${footerY}" text-anchor="middle" font-family="AuremSans,AuremCondensed,Arial Black,DejaVu Sans,Arial,sans-serif" font-size="${footerFont}" font-weight="900" stroke="black" stroke-width="1" paint-order="stroke" fill="black" textLength="944" lengthAdjust="spacingAndGlyphs">${ne(footer)}</text>${focusGlyph}</svg>`;
 }
-function nPageSvg(page,focus,{showSafeGuide=false}={}){const {w:W,h:H}=sheetDimensionsMm(!!page.portrait),rects=computePageBoardPlacements(page);const fSet=new Set(focus);let s=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="white"/>`;
- for(let i=0;i<page.items.length;i++){const it=page.items[i],sz=rects[i]||{x:0,y:0,w:W,h:H};const fk=it.choice?.baseCode||it.product.code;s+=nBoard(it,!it.choice?.isManual&&fSet.has(fk)).replace(/^<svg[^>]*>/,`<svg x="${sz.x.toFixed(4)}" y="${sz.y.toFixed(4)}" width="${sz.w.toFixed(4)}" height="${sz.h.toFixed(4)}" viewBox="0 0 1000 705" preserveAspectRatio="none">`)}if(showSafeGuide)s+=safeAreaGuideSvg(W,H);return s+'</svg>';
+function nPageSvg(page,focus,{showSafeGuide=false,interactive=false}={}){const {w:W,h:H}=sheetDimensionsMm(!!page.portrait),rects=computePageBoardPlacements(page);const fSet=new Set(focus);let s=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="white"/>`;
+ for(let i=0;i<page.items.length;i++){const it=page.items[i],sz=rects[i]||{x:0,y:0,w:W,h:H};const fk=it.choice?.baseCode||it.product.code;const editAttr=interactive&&it.product?.code?` data-npreview-edit-key="${ne(it.product.code)}" style="cursor:pointer"`:'';s+=nBoard(it,!it.choice?.isManual&&fSet.has(fk)).replace(/^<svg[^>]*>/,`<svg x="${sz.x.toFixed(4)}" y="${sz.y.toFixed(4)}" width="${sz.w.toFixed(4)}" height="${sz.h.toFixed(4)}" viewBox="0 0 1000 705" preserveAspectRatio="none"${editAttr}>`)}if(showSafeGuide)s+=safeAreaGuideSvg(W,H);return s+'</svg>';
 }
 function nPages(items,layout){const groups=new Map();for(const it of items){const size=it.choice.size||'1/8';if(!nSizes[size])throw Error('Unsupported board size '+size);if(!groups.has(size))groups.set(size,[]);for(let k=0;k<Number(it.choice.copies||1);k++)groups.get(size).push(it)}
  if(layout==='saver'){
@@ -850,6 +850,7 @@ function requestNonCoreLiveLookup(code,barcode){
  });
 }
 function selectNonCoreProductByName(code){if(!isReady()||!isNonCoreProduct(product(code)))return;if(ns.walkStatus==='finished')return nNotice('This Non-Core floor walk is finished. Start a new walk to scan again.','warn');if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nProductSearch').value='';N$('nProductResults').innerHTML='';N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';ns.importedAt=context().importedAt;saveN().catch(e=>nToast('Autosave FAILED: '+e.message));showSub('scan');updateEditor(true);requestNonCoreLiveLookup(code,code);}
+let nLastScanKey='',nLastScanAt=0;
 function scanN(raw,camera=false){
  if(camera)stopNCamera();
  wasCameraScan=!!camera;
@@ -857,12 +858,66 @@ function scanN(raw,camera=false){
  if(!isReady()&&!liveActive)return nNotice('Import current stock data in CORE → Import first.','warn');
  if(ns.walkStatus==='finished')return nNotice('This Non-Core floor walk is finished. Start a new walk to scan again.','warn');
  const text=barcodeText(raw);if(!text)return nToast('Scan a barcode or Bansal CODE.');
+ if(camera&&shouldIgnoreDuplicateScan(nLastScanKey,nLastScanAt,text,Date.now(),1200)){N$('nBarcode').value='';return;}
+ if(camera){nLastScanKey=text;nLastScanAt=Date.now();}
  const result=isReady()?resolveCode(text,context().master,{}):{status:'NO_EXCEL'};
  N$('nBarcode').value='';
  if(result.status==='MATCH'&&!isNonCoreProduct(result.product)){N$('nScanResult').textContent='WRONG SECTION — CORE PRODUCT. Scan in CORE: '+result.product.name;N$('nScanResult').className='notice error';return;}
  if(result.status==='MATCH'){
   if(camera){stopNCamera();window.auremPlayScanSuccessSound?.();}
-  const code=result.code;if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';
+  const code=result.code;
+  const existingGroup=findGroupVariants(ns.selected,code,nBaseKeyOf);
+  if(existingGroup.length>0&&typeof window.auremShowRepeatScanDialog==='function'){
+   const baseChoice=nDefault(code);
+   const prodName=ns.selected[existingGroup[0][0]]?.name||result.product?.name||code;
+   N$('nScanResult').textContent=`ALREADY ADDED — ${prodName}. Choose an action.`;
+   N$('nScanResult').className='notice warn';
+   window.auremShowRepeatScanDialog({
+    mode:'noncore',
+    baseCode:code,
+    productName:prodName,
+    existingEntries:existingGroup,
+    defaultSize:baseChoice.size||'1/8',
+    validSizes:NSIZE_KEYS,
+    candidateSettings:baseChoice,
+    onAddBoard:(sz,cp)=>{
+     const vk=`${code}__V${Date.now().toString(36)}${Math.random().toString(36).slice(2,5)}`;
+     ns.selected[vk]={...baseChoice,baseCode:code,isVariant:true,size:sz,copies:cp};
+     saveLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'noncore',sz,NSIZE_KEYS);
+     selCode=existingGroup[0][0];ns.importedAt=context().importedAt;
+     saveN().catch(e=>nToast('Autosave FAILED: '+e.message));
+     N$('nScanResult').textContent=`Added ${sz} × ${cp} — ${prodName}`;N$('nScanResult').className='notice good';
+     showSub('scan');updateEditor(true);
+    },
+    onAddCopies:(targetKey,cp)=>{
+     const cur=ns.selected[targetKey];if(!cur)return;
+     cur.copies=Math.min(300,(Number(cur.copies)||1)+cp);
+     selCode=existingGroup[0][0];ns.importedAt=context().importedAt;
+     saveN().catch(e=>nToast('Autosave FAILED: '+e.message));
+     N$('nScanResult').textContent=`Updated copies to ${cur.copies} (${cur.size}) — ${prodName}`;N$('nScanResult').className='notice good';
+     showSub('scan');updateEditor(true);
+    },
+    onEditExisting:targetKey=>{
+     selCode=existingGroup[0][0];
+     N$('nScanResult').textContent=`${code} — ${prodName}`;N$('nScanResult').className='notice good';
+     showSub('scan');updateEditor(true);requestNonCoreLiveLookup(code,text);
+     const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===targetKey);
+     if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});
+    },
+    onReplaceExisting:(targetKey,sz,cp)=>{
+     const cur=ns.selected[targetKey];if(!cur)return;
+     ns.selected[targetKey]={...baseChoice,baseCode:code,isVariant:!!cur.isVariant,size:sz,copies:cp};
+     saveLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'noncore',sz,NSIZE_KEYS);
+     selCode=existingGroup[0][0];ns.importedAt=context().importedAt;
+     saveN().catch(e=>nToast('Autosave FAILED: '+e.message));
+     N$('nScanResult').textContent=`Replaced with ${sz} × ${cp} — ${prodName}`;N$('nScanResult').className='notice good';
+     showSub('scan');updateEditor(true);
+    },
+    onSkip:()=>{N$('nScanResult').textContent=`Skipped repeat scan — ${prodName}`;N$('nScanResult').className='notice';}
+   });
+   return;
+  }
+  if(!ns.selected[code])ns.selected[code]=nDefault(code);selCode=code;N$('nScanResult').textContent=`${code} — ${ns.selected[code].name}`;N$('nScanResult').className='notice good';
  }else if(liveActive){
   saveN().catch(e=>nToast('Autosave FAILED: '+e.message));
   requestNonCoreLiveLookupByBarcode(text,camera);
@@ -1089,7 +1144,7 @@ function scanN(raw,camera=false){
  N$('nInfoWarranty').checked=!!c.infoWarranty;N$('nWarrantyDuration').value=c.warrantyDuration||'1';N$('nWarrantyUnit').value=c.warrantyUnit||'YEAR';N$('nImage').value='';if(switchedProduct&&N$('nBgDetails'))N$('nBgDetails').open=false;N$('nBgAddedBadge')?.classList.toggle('hidden',!c.image);if(N$('nEditMsg')){N$('nEditMsg').classList.toggle('hidden',!c.image);N$('nEditMsg').textContent=c.image?'Background image saved.':'';}renderNonCoreLivePriceBar(code);}
  function buildCurrentPages(){const out=[];for(const color of ['WHITE','YELLOW']){if(ns.paper!=='ALL'&&ns.paper!==color)continue;const items=latestItems(true).filter(it=>{const fk=nBaseKeyOf(it.product.code,it.choice);return (!it.choice?.isManual&&focus().has(fk)?'YELLOW':'WHITE')===color;});if(items.length)for(const page of nPages(items,ns.layout))out.push({...page,paper:color});}return out;}
  function showPreview(){const guard=requiredValidation();const {incompleteManualCodes}=partitionNonCoreWalk();updateNonCoreUnfinishedUi(incompleteManualCodes);const skippedMsg=formatIncompleteManualWarning(incompleteManualCodes.length);try{currentPages=buildCurrentPages()}catch(e){currentPages=[];N$('nPrintGuard').textContent=e.message;N$('nPrintGuard').className='notice error'}
- const n=currentPages.length;ns.page=Math.max(0,Math.min(ns.page,n-1));N$('nPageStatus').textContent=n?`${ns.page+1} / ${n}`:'0 / 0';N$('nPrev').disabled=ns.page===0;N$('nNext').disabled=ns.page>=n-1;N$('nPreview').innerHTML=n?nPageSvg(currentPages[ns.page],context().nonCoreFocus||[],{showSafeGuide:true}):'<p class="quiet">No completed boards in this paper group.</p>';N$('nPageCaption').textContent=n?`${currentPages[ns.page].paper} paper · ${currentPages[ns.page].items.length} boards · ${currentPages[ns.page].size||'mixed sizes'} · sheet ${ns.page+1}`:'Choose WHITE/YELLOW paper filter.';
+ const n=currentPages.length;ns.page=Math.max(0,Math.min(ns.page,n-1));N$('nPageStatus').textContent=n?`${ns.page+1} / ${n}`:'0 / 0';N$('nPrev').disabled=ns.page===0;N$('nNext').disabled=ns.page>=n-1;N$('nPreview').innerHTML=n?nPageSvg(currentPages[ns.page],context().nonCoreFocus||[],{showSafeGuide:true,interactive:true}):'<p class="quiet">No completed boards in this paper group.</p>';N$('nPageCaption').textContent=n?`${currentPages[ns.page].paper} paper · ${currentPages[ns.page].items.length} boards · ${currentPages[ns.page].size||'mixed sizes'} · sheet ${ns.page+1} · Tap a board to edit`:'Choose WHITE/YELLOW paper filter.';
  N$('nPrintGuard').className='notice compact-pill '+(guard?'warn':(skippedMsg?'warn':'good'));N$('nPrintGuard').textContent=guard||(skippedMsg?`Ready · ${skippedMsg}`:'Ready · check WHITE / YELLOW');N$('nPrint').disabled=N$('nPDF').disabled=!!guard||!n;if(N$('nShareWhatsApp'))N$('nShareWhatsApp').disabled=!!guard||!n;
  }
  function showRound(){N$('nRoundRows').innerHTML=(ns.roundRows||[]).map((x,i)=>`<div class="recent-item"><strong>₹${ne(nmoney(x.price))} × ${x.count} board(s)</strong><button data-round-remove="${i}" type="button">Remove</button></div>`).join('');const count=ns.roundPrices.length,total=Math.max(1,Math.ceil(count/15));ns.roundPage=Math.max(0,Math.min(ns.roundPage,total-1));N$('nRoundPreview').innerHTML=roundArt(ns.roundPrices,ns.roundPage*15);N$('nRoundPos').textContent=`${ns.roundPage+1} / ${total}`;N$('nRoundPrev').disabled=ns.roundPage===0;N$('nRoundNext').disabled=ns.roundPage>=total-1;N$('nRoundMsg').textContent=count?`${count} round boards · ${total} A4 page(s)`:'Ready';}
@@ -1745,6 +1800,7 @@ function scanN(raw,camera=false){
   }).catch(e=>nToast('Camera unavailable: '+e.message));
  });
  N$('nScanList').addEventListener('click',e=>{const t=e.target.closest('[data-ntoggle-scan]');if(t){const code=t.dataset.ntoggleScan;if(expandedScanCodes.has(code))expandedScanCodes.delete(code);else expandedScanCodes.add(code);renderN();return;}const pv=e.target.closest('[data-npreview]');if(pv){const code=pv.dataset.npreview,c=ns.selected[code],p=product(code);if(c&&p){const baseCode=nBaseKeyOf(code,c),manual=isManualCode(baseCode,c),isFocus=!manual&&focus().has(baseCode),variants=nGroupEntries(baseCode).map(([k,ch])=>({code:k,title:ch.name,meta:nBoardMeta(ch,product(k)||p),svg:nBoard({product:product(k)||p,choice:ch},isFocus)}));const startIdx=Math.max(0,variants.findIndex(v=>v.code===code));window.auremShowMiniPreview?.({kind:'noncore',code:baseCode,title:c.name,meta:variants[startIdx]?.meta||nBoardMeta(c,p),variants,svg:variants[startIdx]?.svg||nBoard({product:p,choice:c},isFocus),onEdit:cur=>{const tc=cur?.code||baseCode;selCode=nGroupEntries(baseCode)[0]?.[0]||baseCode;showSub('scan');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:()=>{selCode=nGroupEntries(baseCode)[0]?.[0]||baseCode;showSub('boards');}});}return;}const d=e.target.closest('[data-ndelete]');if(d){const code=d.dataset.ndelete,name=ns.selected[code]?.name||code;if(confirm('Remove this board from the walk?\n\n'+name)){const rem=removeBoardKeyPreservingGroup(ns.selected,code,nBaseKeyOf);ns.selected=rem.nextMap;nSelectedBoardCodes.delete(code);historySelectedCodes.delete(code);nKnownBoardCodes.delete(code);if(selCode===code)selCode=rem.promotedKey||null;if(!historyReadonly)saveN().then(()=>renderN()).catch(x=>nToast('Delete failed: '+x.message));else renderN();}return;}const b=e.target.closest('[data-nedit]');if(b){const code=b.dataset.nedit,c=ns.selected[code],bc=c?nBaseKeyOf(code,c):code;selCode=nGroupEntries(bc)[0]?.[0]||code;showSub('scan');updateEditor(true);N$('nWalkEditCard')?.scrollIntoView({behavior:'smooth',block:'start'});}});
+ N$('nPreview')?.addEventListener('click',e=>{const hit=e.target.closest('[data-npreview-edit-key]');if(!hit)return;const tc=hit.getAttribute('data-npreview-edit-key');if(!tc||!ns.selected[tc])return;const baseCode=nBaseKeyOf(tc,ns.selected[tc]);selCode=nGroupEntries(baseCode)[0]?.[0]||tc;showSub('boards');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er){if(N$('nAdditionalInfo'))N$('nAdditionalInfo').open=true;er.scrollIntoView({behavior:'smooth',block:'center'});}else{N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});}});
  N$('nBoardList').addEventListener('click',e=>{const t=e.target.closest('[data-ntoggle-board]');if(t){const code=t.dataset.ntoggleBoard;if(expandedBoardCodes.has(code))expandedBoardCodes.delete(code);else expandedBoardCodes.add(code);renderN();return;}const pv=e.target.closest('[data-npreview]');if(pv){const code=pv.dataset.npreview,c=ns.selected[code],p=product(code);if(c&&p){const baseCode=nBaseKeyOf(code,c),manual=isManualCode(baseCode,c),isFocus=!manual&&focus().has(baseCode),variants=nGroupEntries(baseCode).map(([k,ch])=>{const eff=historyReadonly?effectiveHistoryChoice(k,ch):ch;const pr=product(k)||p;return {code:k,title:eff.name,meta:nBoardMeta(eff,pr),svg:nBoard({product:pr,choice:eff},isFocus)};});const startIdx=Math.max(0,variants.findIndex(v=>v.code===code));const effCur=historyReadonly?effectiveHistoryChoice(code,c):c;window.auremShowMiniPreview?.({kind:'noncore',code:baseCode,title:effCur.name,meta:variants[startIdx]?.meta||nBoardMeta(effCur,p),variants,svg:variants[startIdx]?.svg||nBoard({product:p,choice:effCur},isFocus),onEdit:cur=>{const tc=cur?.code||baseCode;selCode=nGroupEntries(baseCode)[0]?.[0]||baseCode;showSub('boards');updateEditor(true);const er=[...(N$('nExtraSizes')?.querySelectorAll('.extra-size-row')||[])].find(el=>el.dataset.nvarKey===tc);if(er)er.scrollIntoView({behavior:'smooth',block:'center'});else N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:()=>{N$('nPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const d=e.target.closest('[data-ndelete]');if(d){const code=d.dataset.ndelete,name=ns.selected[code]?.name||code;const promptMsg=historyReadonly?`Remove this board from this saved walk view?\n\n${name}`:`Delete this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){const rem=removeBoardKeyPreservingGroup(ns.selected,code,nBaseKeyOf);ns.selected=rem.nextMap;nSelectedBoardCodes.delete(code);historySelectedCodes.delete(code);nKnownBoardCodes.delete(code);if(selCode===code)selCode=rem.promotedKey||null;if(!historyReadonly)saveN().then(()=>{renderN();showPreview()}).catch(x=>nToast('Delete failed: '+x.message));else{renderN();showPreview();}}return}const b=e.target.closest('[data-nedit]');if(b){const code=b.dataset.nedit,c=ns.selected[code],bc=c?nBaseKeyOf(code,c):code;selCode=nGroupEntries(bc)[0]?.[0]||code;showSub('boards');updateEditor(true);N$('nEditor')?.scrollIntoView({behavior:'smooth',block:'start'});}});
  N$('nBoardList').addEventListener('change',e=>{const chk=e.target.closest('[data-nboard-check],[data-nhist-check]');if(chk){const code=chk.dataset.nboardCheck||chk.dataset.nhistCheck;const selSet=activeNSelectionSet();if(chk.checked)selSet.add(code);else selSet.delete(code);ns.page=0;renderN();return;}const cp=e.target.closest('[data-nboard-copies],[data-nhist-copies]');if(cp){const code=cp.dataset.nboardCopies||cp.dataset.nhistCopies,n=Number(cp.value);if(ns.selected[code]&&Number.isInteger(n)&&n>=1&&n<=300){ns.selected[code].copies=n;ns.page=0;if(!historyReadonly)saveN().catch(()=>{});renderN();}else if(ns.selected[code]){cp.value=String(ns.selected[code].copies||1);nToast('Copies must be 1 to 300');}}});
  N$('nPending').addEventListener('click',async e=>{const btn=e.target.closest('[data-napply]');if(!btn)return;const code=btn.dataset.napply,value=N$('nPending').querySelector(`[data-nresolve="${CSS.escape(code)}"]`)?.value||'';const resolved=normalizeBansal(value);if(!product(resolved))return nToast('Bansal CODE not in current stock report');if(!isNonCoreProduct(product(resolved)))return nToast('WRONG SECTION — CORE product. Use CORE floor walk.');if(!confirm(`Map ${code} to ${resolved}?`))return;ns.selected[resolved]??=nDefault(resolved);delete ns.pending[code];selCode=resolved;await saveN();renderN()});

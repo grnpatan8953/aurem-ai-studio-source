@@ -226,3 +226,58 @@ export function computeGroupSizeSummary(groupEntries) {
     : '';
   return { variantCount, totalCopies, distinctSizes: [...distinctSizes], label };
 }
+
+export function findGroupVariants(selectedMap, baseCode, getBaseKey) {
+  const src = selectedMap && typeof selectedMap === 'object' ? selectedMap : {};
+  const target = String(baseCode || '');
+  if (!target) return [];
+  const baseOf = typeof getBaseKey === 'function'
+    ? getBaseKey
+    : (k, c) => String(c?.baseCode || String(k || '').split('__V')[0]);
+  return Object.entries(src).filter(([k, c]) => baseOf(k, c) === target);
+}
+
+export function variantSettingsMatch(a, b, mode = 'core') {
+  if (!a || !b) return false;
+  if (String(a.size || '') !== String(b.size || '')) return false;
+  const s = v => String(v ?? '').trim().toUpperCase();
+  if (mode === 'noncore') {
+    return (
+      s(a.kind) === s(b.kind) &&
+      s(a.footerKind) === s(b.footerKind) &&
+      s(a.sp) === s(b.sp) &&
+      s(a.mrp) === s(b.mrp) &&
+      s(a.price1) === s(b.price1) &&
+      s(a.price2) === s(b.price2) &&
+      s(a.name) === s(b.name) &&
+      Boolean(a.useGujarati) === Boolean(b.useGujarati) &&
+      s(a.gujaratiName) === s(b.gujaratiName)
+    );
+  }
+  return (
+    s(a.manualFormat) === s(b.manualFormat) &&
+    s(a.style20) === s(b.style20) &&
+    s(a.name) === s(b.name) &&
+    s(a.qty) === s(b.qty) &&
+    s(a.unit) === s(b.unit) &&
+    s(a.mrpOverride) === s(b.mrpOverride) &&
+    s(a.spOverride) === s(b.spOverride)
+  );
+}
+
+export function findMatchingVariantForSize(groupEntries, targetSize, candidateSettings = null, mode = 'core') {
+  const entries = Array.isArray(groupEntries) ? groupEntries : [];
+  const sizeStr = String(targetSize || '');
+  const sameSize = entries.filter(([, ch]) => String(ch?.size || '') === sizeStr);
+  if (!sameSize.length) return null;
+  if (!candidateSettings) return sameSize[0];
+  return sameSize.find(([, ch]) => variantSettingsMatch(ch, { ...candidateSettings, size: sizeStr }, mode)) || null;
+}
+
+export function shouldIgnoreDuplicateScan(lastCode, lastAtMs, nextCode, nowMs, windowMs = 1200) {
+  if (!lastCode || !nextCode) return false;
+  if (String(lastCode) !== String(nextCode)) return false;
+  const elapsed = Number(nowMs) - Number(lastAtMs);
+  return Number.isFinite(elapsed) && elapsed >= 0 && elapsed < windowMs;
+}
+

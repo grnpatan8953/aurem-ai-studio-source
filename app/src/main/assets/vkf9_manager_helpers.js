@@ -245,7 +245,15 @@ export function createVkf9Record({
   notes = '',
   operator = '',
   stockSnapshotAt = '',
-  stockFile = ''
+  stockFile = '',
+  periodStart = '',
+  periodEnd = '',
+  reminderEnabled = false,
+  reminderDate = '',
+  reminderTime = '21:00',
+  reminderId = '',
+  initialDoneAt = '',
+  closingDoneAt = ''
 } = {}) {
   const spCheck = parsePositiveSellingPrice(newSp);
   if (!spCheck.ok) {
@@ -261,9 +269,13 @@ export function createVkf9Record({
   const prevFormatted = normalizePriceNumberString(previousSp);
   const createdIso = createdAt ? String(createdAt) : new Date().toISOString();
   const createdDate = getLocalDateIso(createdIso);
+  const finalId = String(id || generateVkf9RecordId());
+  const remOn = !!reminderEnabled;
+  const remDate = remOn ? String(reminderDate || '').trim() : '';
+  const remTime = remOn ? String(reminderTime || '21:00').trim() : '';
 
   const record = Object.freeze({
-    id: String(id || generateVkf9RecordId()),
+    id: finalId,
     createdAt: createdIso,
     createdDate,
     productName: String(productName ?? '').trim(),
@@ -276,10 +288,41 @@ export function createVkf9Record({
     notes: String(notes ?? '').trim(),
     operator: String(operator ?? '').trim(),
     stockSnapshotAt: stockSnapshotAt ? String(stockSnapshotAt) : '',
-    stockFile: String(stockFile ?? '').trim()
+    stockFile: String(stockFile ?? '').trim(),
+    periodStart: String(periodStart ?? '').trim(),
+    periodEnd: String(periodEnd ?? '').trim(),
+    reminderEnabled: remOn,
+    reminderDate: remDate,
+    reminderTime: remTime,
+    reminderId: remOn ? String(reminderId || `vkf9:${finalId}`) : '',
+    initialDoneAt: String(initialDoneAt ?? '').trim(),
+    closingDoneAt: String(closingDoneAt ?? '').trim()
   });
 
   return { ok: true, error: '', record };
+}
+
+export function updateVkf9RecordCompletion(records = [], id, kind = 'initial', nowIso = new Date().toISOString()) {
+  const field = kind === 'closing' ? 'closingDoneAt' : 'initialDoneAt';
+  return (Array.isArray(records) ? records : []).map(rec => {
+    if (!rec || rec.id !== id) return rec;
+    const nextVal = rec[field] ? '' : nowIso;
+    return Object.freeze({ ...rec, [field]: nextVal });
+  });
+}
+
+export function updateVkf9RecordReminder(records = [], id, patch = {}) {
+  return (Array.isArray(records) ? records : []).map(rec => {
+    if (!rec || rec.id !== id) return rec;
+    const remOn = !!patch.reminderEnabled;
+    return Object.freeze({
+      ...rec,
+      reminderEnabled: remOn,
+      reminderDate: remOn ? String(patch.reminderDate ?? rec.reminderDate ?? '').trim() : '',
+      reminderTime: remOn ? String(patch.reminderTime ?? rec.reminderTime ?? '21:00').trim() : '',
+      reminderId: remOn ? String(patch.reminderId || rec.reminderId || `vkf9:${rec.id}`) : ''
+    });
+  });
 }
 
 /**

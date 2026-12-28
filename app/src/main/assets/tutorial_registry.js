@@ -1505,15 +1505,15 @@ export const TUTORIAL_REGISTRY = [
         stepId: 'vkf9_mandatory_fields',
         route: { mode: 'vkf9', vkf9View: 'new' },
         target: '#vkf9NewSp',
-        fallbackTarget: '#vkf9ReasonSelect',
+        fallbackTarget: '#vkf9ReasonInput',
         actionType: 'action-or-continue',
         allowContinue: true,
         title: {
           en: 'Enter Mandatory New SP & Reason',
           gu: 'ફરજિયાત નવો SP અને કારણ લખો'
         },
-        en: 'Only New SP (greater than 0) and Reason are mandatory. Choose a preset reason or pick Other to type your own custom reason.',
-        gu: 'ફક્ત નવો SP (0 થી વધુ) અને કારણ ફરજિયાત છે. આપેલું કારણ પસંદ કરો અથવા Other પસંદ કરીને પોતાનું કારણ લખો.'
+        en: 'Only New SP (greater than 0) and Reason are mandatory. Type your own reason in English or Gujarati.',
+        gu: 'ફક્ત નવો SP (0 થી વધુ) અને કારણ ફરજિયાત છે. તમારું કારણ અંગ્રેજી અથવા ગુજરાતીમાં લખો.'
       },
       {
         stepId: 'vkf9_save_record',

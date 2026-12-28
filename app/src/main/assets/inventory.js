@@ -171,28 +171,35 @@ export function mountInventory({getContext}){
 <div class="inv-workspace" id="invStockLookupWrap">
 <div class="inv-workspace-left" id="invWorkspaceLeft">
  <section class="card" id="invLocationCard"><h2>Choose rack &amp; section</h2><div class="input-grid"><label class="field">Rack<select id="invRack"><option value="">Choose a rack</option></select></label><label class="field">Category / section<select id="invCategory"><option value="">Choose a category</option></select></label></div><div class="input-grid"><label class="field">New rack name<input id="invRackNew" placeholder="RACK-1"></label><label class="field">New category<input id="invCategoryNew" placeholder="TEA SECTION"></label></div><div class="action-grid"><button class="action ghost" id="invAddRack"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Create Rack</button><button class="action ghost" id="invAddCategory"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Create Category</button></div></section>
- <section class="card inv-scan-card"><h2>Scan / find product</h2><div class="scan-row"><input id="invSearch" type="search" autocomplete="off" placeholder="Barcode, EAN, Bansal CODE or product name"><button class="action primary" id="invFind"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Find</button><button class="action ghost" id="invScan"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/></svg>Scan</button></div><div id="invNote" class="notice">Ready</div><div id="invCandidates" class="inv-list"></div></section>
- <section class="card inv-finder-card hidden" id="invCodeFinderCard">
-  <div class="section-title"><h2>Product Code Finder</h2><span class="tag">REG-STAT Filter</span></div>
-  <div class="input-grid">
-   <label class="field">MRP ₹<input id="invFindMrp" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 199"></label>
-   <label class="field">Selling Price (SP ₹)<input id="invFindSp" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 149"></label>
-  </div>
-  <div class="input-grid inv-finder-name-row">
-   <label class="field">Item Name<input id="invFindName" type="search" autocomplete="off" placeholder="e.g. SUGAR or COLGATE"></label>
-   <label class="field">Name Match<select id="invFindMatchMode"><option value="contains">Contains</option><option value="startsWith">Starts With</option></select></label>
-  </div>
-  <div class="input-grid">
-   <label class="field">Machine Code<input id="invFindMachine" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="e.g. 01 or 05"></label>
-   <label class="field">Bansal CODE<input id="invFindCode" type="text" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="e.g. 002019980"></label>
-  </div>
-  <div class="action-grid">
-   <button type="button" id="invFindRunBtn" class="action primary">Find Products</button>
-   <button type="button" id="invFindClearBtn" class="action ghost">Clear Filters</button>
-  </div>
-  <div id="invFindStatus" class="notice compact-pill">Enter one or more filters to find Bansal CODEs from REG-STAT.</div>
-  <div id="invFindResults" class="inv-finder-results"></div>
- </section>
+ <section class="card inv-scan-card"><div class="section-title"><h2>Scan / find product</h2><button type="button" class="action ghost compact-action inv-finder-open-btn hidden" id="invOpenFinderBtn" aria-haspopup="dialog" aria-expanded="false">Finder<span id="invFinderBadge" class="inv-finder-badge hidden">0</span></button></div><div class="scan-row"><input id="invSearch" type="search" autocomplete="off" placeholder="Barcode, EAN, Bansal CODE or product name"><button class="action primary" id="invFind"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Find</button><button class="action ghost" id="invScan"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/></svg>Scan</button></div><div id="invNote" class="notice">Ready</div><div id="invCandidates" class="inv-list"></div></section>
+ <div id="invFinderModal" class="inv-finder-modal hidden" role="dialog" aria-modal="true" aria-labelledby="invFinderTitle">
+  <div class="inv-finder-backdrop" id="invFinderBackdrop"></div>
+  <section class="card inv-finder-card inv-finder-sheet" id="invCodeFinderCard">
+   <div class="inv-finder-sheet-head"><h2 id="invFinderTitle">Product Finder</h2><button type="button" id="invFinderCloseBtn" class="action ghost compact-action" aria-label="Close finder">Close</button></div>
+   <div class="input-grid inv-finder-name-row">
+    <label class="field">Item Name<input id="invFindName" type="search" autocomplete="off" placeholder="e.g. SUGAR or COLGATE"></label>
+    <label class="field">Name Match<select id="invFindMatchMode"><option value="startsWith">Starts With</option><option value="contains" selected>Anywhere</option><option value="exact">Exact</option></select></label>
+   </div>
+   <div class="inv-finder-triple">
+    <label class="field">MRP ₹<input id="invFindMrp" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 199"></label>
+    <label class="field">Selling Price<input id="invFindSp" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 149"></label>
+    <label class="field">UOM / Pack<input id="invFindUom" type="text" autocomplete="off" placeholder="KG / 500G"></label>
+   </div>
+   <details id="invFinderMore" class="correction inv-finder-more">
+    <summary>More Filters (Machine / Bansal CODE)</summary>
+    <div class="input-grid">
+     <label class="field">Machine Code<input id="invFindMachine" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="e.g. 01 or 05"></label>
+     <label class="field">Bansal CODE<input id="invFindCode" type="text" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="e.g. 002019980"></label>
+    </div>
+   </details>
+   <div class="action-grid">
+    <button type="button" id="invFindRunBtn" class="action primary">Find Products</button>
+    <button type="button" id="invFindClearBtn" class="action ghost">Clear</button>
+   </div>
+   <div id="invFindStatus" class="notice compact-pill">Enter one or more filters to find products.</div>
+   <div id="invFindResults" class="inv-finder-results"></div>
+  </section>
+ </div>
 </div>
 <div class="inv-workspace-right" id="invWorkspaceRight">
  <section class="card hidden" id="invProductCard">
@@ -380,7 +387,8 @@ export function mountInventory({getContext}){
   $('invSubtabLookup')?.classList.toggle('active',stockSubtab==='lookup');
   $('invSubtabBarcode')?.classList.toggle('active',stockSubtab==='barcode');
   $('invStockLookupWrap')?.classList.toggle('hidden',stockSubtab==='barcode');
-  $('invCodeFinderCard')?.classList.toggle('hidden',audit||stockSubtab!=='lookup');
+  $('invOpenFinderBtn')?.classList.toggle('hidden',audit||stockSubtab!=='lookup');
+ if(audit||stockSubtab!=='lookup')$('invFinderModal')?.classList.add('hidden');
   $('invAuditProgress')?.classList.toggle('hidden',!audit||stockSubtab==='barcode');
   $('invBarcodeSection')?.classList.toggle('hidden',audit||stockSubtab!=='barcode');
   if(stockSubtab!=='barcode')window.auremStopScanner?.();
@@ -741,7 +749,32 @@ export function mountInventory({getContext}){
   }
  }
 
+ function updateFinderBadge(){
+  const ids=['invFindName','invFindMrp','invFindSp','invFindUom','invFindMachine','invFindCode'];
+  const count=ids.filter(id=>String($(id)?.value||'').trim().length>0).length;
+  const badge=$('invFinderBadge');
+  if(badge){
+   badge.textContent=String(count);
+   badge.classList.toggle('hidden',count===0);
+  }
+  return count;
+ }
+
+ function setFinderOpen(open){
+  const modal=$('invFinderModal');
+  if(!modal)return;
+  modal.classList.toggle('hidden',!open);
+  $('invOpenFinderBtn')?.setAttribute('aria-expanded',open?'true':'false');
+  if(open){
+   if($('invFinderMore')&&!String($('invFindMachine')?.value||'').trim()&&!String($('invFindCode')?.value||'').trim()){
+    $('invFinderMore').open=false;
+   }
+   setTimeout(()=>$('invFindName')?.focus(),30);
+  }
+ }
+
  function runCodeFinder(){
+  updateFinderBadge();
   const ctx=getContext();
   if(!ctx.master?.products){
    if($('invFindResults'))$('invFindResults').innerHTML='';
@@ -751,6 +784,7 @@ export function mountInventory({getContext}){
    mrp:$('invFindMrp')?.value||'',
    sp:$('invFindSp')?.value||'',
    name:$('invFindName')?.value||'',
+   uom:$('invFindUom')?.value||'',
    matchMode:$('invFindMatchMode')?.value||'contains',
    machineCode:$('invFindMachine')?.value||'',
    bansalCode:$('invFindCode')?.value||''
@@ -762,23 +796,24 @@ export function mountInventory({getContext}){
   }
   if(!res.hasCriteria){
    if($('invFindResults'))$('invFindResults').innerHTML='';
-   return findStatus('Enter one or more filters to find Bansal CODEs from REG-STAT.');
+   return findStatus('Enter one or more filters to find products.');
   }
   if(!res.totalCount){
    if($('invFindResults'))$('invFindResults').innerHTML='';
    return findStatus('No matching products found in REG-STAT.','warn');
   }
   const shown=res.matches.slice(0,60);
-  findStatus(res.totalCount>60?`Showing first 60 of ${res.totalCount} matching products. Refine filters to narrow down.`:`${res.totalCount} matching product(s) found.`,'good');
+  findStatus(res.totalCount>60?`Showing first 60 of ${res.totalCount} matches. Refine filters to narrow down.`:`${res.totalCount} matching product(s) found.`,'good');
   if($('invFindResults')){
    $('invFindResults').innerHTML=shown.map(m=>{
     const stockTxt=(m.stock!==''&&m.stock!==undefined&&m.stock!==null)?`${m.stock}${m.stockUnit?' '+m.stockUnit:''}`:'—';
-    const priceBits=[m.mrp!==''&&m.mrp!==undefined?`MRP ₹${m.mrp}`:'',m.retail!==''&&m.retail!==undefined?`SP ₹${m.retail}`:'',`Stock ${stockTxt}`].filter(Boolean).join(' · ');
+    const priceBits=[m.mrp!==''&&m.mrp!==undefined?`MRP ₹${m.mrp}`:'',m.retail!==''&&m.retail!==undefined?`SP ₹${m.retail}`:`Stock ${stockTxt}`].filter(Boolean);
+    if(m.retail!==''&&m.retail!==undefined)priceBits.push(`Stock ${stockTxt}`);
     return `<div class="inv-finder-item">
      <div class="inv-finder-item-main">
-      <div class="inv-finder-item-head"><span class="inv-code">${esc(m.code)}</span>${m.machineCode?`<span class="inv-chip">Machine ${esc(m.machineCode)}</span>`:''}<span class="tag">${m.isNonCore?'NON-CORE':'CORE'}</span></div>
+      <div class="inv-finder-item-head"><span class="inv-code">${esc(m.code)}</span>${m.machineCode?`<span class="inv-chip">M:${esc(m.machineCode)}</span>`:''}<span class="tag">${m.isNonCore?'NON-CORE':'CORE'}</span></div>
       <strong>${esc(m.name)}</strong>
-      <div class="inv-help">${esc(priceBits)}</div>
+      <div class="inv-help">${esc(priceBits.join(' · '))}</div>
      </div>
      <div class="inv-finder-item-actions">
       <button type="button" class="action ghost compact-action" data-find-copy="${esc(m.code)}">Copy Code</button>
@@ -789,15 +824,23 @@ export function mountInventory({getContext}){
   }
  }
 
+ $('invOpenFinderBtn')?.addEventListener('click',()=>setFinderOpen(true));
+ $('invFinderCloseBtn')?.addEventListener('click',()=>setFinderOpen(false));
+ $('invFinderBackdrop')?.addEventListener('click',()=>setFinderOpen(false));
  $('invFindRunBtn')?.addEventListener('click',runCodeFinder);
  $('invFindClearBtn')?.addEventListener('click',()=>{
-  for(const id of ['invFindMrp','invFindSp','invFindName','invFindMachine','invFindCode'])if($(id))$(id).value='';
+  for(const id of ['invFindMrp','invFindSp','invFindName','invFindUom','invFindMachine','invFindCode'])if($(id))$(id).value='';
   if($('invFindMatchMode'))$('invFindMatchMode').value='contains';
   if($('invFindResults'))$('invFindResults').innerHTML='';
-  findStatus('Enter one or more filters to find Bansal CODEs from REG-STAT.');
+  updateFinderBadge();
+  findStatus('Enter one or more filters to find products.');
  });
- ['invFindMrp','invFindSp','invFindName','invFindMachine','invFindCode'].forEach(id=>{
-  $(id)?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runCodeFinder();}});
+ ['invFindMrp','invFindSp','invFindName','invFindUom','invFindMachine','invFindCode'].forEach(id=>{
+  $(id)?.addEventListener('input',updateFinderBadge);
+  $(id)?.addEventListener('keydown',e=>{
+   if(e.key==='Enter'){e.preventDefault();runCodeFinder();}
+   else if(e.key==='Escape'){setFinderOpen(false);}
+  });
  });
  $('invFindMatchMode')?.addEventListener('change',()=>{if(($('invFindName')?.value||'').trim())runCodeFinder();});
  $('invFindResults')?.addEventListener('click',e=>{
@@ -805,6 +848,7 @@ export function mountInventory({getContext}){
   if(copyBtn){copyBansalCode(copyBtn.dataset.findCopy);return;}
   const openBtn=e.target.closest('[data-find-open]');
   if(openBtn){
+   setFinderOpen(false);
    select(openBtn.dataset.findOpen);
    $('invProductCard')?.scrollIntoView({behavior:'smooth',block:'start'});
   }

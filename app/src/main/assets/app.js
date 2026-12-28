@@ -25,7 +25,7 @@ import {isTurboExportBusy} from './turbo_export.js';
 import {evaluateAutoUpdatePrompt,getUpdatePopupCopy} from './updater_popup.js';
 
 import {deriveBoardPriceProvenance,formatLiveBarHtml,getLiveErrorMessage,parsePositiveDecimal} from './rsoft_live.js';
-import {readLastBoardSize,saveLastBoardSize,readDefaultStyle20,saveDefaultStyle20,isCoreManualIncomplete,partitionWalkEntries,formatIncompleteManualWarning,removeBoardKeyPreservingGroup,computeGroupSizeSummary} from './floor_walk_helpers.js';
+import {readLastBoardSize,saveLastBoardSize,readDefaultStyle20,saveDefaultStyle20,isCoreManualIncomplete,partitionWalkEntries,formatIncompleteManualWarning,removeBoardKeyPreservingGroup,computeGroupSizeSummary,findGroupVariants,findMatchingVariantForSize,shouldIgnoreDuplicateScan} from './floor_walk_helpers.js';
 import {captureReportFileRecord,saveOriginalReportFiles,loadOriginalReportFiles,buildShareableReportsList,shareReportsBundle} from './report_share.js';
 import {exportDataAsCsv,exportDataAsExcel,parsePortabilityBundle,PORTABILITY_FORMAT_CSV,PORTABILITY_FORMAT_XLSX,PORTABILITY_SCOPE_REMEMBERED} from './data_portability.js';
 import {uint8ArrayToBase64} from './backup.js';
@@ -736,22 +736,155 @@ function selections(onlyCodes=null){
 
 function initialChoice(code){const p=state.master.products[code],fmt=boardFormat(p,new Set(state.permanent),new Set(state.focus)),inf=inferPack(p),vc=verifiedChoice(code);return{baseCode:code,isVariant:false,isManual:false,manualFormat:'',size:getLastCoreSize()||vc.coreSize||(fmt.format==='B1G1'||fmt.format==='B1G2'?'1/4':'1/8'),style20:getDefaultStyle20(),copies:1,name:verified(code)?.name||state.nameOverrides[code]||p.name,qty:vc.qty||inf.qty,unit:vc.unit||(inf.unit==='KGS'?'KG':inf.unit==='GRAM'?'G':inf.unit==='LITRE'?'LTR':inf.unit),mrpOverride:'',spOverride:''}}
 
+let coreLastScanKey='',coreLastScanAt=0;
+function showRepeatScanDialog({mode='core',baseCode='',productName='',existingEntries=[],defaultSize='1/8',validSizes=[],candidateSettings=null,onAddBoard,onAddCopies,onEditExisting,onReplaceExisting,onSkip}){
+ document.getElementById('auremRepeatScanModal')?.remove();
+ const modal=document.createElement('div');
+ modal.id='auremRepeatScanModal';
+ modal.className='inv-finder-modal';
+ modal.setAttribute('role','dialog');
+ modal.setAttribute('aria-modal','true');
+ modal.setAttribute('aria-labelledby','repeatScanTitle');
+ const entries=Array.isArray(existingEntries)?existingEntries:[];
+ const sizeOpts=(validSizes.length?validSizes:['1/8','1/4','1/2','1/1']).map(sz=>`<option value="${escape(sz)}"${sz===defaultSize?' selected':''}>${escape(sz)}</option>`).join('');
+ const rowsHtml=entries.map(([k,ch])=>{
+  const copies=Math.max(1,Number(ch?.copies)||1);
+  const tagTxt=mode==='noncore'?(ch?.kind==='dual'?'DUAL':(ch?.kind==='save'?'SAVE':'ONLY')):(ch?.manualFormat||'AUTO');
+  const styleTxt=mode==='core'&&ch?.size==='1/20'?(ch?.style20==='mahir'?' · Mahir':' · Std'):'';
+  return `<div class="repeat-scan-variant"><strong>${escape(ch?.size||'1/8')}</strong><span>× ${copies} ${copies===1?'copy':'copies'}</span><span class="tag">${escape(tagTxt)}${escape(styleTxt)}</span></div>`;
+ }).join('');
+ const replaceOpts=entries.map(([k,ch],idx)=>`<option value="${escape(k)}">#${idx+1} · ${escape(ch?.size||'1/8')} × ${Math.max(1,Number(ch?.copies)||1)}</option>`).join('');
+ modal.innerHTML=`<div class="inv-finder-backdrop" data-repeat-close></div>
+  <section class="card inv-finder-sheet repeat-scan-sheet">
+   <div class="inv-finder-sheet-head"><h2 id="repeatScanTitle">Product Already Added</h2><button type="button" class="action ghost compact-action" data-repeat-skip>Skip</button></div>
+   <div class="repeat-scan-ident"><strong>${escape(productName||baseCode)}</strong><div class="mini">Code: ${escape(baseCode)} · ${entries.length} existing ${entries.length===1?'board':'variants'}</div></div>
+   <div class="repeat-scan-list">${rowsHtml}</div>
+   <div class="input-grid">
+    <label class="field">Board size<select id="repeatScanSize">${sizeOpts}</select></label>
+    <label class="field">Add copies<input id="repeatScanCopies" type="number" min="1" max="300" step="1" value="1"></label>
+   </div>
+   <div class="repeat-scan-actions">
+    <button type="button" id="repeatScanAddBtn" class="action primary">Add Board</button>
+    <button type="button" id="repeatScanEditBtn" class="action ghost">Edit Existing</button>
+    <button type="button" id="repeatScanReplaceToggle" class="action ghost">Replace Existing</button>
+   </div>
+   <div id="repeatScanReplaceBox" class="repeat-scan-replace-box hidden">
+    <label class="field">Replace which board?<select id="repeatScanReplaceKey">${replaceOpts}</select></label>
+    <div class="action-grid"><button type="button" id="repeatScanReplaceConfirm" class="action primary">Confirm Replace</button><button type="button" id="repeatScanReplaceCancel" class="action ghost">Cancel</button></div>
+   </div>
+  </section>`;
+ document.body.appendChild(modal);
+ const close=()=>{modal.remove();};
+ const getMatch=()=>{
+  const sz=modal.querySelector('#repeatScanSize')?.value||defaultSize;
+  const match=findMatchingVariantForSize(entries,sz,candidateSettings,mode);
+  return {sz,match};
+ };
+ const syncAddBtn=()=>{
+  const {sz,match}=getMatch();
+  const btn=modal.querySelector('#repeatScanAddBtn');
+  if(!btn)return;
+  btn.textContent=match?`Add More Copies (${sz})`:`Add Board (${sz})`;
+ };
+ syncAddBtn();
+ modal.querySelector('#repeatScanSize')?.addEventListener('change',syncAddBtn);
+ modal.querySelector('[data-repeat-close]')?.addEventListener('click',()=>{close();onSkip?.();});
+ modal.querySelector('[data-repeat-skip]')?.addEventListener('click',()=>{close();onSkip?.();});
+ modal.querySelector('#repeatScanAddBtn')?.addEventListener('click',()=>{
+  const {sz,match}=getMatch();
+  const cp=Math.max(1,Math.min(300,Math.floor(Number(modal.querySelector('#repeatScanCopies')?.value)||1)));
+  close();
+  if(match)onAddCopies?.(match[0],cp,sz);
+  else onAddBoard?.(sz,cp);
+ });
+ modal.querySelector('#repeatScanEditBtn')?.addEventListener('click',()=>{
+  const {match}=getMatch();
+  const target=match?.[0]||entries[0]?.[0]||baseCode;
+  close();
+  onEditExisting?.(target);
+ });
+ modal.querySelector('#repeatScanReplaceToggle')?.addEventListener('click',()=>{
+  modal.querySelector('#repeatScanReplaceBox')?.classList.toggle('hidden');
+ });
+ modal.querySelector('#repeatScanReplaceCancel')?.addEventListener('click',()=>{
+  modal.querySelector('#repeatScanReplaceBox')?.classList.add('hidden');
+ });
+ modal.querySelector('#repeatScanReplaceConfirm')?.addEventListener('click',()=>{
+  const targetKey=modal.querySelector('#repeatScanReplaceKey')?.value||entries[0]?.[0]||baseCode;
+  const sz=modal.querySelector('#repeatScanSize')?.value||defaultSize;
+  const cp=Math.max(1,Math.min(300,Math.floor(Number(modal.querySelector('#repeatScanCopies')?.value)||1)));
+  close();
+  onReplaceExisting?.(targetKey,sz,cp);
+ });
+}
+window.auremShowRepeatScanDialog=showRepeatScanDialog;
+
 function findScan(raw,fromCamera=false){
  const liveActive=!historyReturnState&&!!window.auremLivePrice?.isLiveActive?.();
  if(!ready()&&!liveActive){selectTab('import');toast('Import your files first.');return}
  if(state.walkStatus==='finished'){toast('Floor walk finished. Reopen scanning by selecting Save Floor Walk.');return}
  const barcode=barcodeText(raw);if(!barcode)return;
- if(fromCamera){cameraLast=barcode;cameraLastAt=Date.now()}
+ if(fromCamera&&shouldIgnoreDuplicateScan(coreLastScanKey,coreLastScanAt,barcode,Date.now(),1200)){
+  $('barcodeInput').value='';return;
+ }
+ if(fromCamera){cameraLast=barcode;cameraLastAt=Date.now();coreLastScanKey=barcode;coreLastScanAt=Date.now();}
  const result=ready()?resolveCode(barcode,state.master,state.overrides):{status:'NO_EXCEL'};
  state.totalScans++;scanCameraNext=result.status==='MATCH'&&fromCamera;
  if(result.status==='MATCH' && isNonCoreProduct(result.product)){
   $('barcodeInput').value='';setMessage('scanResult','WRONG SECTION — NON-CORE PRODUCT. Scan in NON-CORE: '+result.product.name,'error');renderScan();return;
  }
  if(result.status==='MATCH'){
-  const existed=!!state.selected[result.code];if(existed)state.duplicates++;else state.selected[result.code]=initialChoice(result.code);
-  editorCode=result.code;editorDirty=false;
   if(fromCamera){stopCamera();window.auremPlayScanSuccessSound?.();}
-  setMessage('scanResult',`${existed?'ALREADY ON LIST':'PRODUCT FOUND'} — ${state.selected[result.code].name} • ${result.code}`,'good');
+  const existingGroup=findGroupVariants(state.selected,result.code,baseKeyOf);
+  if(existingGroup.length>0){
+   state.duplicates++;
+   const baseChoice=initialChoice(result.code);
+   const prodName=state.selected[existingGroup[0][0]]?.name||result.product.name||result.code;
+   $('barcodeInput').value='';
+   setMessage('scanResult',`ALREADY ON LIST — ${prodName} • Choose an action`,'warn');
+   showRepeatScanDialog({
+    mode:'core',
+    baseCode:result.code,
+    productName:prodName,
+    existingEntries:existingGroup,
+    defaultSize:baseChoice.size||'1/8',
+    validSizes:CORE_ALL_SIZES,
+    candidateSettings:baseChoice,
+    onAddBoard:(sz,cp)=>{
+     const vk=newCoreVariantKey(result.code);
+     state.selected[vk]={...baseChoice,baseCode:result.code,isVariant:true,size:sz,copies:cp};
+     setLastCoreSize(sz);editorCode=vk;editorDirty=false;
+     save().catch(e=>toast('Autosave failed: '+e.message));renderScan();renderBoards();
+     setMessage('scanResult',`Added ${sz} × ${cp} — ${prodName}`,'good');
+     $('scanEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
+    },
+    onAddCopies:(targetKey,cp)=>{
+     const cur=state.selected[targetKey];if(!cur)return;
+     cur.copies=Math.min(300,(Number(cur.copies)||1)+cp);
+     editorCode=targetKey;editorDirty=false;
+     save().catch(e=>toast('Autosave failed: '+e.message));renderScan();renderBoards();
+     setMessage('scanResult',`Updated copies to ${cur.copies} (${cur.size}) — ${prodName}`,'good');
+    },
+    onEditExisting:targetKey=>{
+     editorCode=targetKey;editorDirty=false;renderScan();
+     requestCoreLiveLookup(result.code,barcode);
+     $('scanEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
+    },
+    onReplaceExisting:(targetKey,sz,cp)=>{
+     const cur=state.selected[targetKey];if(!cur)return;
+     state.selected[targetKey]={...baseChoice,baseCode:result.code,isVariant:!!cur.isVariant,size:sz,copies:cp};
+     setLastCoreSize(sz);editorCode=targetKey;editorDirty=false;
+     save().catch(e=>toast('Autosave failed: '+e.message));renderScan();renderBoards();
+     setMessage('scanResult',`Replaced with ${sz} × ${cp} — ${prodName}`,'good');
+     $('scanEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
+    },
+    onSkip:()=>{setMessage('scanResult',`Skipped repeat scan — ${prodName}`,'');renderScan();}
+   });
+   return;
+  }
+  state.selected[result.code]=initialChoice(result.code);
+  editorCode=result.code;editorDirty=false;
+  setMessage('scanResult',`PRODUCT FOUND — ${state.selected[result.code].name} • ${result.code}`,'good');
  }else if(liveActive){
   $('barcodeInput').value='';save().catch(e=>toast('Autosave failed: '+e.message));renderScan();requestCoreLiveLookupByBarcode(barcode,fromCamera);return;
  }else{
@@ -1420,8 +1553,8 @@ async function addAllFocus(){
 }
 
 function renderCoreBoardMatches(){/* Consolidated into #coreBoardSearch */}
-function openBoardQuickEdit(code){const c=state.selected[code];if(!c)return;if(!isCoreManualCode(code,c)&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');quickEditCode=code;$('quickEditTitle').textContent='Quick edit · '+(isCoreManualCode(code,c)?'MANUAL CORE':baseKeyOf(code,c));$('quickName').value=c.name;if($('quickManualFormat'))$('quickManualFormat').value=normalizeManualCoreFormat(c.manualFormat||'');$('quickSize').value=c.size;$('quickCopies').value=c.copies;$('quickQty').value=c.qty||'';$('quickUnit').value=['KG','G','LTR','ML','NOS'].includes(c.unit)?c.unit:'';$('boardQuickEdit')?.classList.remove('hidden');$('quickBoardForm')?.classList.remove('hidden');$('boardQuickEdit')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
-async function saveBoardQuickEdit(){const code=quickEditCode;if(!code||!state.selected[code])return;const c=state.selected[code],baseCode=baseKeyOf(code,c),manual=isCoreManualCode(code,c);if(!manual&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');const name=$('quickName').value.trim().replace(/\s+/g,' ').toUpperCase(),qty=$('quickQty').value.trim(),unit=$('quickUnit').value,size=$('quickSize').value,copies=Number($('quickCopies').value),manualFormat=normalizeManualCoreFormat($('quickManualFormat')?.value ?? c.manualFormat ?? '');if(!name)return toast('Board name cannot be empty.');if(qty&&(!/^\d+(?:\.\d+)?$/.test(qty)||Number(qty)<=0))return toast('Enter a positive total quantity.');if(!['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].includes(size))return toast('Select a valid board size.');if(!Number.isInteger(copies)||copies<1||copies>300)return toast('Copies must be a whole number between 1 and 300.');const choice={...c,name,qty,unit,size,copies,manualFormat},product={...selectedProduct(code),name};const fmt=boardFormat(product,new Set(state.permanent),new Set(state.focus),manualFormat);if(fmt.error)return toast(fmt.detail||'Check board pricing and type.');const rendered=boardSvg(product,fmt,choice);if(rendered?.overflow)return toast('Name does not fit the original board. Shorten the name; nothing changed.');state.selected[code]=choice;setLastCoreSize(size);if(!manual&&state.master?.products?.[baseCode]){if(name!==state.master.products[baseCode].name)state.nameOverrides[baseCode]=name;else delete state.nameOverrides[baseCode];}try{if(!historyReturnState&&!manual&&!choice.isVariant&&/^\d{9}$/.test(baseCode))await saveVerified(baseCode,{name,qty,unit,size,coreSize:size,kind:'core'});if(!historyReturnState)await save();quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');renderScan();renderBoards();if(rendered){showMiniPreview({kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,variants:[{kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,svg:rendered.svg}],svg:rendered.svg,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}toast(historyReturnState?'Board updated in saved walk view. Tap Save Changes to keep.':'Board saved.')}catch(e){toast('Save failed: '+e.message)}}
+function openBoardQuickEdit(code){const c=state.selected[code];if(!c)return;if(!isCoreManualCode(code,c)&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');quickEditCode=code;$('quickEditTitle').textContent='Quick edit · '+(isCoreManualCode(code,c)?'MANUAL CORE':baseKeyOf(code,c))+(c.isVariant?` (${c.size})`:'');$('quickName').value=c.name;if($('quickManualFormat'))$('quickManualFormat').value=normalizeManualCoreFormat(c.manualFormat||'');$('quickSize').value=c.size;$('quickCopies').value=c.copies;$('quickQty').value=c.qty||'';$('quickUnit').value=['KG','G','LTR','ML','NOS'].includes(c.unit)?c.unit:'';if($('quickMrp'))$('quickMrp').value=c.mrpOverride??'';if($('quickSp'))$('quickSp').value=c.spOverride??'';if($('quickStyle20'))$('quickStyle20').value=c.style20==='standard'?'standard':'mahir';$('quickStyle20Wrap')?.classList.toggle('hidden',c.size!=='1/20');$('boardQuickEdit')?.classList.remove('hidden');$('quickBoardForm')?.classList.remove('hidden');$('boardQuickEdit')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
+async function saveBoardQuickEdit(){const code=quickEditCode;if(!code||!state.selected[code])return;const c=state.selected[code],baseCode=baseKeyOf(code,c),manual=isCoreManualCode(code,c);if(!manual&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');const name=$('quickName').value.trim().replace(/\s+/g,' ').toUpperCase(),qty=$('quickQty').value.trim(),unit=$('quickUnit').value,size=$('quickSize').value,copies=Number($('quickCopies').value),manualFormat=normalizeManualCoreFormat($('quickManualFormat')?.value ?? c.manualFormat ?? ''),mrpOverride=$('quickMrp')?$('quickMrp').value.trim():(c.mrpOverride??''),spOverride=$('quickSp')?$('quickSp').value.trim():(c.spOverride??''),style20=$('quickStyle20')?$('quickStyle20').value:(c.style20||'mahir');if(!name)return toast('Board name cannot be empty.');if(qty&&(!/^\d+(?:\.\d+)?$/.test(qty)||Number(qty)<=0))return toast('Enter a positive total quantity.');if(!['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].includes(size))return toast('Select a valid board size.');if(!Number.isInteger(copies)||copies<1||copies>300)return toast('Copies must be a whole number between 1 and 300.');if(mrpOverride&&parseMoneyCents(mrpOverride)===null)return toast('Enter a valid MRP override.');if(spOverride&&(parseMoneyCents(spOverride)===null||parseMoneyCents(spOverride)<=0))return toast('Enter a valid Selling Price override.');const choice={...c,name,qty,unit,size,copies,manualFormat,mrpOverride,spOverride,style20},baseProd=selectedProduct(code),product={...baseProd,name,mrp:mrpOverride||baseProd.mrp,retail:spOverride||baseProd.retail};const fmt=boardFormat(product,new Set(state.permanent),new Set(state.focus),manualFormat);if(fmt.error)return toast(fmt.detail||'Check board pricing and type.');const rendered=boardSvg(product,fmt,choice);if(rendered?.overflow)return toast('Name does not fit the original board. Shorten the name; nothing changed.');state.selected[code]=choice;setLastCoreSize(size);if(!manual&&state.master?.products?.[baseCode]){if(name!==state.master.products[baseCode].name)state.nameOverrides[baseCode]=name;else delete state.nameOverrides[baseCode];}try{if(!historyReturnState&&!manual&&!choice.isVariant&&/^\d{9}$/.test(baseCode))await saveVerified(baseCode,{name,qty,unit,size,coreSize:size,kind:'core'});if(!historyReturnState)await save();quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');renderScan();renderBoards();if(rendered){showMiniPreview({kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,variants:[{kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,svg:rendered.svg}],svg:rendered.svg,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}toast(historyReturnState?'Board updated in saved walk view. Tap Save Changes to keep.':'Board saved.')}catch(e){toast('Save failed: '+e.message)}}
 function printHistoryJob(pages){
 
  const ids=new Set();for(const page of pages)for(const it of page.items)ids.add(it.product.code);
@@ -1528,7 +1661,7 @@ function renderBoards(){
 
  try{
 
-  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No completed boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No completed products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
+  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No completed boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No completed products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true,interactive:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
 
   $('previewProduct').textContent=`${page.paper} paper · ${page.mode==='saver'?'Page Saver':page.size+' Standard'} · ${page.items.length} boards on this sheet`;
 
@@ -2103,7 +2236,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('boardList').addEventListener('click',e=>{const tog=e.target.closest('[data-btoggle]');if(tog){const code=tog.dataset.btoggle;if(expandedCoreBoardCodes.has(code))expandedCoreBoardCodes.delete(code);else expandedCoreBoardCodes.add(code);renderBoards();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),srcP=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent,srcF=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus,fmt=boardFormat(prod,new Set(srcP||[]),new Set(srcF||[]),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const del=e.target.closest('[data-delete]');if(del){const code=del.dataset.delete,name=state.selected[code]?.name||state.master?.products?.[code]?.name||code;const promptMsg=historyReturnState?`Remove this board from this saved walk view?\n\n${name}`:`Remove this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(quickEditCode===code)quickEditCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const q=e.target.closest('[data-quick]');if(q)return openBoardQuickEdit(q.dataset.quick);const b=e.target.closest('[data-jump]');if(!b)return;editorCode=b.dataset.jump;selectTab('scan');$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
  $('boardList').addEventListener('change',e=>{const chk=e.target.closest('[data-cboard-check],[data-chist-check]');if(chk){const code=chk.dataset.cboardCheck||chk.dataset.chistCheck;const selSet=activeCoreSelectionSet();if(chk.checked)selSet.add(code);else selSet.delete(code);previewPage=0;renderBoards();return;}const cp=e.target.closest('[data-cboard-copies],[data-chist-copies]');if(cp){const code=cp.dataset.cboardCopies||cp.dataset.chistCopies,n=Number(cp.value);if(state.selected[code]&&Number.isInteger(n)&&n>=1&&n<=300){state.selected[code].copies=n;previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards();}else if(state.selected[code]){cp.value=String(state.selected[code].copies||1);toast('Copies must be 1 to 300');}}});
 
- $('addAllFocus').addEventListener('click',addAllFocus);$('saveQuickEdit').addEventListener('click',saveBoardQuickEdit);$('cancelQuickEdit').addEventListener('click',()=>{quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');maybeAutoPresentUpdateModal();});$('historyList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reuse-history]');if(b)return reusePrintJob(b.dataset.reuseHistory);const one=e.target.closest('[data-reuse-one]');if(one){const picker=[...$('historyList').querySelectorAll('[data-history-product]')].find(x=>x.dataset.historyProduct===one.dataset.reuseOne);if(picker?.value)reusePrintJob(one.dataset.reuseOne,picker.value)}});
+ $('addAllFocus').addEventListener('click',addAllFocus);$('saveQuickEdit').addEventListener('click',saveBoardQuickEdit);$('cancelQuickEdit').addEventListener('click',()=>{quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');maybeAutoPresentUpdateModal();});$('quickSize')?.addEventListener('change',e=>{$('quickStyle20Wrap')?.classList.toggle('hidden',e.target.value!=='1/20');});$('boardPreview')?.addEventListener('click',e=>{const hit=e.target.closest('[data-preview-edit-key]');if(!hit)return;const key=hit.getAttribute('data-preview-edit-key');if(key&&state.selected[key])openBoardQuickEdit(key);});$('historyList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reuse-history]');if(b)return reusePrintJob(b.dataset.reuseHistory);const one=e.target.closest('[data-reuse-one]');if(one){const picker=[...$('historyList').querySelectorAll('[data-history-product]')].find(x=>x.dataset.historyProduct===one.dataset.reuseOne);if(picker?.value)reusePrintJob(one.dataset.reuseOne,picker.value)}});
 
  $('saveWalk').addEventListener('click',saveWalk);$('finishWalk').addEventListener('click',finishWalk);$('clearCoreWalk').addEventListener('click',clearCoreWalk);$('startCoreWalk').addEventListener('click',startCoreWalk);
 
@@ -2169,7 +2302,7 @@ window.auremAddBulkCoreBoards=async(entries,{mode='merge'}={})=>{
  return{added,updated};
 };
 
-mountNonCore({getContext:()=>state,coreSelectTab:selectTab,coreToast:toast});mountInventory({getContext:()=>state});mountOfferManager({getContext:()=>state,toast});mountVkf9Manager({getContext:()=>state,getOperator:()=>currentAuth?.signedIn?(currentAuth.displayName||currentAuth.email||''):'',toast});mountMigration();refreshShareReportsUi().catch(()=>{});mountBulkExcel({getContext:()=>state,toast,setAppMode,selectTab,addBulkCoreBoards:window.auremAddBulkCoreBoards,addBulkNonCoreBoards:window.auremAddBulkNonCoreBoards});window.addEventListener('aurem-verified-updated',renderProductMemoryStatus);window.addEventListener('aurem-data-cleared',e=>{const groups=e.detail.selected||[];if(groups.includes('core')){state.selected={};state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;editorCode=null;quickEditCode=null;}if(groups.includes('history'))state.printHistory=[];window.auremOfferManagerRefresh?.();render();});
+mountNonCore({getContext:()=>state,coreSelectTab:selectTab,coreToast:toast});mountInventory({getContext:()=>state});mountOfferManager({getContext:()=>state,toast});mountVkf9Manager({getContext:()=>state,getOperator:()=>currentAuth?.signedIn?(currentAuth.displayName||currentAuth.email||''):'',toast});window.auremOpenReminderTarget=(mod,refId)=>{if(mod==='vkf9'){setAppMode('vkf9');window.auremSetVkf9View?.('history');}else{setAppMode('offers');window.auremSetOfferSubTab?.('summary');}};mountMigration();refreshShareReportsUi().catch(()=>{});mountBulkExcel({getContext:()=>state,toast,setAppMode,selectTab,addBulkCoreBoards:window.auremAddBulkCoreBoards,addBulkNonCoreBoards:window.auremAddBulkNonCoreBoards});window.addEventListener('aurem-verified-updated',renderProductMemoryStatus);window.addEventListener('aurem-data-cleared',e=>{const groups=e.detail.selected||[];if(groups.includes('core')){state.selected={};state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;editorCode=null;quickEditCode=null;}if(groups.includes('history'))state.printHistory=[];window.auremOfferManagerRefresh?.();render();});
 
  $('themeIcon').textContent=state.theme==='light'?'☾':'☼';$('themeText').textContent=state.theme==='light'?'Dark':'Light';render();if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{})}
 

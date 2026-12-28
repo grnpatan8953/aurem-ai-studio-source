@@ -1830,4 +1830,29 @@ class AUREMAndroidBridge(private val activity: Activity) {
     fun saveTutorialStateJson(json: String): Boolean {
         return (activity as? MainActivity)?.saveTutorialStateJson(json) ?: false
     }
+
+    @JavascriptInterface
+    fun scheduleReminder(payloadJson: String): String {
+        return AuremReminderManager.schedule(activity.applicationContext, payloadJson)
+    }
+
+    @JavascriptInterface
+    fun cancelReminder(id: String): String {
+        return AuremReminderManager.cancel(activity.applicationContext, id)
+    }
+
+    @JavascriptInterface
+    fun listReminders(): String {
+        return AuremReminderManager.listJson(activity.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun getNotificationPermissionStatus(): String {
+        return AuremReminderManager.getPermissionStatusJson(activity.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun requestNotificationPermission() {
+        runOnMainActivity { it.requestPostNotificationsPermission() }
+    }
 }

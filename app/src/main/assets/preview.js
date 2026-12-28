@@ -293,14 +293,16 @@ export function computePageBoardPlacements(page,safeInsetMm=SAFE_PAGE_INSET_MM){
   return {x,y,w:bw,h:bh};
  });
 }
-export function a4Svg(page,{watermark=false,showSafeGuide=false}={}){
+export function a4Svg(page,{watermark=false,showSafeGuide=false,interactive=false}={}){
  const {w:W,h:H}=sheetDimensionsMm(!!page.portrait);
  const rects=computePageBoardPlacements(page);
  let art=`<rect width="${W}" height="${H}" fill="white"/>`;
  (page.items||[]).forEach((item,i)=>{
   const b=boardSvg(item.product,item.format,item.choice,{watermark});
   const r=rects[i]||{x:0,y:0,w:W,h:H};
-  art+=b.svg.replace(/^<svg[^>]+>/,`<svg x="${r.x.toFixed(4)}" y="${r.y.toFixed(4)}" width="${r.w.toFixed(4)}" height="${r.h.toFixed(4)}" viewBox="0 0 ${b.width} ${b.height}" preserveAspectRatio="none">`);
+  const key=String(item.product?.code??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+  const editAttr=interactive&&key?` data-preview-edit-key="${key}" style="cursor:pointer"`:'';
+  art+=b.svg.replace(/^<svg[^>]+>/,`<svg x="${r.x.toFixed(4)}" y="${r.y.toFixed(4)}" width="${r.w.toFixed(4)}" height="${r.h.toFixed(4)}" viewBox="0 0 ${b.width} ${b.height}" preserveAspectRatio="none"${editAttr}>`);
  });
  if(showSafeGuide)art+=safeAreaGuideSvg(W,H);
  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}" aria-label="A4 printable layout">${art}</svg>`;

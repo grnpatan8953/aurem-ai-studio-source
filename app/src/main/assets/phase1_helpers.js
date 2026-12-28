@@ -156,11 +156,12 @@ export function findStockProductsByFilters(master, filters = {}, looseMaster = [
   const rawMrp = String(filters.mrp ?? '').trim();
   const rawSp = String(filters.sp ?? '').trim();
   const rawName = String(filters.name ?? '').trim().toLowerCase();
-  const matchMode = filters.matchMode === 'startsWith' ? 'startsWith' : 'contains';
+  const matchMode = ['startsWith', 'exact'].includes(filters.matchMode) ? filters.matchMode : 'contains';
+  const rawUom = String(filters.uom ?? '').trim().toLowerCase();
   const rawMachine = String(filters.machineCode ?? '').trim();
   const rawCode = String(filters.bansalCode ?? '').trim().replace(/\s+/g, '');
 
-  const hasCriteria = !!(rawMrp || rawSp || rawName || rawMachine || rawCode);
+  const hasCriteria = !!(rawMrp || rawSp || rawName || rawUom || rawMachine || rawCode);
   if (!hasCriteria) {
     return { matches: [], totalCount: 0, hasCriteria: false };
   }
@@ -214,10 +215,20 @@ export function findStockProductsByFilters(master, filters = {}, looseMaster = [
     if (rawName) {
       const hayDisplay = String(displayName || '').trim().toLowerCase();
       const hayStock = String(p.name || '').trim().toLowerCase();
-      const matchedName = matchMode === 'startsWith'
-        ? (hayDisplay.startsWith(rawName) || hayStock.startsWith(rawName))
-        : (hayDisplay.includes(rawName) || hayStock.includes(rawName));
+      const matchedName = matchMode === 'exact'
+        ? (hayDisplay === rawName || hayStock === rawName)
+        : matchMode === 'startsWith'
+          ? (hayDisplay.startsWith(rawName) || hayStock.startsWith(rawName))
+          : (hayDisplay.includes(rawName) || hayStock.includes(rawName));
       if (!matchedName) continue;
+    }
+
+    if (rawUom) {
+      const hayUom = [p.stockUnit, p.unit, p.uom, p.pack, p.packSize, displayName, p.name]
+        .filter(Boolean).join(' ').toLowerCase();
+      const compactUom = hayUom.replace(/\s+/g, '');
+      const needleCompact = rawUom.replace(/\s+/g, '');
+      if (!hayUom.includes(rawUom) && !compactUom.includes(needleCompact)) continue;
     }
 
     const mappedMachine = looseByBansal.get(codeStr) || String(p.machineCode || p.machine || '').trim();

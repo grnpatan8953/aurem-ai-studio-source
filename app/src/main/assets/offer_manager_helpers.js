@@ -7,6 +7,8 @@
  * and backup merge compatibility.
  * ============================================================================ */
 
+import { parseMoneyCents, money, resolveCode } from './core.js';
+
 export const OFFER_STORAGE_KEYS = {
   campaigns: 'auremOfferCampaignsV1',
   tasks: 'auremOfferTasksV1',
@@ -125,27 +127,33 @@ export function getMonthDateRange(yearMonth) {
   };
 }
 
-export function validateCampaignDates(startDate, endDate) {
+export function validateCampaignDates(startDate, endDate, { optional = false } = {}) {
   const s = String(startDate || '').trim();
   const e = String(endDate || '').trim();
-  if (!s || !e) {
+  if (!s && !e) {
+    if (optional) {
+      return { ok: true, startDate: '', endDate: '', expiryActionDate: '', inclusiveDays: 0 };
+    }
     return { ok: false, error: 'Please select and confirm both Start Date and End Date.' };
   }
-  if (!isValidIsoDate(s)) {
+  if (s && !isValidIsoDate(s)) {
     return { ok: false, error: 'Start Date is invalid. Use YYYY-MM-DD.' };
   }
-  if (!isValidIsoDate(e)) {
+  if (e && !isValidIsoDate(e)) {
     return { ok: false, error: 'End Date is invalid. Use YYYY-MM-DD.' };
   }
-  if (e < s) {
+  if (!optional && (!s || !e)) {
+    return { ok: false, error: 'Please select and confirm both Start Date and End Date.' };
+  }
+  if (s && e && e < s) {
     return { ok: false, error: 'End Date cannot be earlier than Start Date.' };
   }
   return {
     ok: true,
     startDate: s,
     endDate: e,
-    expiryActionDate: addDaysIso(e, 1),
-    inclusiveDays: diffDaysIso(s, e) + 1
+    expiryActionDate: e ? addDaysIso(e, 1) : '',
+    inclusiveDays: (s && e) ? diffDaysIso(s, e) + 1 : 0
   };
 }
 
@@ -601,12 +609,17 @@ export function buildCampaignAndTasks({
   type = 'festival',
   startDate = '',
   endDate = '',
+  optionalDates = false,
+  reminderEnabled = false,
+  reminderDate = '',
+  reminderTime = '21:00',
+  reminderId = '',
   sourceFile = '',
   sheets = [],
   items = [],
   nowIso = new Date().toISOString()
 }) {
-  const dateCheck = validateCampaignDates(startDate, endDate);
+  const dateCheck = validateCampaignDates(startDate, endDate, { optional: optionalDates });
   if (!dateCheck.ok) throw Error(dateCheck.error);
 
   const trimmedName = String(name || '').trim();
@@ -617,7 +630,7 @@ export function buildCampaignAndTasks({
 
   const isUpdate = mode === 'update' && existingCampaign && existingCampaign.id;
   const finalId = isUpdate ? existingCampaign.id : (campaignId || generateOfferId('camp'));
-  const expiryDueDate = addDaysIso(dateCheck.endDate, 1);
+  const expiryDueDate = dateCheck.endDate ? addDaysIso(dateCheck.endDate, 1) : '';
 
   const prevRevisions = isUpdate && Array.isArray(existingCampaign.revisions)
     ? [...existingCampaign.revisions]
@@ -662,6 +675,10 @@ export function buildCampaignAndTasks({
     sheets: Array.isArray(sheets) ? [...sheets] : [],
     items: campaignItems,
     itemCount: campaignItems.length,
+    reminderEnabled: !!reminderEnabled,
+    reminderDate: reminderEnabled ? String(reminderDate || '') : '',
+    reminderTime: reminderEnabled ? String(reminderTime || '21:00') : '',
+    reminderId: reminderEnabled ? String(reminderId || `offer:${finalId}`) : '',
     importedAt: isUpdate ? (existingCampaign.importedAt || nowIso) : nowIso,
     updatedAt: nowIso,
     revisionCount: prevRevisions.length + 1,
@@ -679,8 +696,9 @@ export function buildCampaignAndTasks({
   }
 
   const nextTasks = [];
+  const actionsToBuild = expiryDueDate ? ['start', 'expiry'] : ['start'];
   for (const item of campaignItems) {
-    for (const action of ['start', 'expiry']) {
+    for (const action of actionsToBuild) {
       const dueDate = action === 'start' ? dateCheck.startDate : expiryDueDate;
       const prev = prevTaskMap.get(`${item.itemKey}::${action}`);
       const status = prev?.status === 'completed' ? 'completed' : 'pending';
@@ -975,3 +993,308 @@ export function mergeOfferImportHistory(existingList = [], incomingList = []) {
     String(b.importedAt || '').localeCompare(String(a.importedAt || ''))
   );
 }
+
+/* ----------------------------------------------------------------------------
+ * Consolidated Productivity Update Helpers:
+ * - Reuse CORE/NON-CORE FOCUS imports without forcing re-import
+ * - Compare Only engine using exact integer-paise math
+ * - Multi-format OCR & legacy .xls text fallback parser
+ * - Compact status grouping ('to_start' | 'running' | 'to_close' | 'all')
+ * ---------------------------------------------------------------------------- */
+
+export function extractFocusItemsFromContext(context = {}) {
+  const master = context?.master;
+  const products = master?.products || {};
+  const makeList = (codes, groupName) => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(codes) ? codes : []) {
+      const code = cleanProductCode(raw);
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      const p = products[code];
+      out.push({
+        itemKey: makeItemKey({ code, name: p?.name || code }),
+        code,
+        name: cleanOptionalText(p?.name || code),
+        category: groupName,
+        mrp: cleanOptionalPrice(p?.mrp),
+        retail: cleanOptionalPrice(p?.retail),
+        offer: groupName,
+        sheetName: groupName
+      });
+    }
+    return out;
+  };
+  return {
+    core: makeList(context?.focus, 'CORE FOCUS'),
+    noncore: makeList(context?.nonCoreFocus, 'NON-CORE FOCUS')
+  };
+}
+
+export function compareOfferItems(items = [], context = {}, { liveSnapshots = null } = {}) {
+  const master = context?.master || null;
+  const products = master?.products || {};
+  const overrides = context?.overrides || {};
+  const snapshotAt = context?.importedAt || '';
+  const nameIndex = new Map();
+  for (const [code, p] of Object.entries(products)) {
+    const nm = cleanOptionalText(p?.name).toUpperCase();
+    if (!nm) continue;
+    if (!nameIndex.has(nm)) nameIndex.set(nm, []);
+    nameIndex.get(nm).push(code);
+  }
+
+  const results = [];
+  const counts = { matched: 0, need_update: 0, not_found: 0, needs_review: 0 };
+
+  for (const item of Array.isArray(items) ? items : []) {
+    const code = cleanProductCode(item?.code || item?.barcode || '');
+    const rawName = cleanOptionalText(item?.name || '').toUpperCase();
+    const offerCents = parseMoneyCents(item?.retail ?? item?.offerSp ?? '');
+    let matchedCode = '';
+    let matchReason = '';
+
+    if (item?.needsReview) {
+      counts.needs_review++;
+      results.push({
+        item,
+        status: 'needs_review',
+        statusLabel: 'Needs Review',
+        matchedCode: '',
+        source: 'snapshot',
+        snapshotAt,
+        currentSp: '',
+        offerSp: item?.retail || '',
+        detail: item?.reviewReason || 'Unclear extracted line — verify manually.'
+      });
+      continue;
+    }
+
+    if (code && products[code]) {
+      matchedCode = code;
+      matchReason = 'code';
+    } else if (code && master) {
+      const resolved = resolveCode(code, master, overrides);
+      if (resolved.status === 'MATCH' && resolved.code && products[resolved.code]) {
+        matchedCode = resolved.code;
+        matchReason = 'barcode';
+      } else if (resolved.status === 'AMBIGUOUS') {
+        counts.needs_review++;
+        results.push({
+          item,
+          status: 'needs_review',
+          statusLabel: 'Needs Review',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          currentSp: '',
+          offerSp: item?.retail || '',
+          detail: 'Multiple products match this barcode.'
+        });
+        continue;
+      }
+    }
+
+    if (!matchedCode && rawName) {
+      const nameHits = nameIndex.get(rawName) || [];
+      if (nameHits.length === 1) {
+        matchedCode = nameHits[0];
+        matchReason = 'exact_name';
+      } else if (nameHits.length > 1) {
+        counts.needs_review++;
+        results.push({
+          item,
+          status: 'needs_review',
+          statusLabel: 'Needs Review',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          currentSp: '',
+          offerSp: item?.retail || '',
+          detail: `Ambiguous name (${nameHits.length} products share this name).`
+        });
+        continue;
+      }
+    }
+
+    if (!matchedCode) {
+      counts.not_found++;
+      results.push({
+        item,
+        status: 'not_found',
+        statusLabel: 'Not Found',
+        matchedCode: '',
+        source: 'snapshot',
+        snapshotAt,
+        currentSp: '',
+        offerSp: item?.retail || '',
+        detail: 'Not found in current REG-STAT snapshot.'
+      });
+      continue;
+    }
+
+    const live = liveSnapshots && matchedCode && liveSnapshots[matchedCode]?.verified
+      ? liveSnapshots[matchedCode]
+      : null;
+    const prod = products[matchedCode];
+    const currentRaw = live ? (live.effectiveSellingPrice || live.sellingPrice) : prod?.retail;
+    const currentCents = parseMoneyCents(currentRaw);
+    const source = live ? 'live' : 'snapshot';
+    const currentFormatted = currentCents !== null ? money(currentCents) : '';
+    const offerFormatted = offerCents !== null ? money(offerCents) : '';
+
+    if (offerCents === null || offerCents <= 0 || currentCents === null) {
+      counts.needs_review++;
+      results.push({
+        item,
+        status: 'needs_review',
+        statusLabel: 'Needs Review',
+        matchedCode,
+        matchReason,
+        source,
+        snapshotAt: live ? (live.checkedAtIso || '') : snapshotAt,
+        currentSp: currentFormatted,
+        offerSp: offerFormatted,
+        detail: offerCents === null ? 'No numeric offer SP found.' : 'Current SP unavailable in snapshot.'
+      });
+      continue;
+    }
+
+    if (offerCents === currentCents) {
+      counts.matched++;
+      results.push({
+        item,
+        status: 'matched',
+        statusLabel: 'Price Matched / Running',
+        matchedCode,
+        matchReason,
+        source,
+        snapshotAt: live ? (live.checkedAtIso || '') : snapshotAt,
+        currentSp: currentFormatted,
+        offerSp: offerFormatted,
+        detail: `₹${currentFormatted} matched (${source === 'live' ? 'R-SOFT LIVE' : 'Snapshot'})`
+      });
+    } else {
+      counts.need_update++;
+      results.push({
+        item,
+        status: 'need_update',
+        statusLabel: 'Need Update',
+        matchedCode,
+        matchReason,
+        source,
+        snapshotAt: live ? (live.checkedAtIso || '') : snapshotAt,
+        currentSp: currentFormatted,
+        offerSp: offerFormatted,
+        detail: `Current ₹${currentFormatted} → Offer ₹${offerFormatted}`
+      });
+    }
+  }
+
+  return { results, counts, total: results.length, snapshotAt };
+}
+
+export function parseOfferOcrText(rawText = '') {
+  const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const items = [];
+  const dateMatch = rawText.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](20\d{2})\b/);
+  let detectedDate = '';
+  if (dateMatch) {
+    const d = pad2(dateMatch[1]);
+    const m = pad2(dateMatch[2]);
+    const y = dateMatch[3];
+    if (isValidIsoDate(`${y}-${m}-${d}`)) detectedDate = `${y}-${m}-${d}`;
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length < 3) continue;
+    // Skip pure header/banner lines
+    if (/^(?:SR\.?\s*NO|ITEM\s+NAME|PRODUCT|MRP|OFFER|TOTAL|PAGE|DATE)\b/i.test(line) && !/\d{6,}/.test(line)) continue;
+
+    const codeMatch = line.match(/\b(\d{8,14})\b/);
+    const priceMatches = [...line.matchAll(/(?:₹|RS\.?\s*)?(\d+(?:\.\d{1,2})?)/gi)]
+      .map(m => m[1])
+      .filter(p => p.length <= 6 && !/^\d{8,}$/.test(p) && Number(p) > 0 && Number(p) < 100000);
+
+    const code = codeMatch ? cleanProductCode(codeMatch[1]) : '';
+    const cleanedName = line
+      .replace(/\b\d{8,14}\b/g, ' ')
+      .replace(/(?:₹|RS\.?)\s*\d+(?:\.\d{1,2})?/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!code && (!cleanedName || priceMatches.length === 0)) continue;
+
+    let mrp = '';
+    let retail = '';
+    if (priceMatches.length >= 2) {
+      const a = Number(priceMatches[priceMatches.length - 2]);
+      const b = Number(priceMatches[priceMatches.length - 1]);
+      mrp = String(Math.max(a, b));
+      retail = String(Math.min(a, b));
+    } else if (priceMatches.length === 1) {
+      retail = priceMatches[0];
+    }
+
+    const needsReview = !code || !retail || cleanedName.length < 2;
+    const reviewReason = !code
+      ? 'No code/barcode detected in OCR line.'
+      : !retail
+        ? 'No clear offer price detected.'
+        : (cleanedName.length < 2 ? 'Unclear product name.' : '');
+
+    items.push({
+      itemKey: makeItemKey({ code, name: cleanedName || code || `OCR_${i + 1}` }),
+      code,
+      name: cleanedName || code || `Item ${i + 1}`,
+      category: 'OCR IMPORT',
+      mrp,
+      retail,
+      offer: retail ? `Offer ₹${retail}` : '',
+      sheetName: 'OCR Capture',
+      rowNumber: i + 1,
+      needsReview,
+      reviewReason
+    });
+  }
+
+  return { items, detectedDate, lineCount: lines.length };
+}
+
+export function classifyCompactOfferGroup(task, campaign, todayIso = getLocalTodayIso()) {
+  if (!task) return 'all';
+  if (task.action === 'expiry') {
+    if (task.status === 'completed') return 'running';
+    if (!task.dueDate || task.dueDate <= todayIso) return 'to_close';
+    return 'running';
+  }
+  if (task.status === 'completed') {
+    if (campaign?.endDate && campaign.endDate < todayIso) return 'to_close';
+    return 'running';
+  }
+  return 'to_start';
+}
+
+export function isLegacyBinaryXls(bytes) {
+  if (!bytes || bytes.length < 8) return false;
+  // OLE2 compound binary magic: D0 CF 11 E0 A1 B1 1A E1
+  return bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0;
+}
+
+export function parseHtmlTableRows(htmlText = '') {
+  const rows = [];
+  const trMatches = String(htmlText || '').match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  for (const tr of trMatches) {
+    const cells = [];
+    const tdMatches = tr.match(/<(?:td|th)[^>]*>([\s\S]*?)<\/(?:td|th)>/gi) || [];
+    for (const td of tdMatches) {
+      const stripped = td.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/\s+/g, ' ').trim();
+      cells.push(stripped);
+    }
+    if (cells.some(c => c !== '')) rows.push(cells);
+  }
+  return rows;
+}
+

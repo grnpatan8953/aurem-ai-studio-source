@@ -86,6 +86,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var lastApprovedRecheckAtMs = 0L
     @Volatile private var lastStartupCheckAtMs = 0L
     @Volatile private var lastFcmTokenSyncAttemptAtMs = 0L
+    @Volatile private var pendingReminderModule: String? = null
+    @Volatile private var pendingReminderRefId: String? = null
     private val silentRefreshMutex = Mutex()
     private val ownerCheckHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var connectivityManager: ConnectivityManager? = null
@@ -188,6 +190,57 @@ class MainActivity : AppCompatActivity() {
             pendingPermissionRequest?.deny()
         }
         pendingPermissionRequest = null
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val statusJson = AuremReminderManager.getPermissionStatusJson(applicationContext)
+        runOnUiThread {
+            if (::webView.isInitialized && isWebPageFinished) {
+                webView.evaluateJavascript(
+                    "window.onAuremNotificationPermissionChanged && window.onAuremNotificationPermissionChanged($granted, $statusJson)",
+                    null
+                )
+            }
+        }
+    }
+
+    fun requestPostNotificationsPermission() {
+        runOnUiThread {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    return@runOnUiThread
+                }
+            }
+            val statusJson = AuremReminderManager.getPermissionStatusJson(applicationContext)
+            if (::webView.isInitialized && isWebPageFinished) {
+                webView.evaluateJavascript(
+                    "window.onAuremNotificationPermissionChanged && window.onAuremNotificationPermissionChanged(true, $statusJson)",
+                    null
+                )
+            }
+        }
+    }
+
+    private fun captureAndDispatchReminderIntent(intent: Intent?) {
+        val mod = intent?.getStringExtra(AuremReminderManager.EXTRA_TARGET_MODULE)?.trim().orEmpty()
+        if (mod.isEmpty()) return
+        val refId = intent?.getStringExtra(AuremReminderManager.EXTRA_TARGET_REF)?.trim().orEmpty()
+        intent?.removeExtra(AuremReminderManager.EXTRA_TARGET_MODULE)
+        intent?.removeExtra(AuremReminderManager.EXTRA_TARGET_REF)
+        if (::webView.isInitialized && isWebPageFinished) {
+            runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.auremOpenReminderTarget && window.auremOpenReminderTarget(${JSONObject.quote(mod)}, ${JSONObject.quote(refId)})",
+                    null
+                )
+            }
+        } else {
+            pendingReminderModule = mod
+            pendingReminderRefId = refId
+        }
     }
 
     private val notebookCameraPermissionLauncher = registerForActivityResult(
@@ -1085,6 +1138,8 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingNotebookCapturePath = savedInstanceState?.getString("pending_nb_capture_path")
+        AuremReminderManager.ensureChannel(applicationContext)
+        captureAndDispatchReminderIntent(intent)
         credentialManager = CredentialManager.create(this)
         ownerAccessManager = OwnerAccessManager(
             context = applicationContext,
@@ -1173,6 +1228,16 @@ class MainActivity : AppCompatActivity() {
                 pendingNotebookCaptureJsScript = null
                 if (!pendingScript.isNullOrBlank()) {
                     view?.evaluateJavascript(pendingScript, null)
+                }
+                val remMod = pendingReminderModule
+                val remRef = pendingReminderRefId.orEmpty()
+                if (!remMod.isNullOrBlank()) {
+                    pendingReminderModule = null
+                    pendingReminderRefId = null
+                    view?.evaluateJavascript(
+                        "window.auremOpenReminderTarget && window.auremOpenReminderTarget(${JSONObject.quote(remMod)}, ${JSONObject.quote(remRef)})",
+                        null
+                    )
                 }
             }
         }
@@ -1287,6 +1352,12 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(AUREMAndroidBridge(this), "AUREMNative")
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureAndDispatchReminderIntent(intent)
     }
 
     override fun onResume() {

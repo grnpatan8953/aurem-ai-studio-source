@@ -1,16 +1,13 @@
 /* ============================================================================
- * AUREM Phase 2 — VKF9 Manager Module (Isolated from app.js)
+ * AUREM Phase 2 — VKF9 Manager Module (Streamlined Productivity UI)
  * ----------------------------------------------------------------------------
  * Append-only manual price-change audit record book.
  * Stores records inside existing IndexedDB `AUREM_Offline_Data` (`data` store)
  * under dedicated key: `auremVkf9RecordsV1`.
- * Reuses existing barcode scanner (`window.auremOpenScanner`), REG-STAT master
- * (`master.products[code].retail`), and Backup/Restore (`backup.js`).
  * ============================================================================ */
 
 import {
   VKF9_STORAGE_KEY,
-  VKF9_REASONS,
   escapeHtml,
   formatDisplayDate,
   formatVkf9DateTime,
@@ -20,12 +17,25 @@ import {
   searchVkf9Products,
   createVkf9Record,
   appendVkf9Record,
+  updateVkf9RecordCompletion,
+  updateVkf9RecordReminder,
   getRecordDisplayTitle,
   filterVkf9Records
 } from './vkf9_manager_helpers.js';
+import {
+  DEFAULT_REMINDER_TIME,
+  buildReminderTimestampMs,
+  formatReminderLabel,
+  scheduleSharedReminder,
+  cancelSharedReminder
+} from './reminders.js';
 
 const DB_NAME = 'AUREM_Offline_Data';
 const STORE_NAME = 'data';
+
+const SCAN_ICON_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/></svg>';
+const FILTER_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>';
+const DOUBLE_TICK_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12.5 5.5 16.5 14 7"/><path d="M8 12.5 12 16.5 22.5 6"/></svg>';
 
 function openVkf9Db() {
   return new Promise((resolve, reject) => {
@@ -87,12 +97,12 @@ export function mountVkf9Manager({
   let loadError = '';
   let writeChain = Promise.resolve();
 
-  // History filters
+  // History filters (date filter collapsed behind Filter icon)
   let historySearch = '';
-  let historyReason = 'all';
   let historyDate = '';
+  let historyFilterOpen = false;
 
-  // Form draft (ONLY newSp & reason are mandatory)
+  // Form draft (ONLY newSp & free-text reason are mandatory)
   const createEmptyForm = () => ({
     searchQuery: '',
     searchResults: [],
@@ -105,9 +115,15 @@ export function mountVkf9Manager({
     stockFile: '',
     productIdentified: false,
     newSp: '',
-    selectedReason: VKF9_REASONS[0],
-    customReason: '',
+    reasonText: '',
     notes: '',
+    periodOpen: false,
+    periodStart: '',
+    periodEnd: '',
+    reminderOpen: false,
+    reminderEnabled: false,
+    reminderDate: '',
+    reminderTime: DEFAULT_REMINDER_TIME,
     statusNote: '',
     errorMsg: ''
   });
@@ -157,8 +173,8 @@ export function mountVkf9Manager({
     form.ambiguousCandidates = [];
     form.errorMsg = '';
     form.statusNote = form.previousSp
-      ? `Product matched. Previous SP (${formatSpDisplay(form.previousSp)}) captured from Stock Report.`
-      : 'Product matched, but Previous SP is unavailable in the imported Stock Report. You can still save.';
+      ? `Matched · Prev SP ${formatSpDisplay(form.previousSp)}`
+      : 'Matched · Prev SP unavailable in Stock Report.';
     render();
   }
 
@@ -172,7 +188,7 @@ export function mountVkf9Manager({
     form.stockFile = '';
     form.searchResults = [];
     form.ambiguousCandidates = [];
-    form.statusNote = 'Product cleared. You can save a record without identifying a product.';
+    form.statusNote = 'Product cleared.';
     render();
   }
 
@@ -186,13 +202,12 @@ export function mountVkf9Manager({
     }
     const { master, overrides } = currentMasterState();
     if (!master || !master.products) {
-      // Never block when Stock Report is not loaded — preserve barcode as optional field
       form.barcode = clean;
       form.productIdentified = false;
       form.previousSp = '';
       form.stockSnapshotAt = '';
       form.stockFile = '';
-      form.statusNote = 'Stock Report not imported. Barcode kept (Previous SP unavailable). You can still enter New SP & Reason to save.';
+      form.statusNote = 'Stock Report not imported. Barcode kept.';
       render();
       return;
     }
@@ -206,27 +221,26 @@ export function mountVkf9Manager({
       form.barcode = clean;
       form.ambiguousCandidates = res.candidates || [];
       form.searchResults = [];
-      form.statusNote = 'Multiple products match this barcode. Pick one below or continue without selecting.';
+      form.statusNote = 'Multiple matches. Pick one below.';
       render();
       return;
     }
 
-    // Fallback to text search for product name / partial code
     const hits = searchVkf9Products(raw, master, 15);
     if (hits.length) {
       form.searchResults = hits;
       form.ambiguousCandidates = [];
-      form.statusNote = `Found ${hits.length} matching product(s). Tap one to attach (optional).`;
+      form.statusNote = `Found ${hits.length} product(s).`;
     } else {
       form.barcode = /^\d+$/.test(clean) ? clean : form.barcode;
       form.searchResults = [];
       form.ambiguousCandidates = [];
-      form.statusNote = 'No matching product found in Stock Report. You can still save using New SP & Reason.';
+      form.statusNote = 'No match in Stock Report. You can still save.';
     }
     render();
   }
 
-  async function handleScanBarcode() {
+  async function handleScanBarcodeForNew() {
     if (typeof window.auremOpenScanner !== 'function') {
       notify('Barcode scanner is unavailable on this screen.');
       return;
@@ -244,20 +258,54 @@ export function mountVkf9Manager({
     }
   }
 
+  async function handleScanBarcodeForHistory() {
+    if (typeof window.auremOpenScanner !== 'function') {
+      notify('Barcode scanner is unavailable on this screen.');
+      return;
+    }
+    try {
+      await window.auremOpenScanner(raw => {
+        if (!raw) return;
+        window.auremPlayScanSuccessSound?.();
+        const clean = cleanLeadingZeroCode(raw);
+        historySearch = clean;
+        const input = document.getElementById('vkf9HistorySearch');
+        if (input) input.value = clean;
+        updateHistoryListDom();
+      }, 'barcode');
+    } catch (err) {
+      notify(`Scanner could not open: ${err?.message || 'Camera unavailable'}`);
+    }
+  }
+
   async function handleSaveRecord() {
     const operator = typeof getOperator === 'function' ? String(getOperator() || '').trim() : '';
+    const remDate = form.reminderEnabled ? (form.reminderDate || form.periodEnd || '') : '';
+    if (form.reminderEnabled) {
+      const ts = buildReminderTimestampMs(remDate, form.reminderTime || DEFAULT_REMINDER_TIME);
+      if (!ts || ts <= Date.now()) {
+        form.errorMsg = 'Choose a future closing reminder date & time, or turn it off.';
+        render();
+        return;
+      }
+    }
+
     const built = createVkf9Record({
       productName: form.productName,
       barcode: form.barcode,
       bansalCode: form.bansalCode,
       previousSp: form.previousSp,
       newSp: form.newSp,
-      selectedReason: form.selectedReason,
-      customReason: form.customReason,
+      reason: form.reasonText,
       notes: form.notes,
       operator,
       stockSnapshotAt: form.stockSnapshotAt,
       stockFile: form.stockFile,
+      periodStart: form.periodOpen ? form.periodStart : '',
+      periodEnd: form.periodOpen ? form.periodEnd : '',
+      reminderEnabled: form.reminderEnabled,
+      reminderDate: remDate,
+      reminderTime: form.reminderEnabled ? (form.reminderTime || DEFAULT_REMINDER_TIME) : '',
       createdAt: new Date().toISOString()
     });
 
@@ -267,12 +315,27 @@ export function mountVkf9Manager({
       return;
     }
 
+    let reminderNote = '';
+    if (built.record.reminderEnabled && built.record.reminderDate) {
+      const ts = buildReminderTimestampMs(built.record.reminderDate, built.record.reminderTime);
+      const rRes = scheduleSharedReminder({
+        id: built.record.reminderId,
+        module: 'vkf9',
+        refId: built.record.id,
+        title: `VKF9 Closing Reminder`,
+        body: `${getRecordDisplayTitle(built.record)} · ${built.record.reason}`,
+        triggerAtMs: ts
+      });
+      if (rRes.mode === 'inexact') reminderNote = ' (Inexact alarm)';
+      else if (rRes.mode === 'saved_only') reminderNote = ' (Saved in app)';
+      else if (rRes.notificationsEnabled === false) reminderNote = ' (Notifications off in Android)';
+    }
+
     const nextRecords = appendVkf9Record(records, built.record);
     try {
       await queueSave(nextRecords);
       records = nextRecords;
-      const savedTitle = getRecordDisplayTitle(built.record);
-      const savedMsg = `Saved VKF9 record for ${savedTitle} (New SP ${formatSpDisplay(built.record.newSp)}). Now update R-SOFT manually.`;
+      const savedMsg = `Saved ${getRecordDisplayTitle(built.record)} (${formatSpDisplay(built.record.newSp)})${reminderNote}.`;
       form = createEmptyForm();
       form.statusNote = savedMsg;
       notify(savedMsg);
@@ -284,131 +347,189 @@ export function mountVkf9Manager({
     }
   }
 
+  async function handleToggleCompletion(id, kind) {
+    const nextRecords = updateVkf9RecordCompletion(records, id, kind, new Date().toISOString());
+    try {
+      await queueSave(nextRecords);
+      records = nextRecords;
+      notify(kind === 'closing' ? 'Updated closing confirmation.' : 'Updated R-SOFT entry confirmation.');
+      if (activeDetailId === id) render();
+      else updateHistoryListDom();
+    } catch (err) {
+      notify(`Could not update confirmation: ${err?.message || 'Storage error'}`);
+    }
+  }
+
+  async function handleUpdateReminder(id) {
+    const rec = records.find(r => r.id === id);
+    if (!rec) return;
+    const dVal = document.getElementById('vkf9DetailRemDate')?.value || '';
+    const tVal = document.getElementById('vkf9DetailRemTime')?.value || DEFAULT_REMINDER_TIME;
+    const ts = buildReminderTimestampMs(dVal, tVal);
+    if (!ts || ts <= Date.now()) {
+      notify('Choose a future reminder date & time.');
+      return;
+    }
+    const remId = rec.reminderId || `vkf9:${rec.id}`;
+    const nextRecords = updateVkf9RecordReminder(records, id, {
+      reminderEnabled: true,
+      reminderDate: dVal,
+      reminderTime: tVal,
+      reminderId: remId
+    });
+    try {
+      await queueSave(nextRecords);
+      records = nextRecords;
+      scheduleSharedReminder({
+        id: remId,
+        module: 'vkf9',
+        refId: rec.id,
+        title: 'VKF9 Closing Reminder',
+        body: `${getRecordDisplayTitle(rec)} · ${rec.reason}`,
+        triggerAtMs: ts
+      });
+      notify(`Reminder set for ${formatReminderLabel(dVal, tVal)}.`);
+      render();
+    } catch (err) {
+      notify(`Could not save reminder: ${err?.message || 'Storage error'}`);
+    }
+  }
+
+  async function handleCancelReminder(id) {
+    const rec = records.find(r => r.id === id);
+    if (!rec) return;
+    if (rec.reminderId) cancelSharedReminder(rec.reminderId);
+    const nextRecords = updateVkf9RecordReminder(records, id, { reminderEnabled: false });
+    try {
+      await queueSave(nextRecords);
+      records = nextRecords;
+      notify('Closing reminder canceled.');
+      render();
+    } catch (err) {
+      notify(`Could not cancel reminder: ${err?.message || 'Storage error'}`);
+    }
+  }
+
   function renderNewFormHtml() {
-    const { master, importedAt } = currentMasterState();
+    const { master } = currentMasterState();
     const hasMaster = !!(master && master.products && Object.keys(master.products).length);
-    const showCustomReason = form.selectedReason === 'Other';
 
     const candidatesHtml = form.ambiguousCandidates.length
-      ? `
-        <div class="vkf9-results">
-          ${form.ambiguousCandidates.map(c => `
-            <button type="button" class="vkf9-result-btn" data-vkf9-pick-code="${escapeHtml(c.code)}">
-              <strong>${escapeHtml(c.productName || c.code)}</strong>
-              <span>Code: ${escapeHtml(c.code)} · Previous SP: ${escapeHtml(formatSpDisplay(c.previousSp))}</span>
-            </button>`).join('')}
-        </div>`
+      ? `<div class="vkf9-results">${form.ambiguousCandidates.map(c => `
+          <button type="button" class="vkf9-result-btn" data-vkf9-pick-code="${escapeHtml(c.code)}">
+            <strong>${escapeHtml(c.productName || c.code)}</strong>
+            <span>Code: ${escapeHtml(c.code)} · Prev: ${escapeHtml(formatSpDisplay(c.previousSp))}</span>
+          </button>`).join('')}</div>`
       : '';
 
     const searchResultsHtml = form.searchResults.length
-      ? `
-        <div class="vkf9-results" id="vkf9SearchResults">
-          ${form.searchResults.map(c => `
-            <button type="button" class="vkf9-result-btn" data-vkf9-pick-code="${escapeHtml(c.code)}">
-              <strong>${escapeHtml(c.productName || c.code)}</strong>
-              <span>Code: ${escapeHtml(c.code)}${c.barcode ? ` · Barcode: ${escapeHtml(c.barcode)}` : ''} · Previous SP: ${escapeHtml(formatSpDisplay(c.previousSp))}</span>
-            </button>`).join('')}
-        </div>`
+      ? `<div class="vkf9-results" id="vkf9SearchResults">${form.searchResults.map(c => `
+          <button type="button" class="vkf9-result-btn" data-vkf9-pick-code="${escapeHtml(c.code)}">
+            <strong>${escapeHtml(c.productName || c.code)}</strong>
+            <span>${escapeHtml(c.code)}${c.barcode ? ` · ${escapeHtml(c.barcode)}` : ''} · Prev: ${escapeHtml(formatSpDisplay(c.previousSp))}</span>
+          </button>`).join('')}</div>`
       : '';
 
     const identifiedHtml = form.productIdentified
-      ? `
-        <div class="vkf9-selected-box" id="vkf9SelectedProduct">
+      ? `<div class="vkf9-selected-box" id="vkf9SelectedProduct">
           <div class="vkf9-selected-head">
             <div>
-              <div class="mini">Identified Product (optional)</div>
               <div class="vkf9-selected-title">${escapeHtml(form.productName || form.bansalCode || form.barcode)}</div>
+              <div class="mini">${escapeHtml(form.bansalCode || '—')}${form.barcode ? ` · ${escapeHtml(form.barcode)}` : ''}</div>
             </div>
-            <button type="button" class="action ghost compact-action" id="vkf9ClearProductBtn">Clear Product</button>
-          </div>
-          <div class="vkf9-kv-grid">
-            <div class="vkf9-kv-cell"><small>Bansal CODE</small><span>${escapeHtml(form.bansalCode || '—')}</span></div>
-            <div class="vkf9-kv-cell"><small>Barcode</small><span>${escapeHtml(form.barcode || '—')}</span></div>
-            <div class="vkf9-kv-cell"><small>Previous SP (snapshot)</small><strong>${escapeHtml(formatSpDisplay(form.previousSp))}</strong></div>
-            <div class="vkf9-kv-cell"><small>Stock Report Date</small><span>${escapeHtml(form.stockSnapshotAt ? formatVkf9DateTime(form.stockSnapshotAt) : 'Not recorded')}</span></div>
+            <button type="button" class="action ghost compact-action" id="vkf9ClearProductBtn">Clear</button>
           </div>
         </div>`
       : '';
 
     return `
-      <section class="card">
-        <div class="section-title">
-          <h2>New Price Change Record</h2>
-          <span class="tag">${hasMaster ? 'Stock Loaded' : 'Optional Lookup'}</span>
+      <section class="card vkf9-compact-card">
+        <div class="vkf9-top-search-row">
+          <input id="vkf9ProductSearch" type="search" value="${escapeHtml(form.searchQuery)}" placeholder="Name / Barcode / CODE (optional)" autocomplete="off">
+          <button type="button" class="action ghost vkf9-inline-btn" id="vkf9LookupBtn">Find</button>
+          <button type="button" class="action primary vkf9-icon-btn" id="vkf9ScanBtn" aria-label="Scan barcode" title="Scan barcode">${SCAN_ICON_SVG}</button>
         </div>
-        <p class="vkf9-note">Only <strong>New SP</strong> and <strong>Reason</strong> are mandatory. You can save even without scanning or identifying a product.</p>
-
-        <div class="vkf9-btn-row">
-          <button type="button" class="action primary" id="vkf9ScanBtn">Scan Barcode (Optional)</button>
-        </div>
-
-        <label class="field">Search product name, Barcode, or Bansal CODE (optional)
-          <div class="vkf9-lookup-row">
-            <input id="vkf9ProductSearch" type="search" value="${escapeHtml(form.searchQuery)}" placeholder="Type name, barcode, or code…" autocomplete="off">
-            <button type="button" class="action ghost" id="vkf9LookupBtn">Find</button>
-          </div>
-        </label>
-
-        ${!hasMaster ? '<div class="notice compact-pill">Stock Report (REG-STAT) is not imported yet. Previous SP will be blank unless Stock Report is loaded.</div>' : `<div class="mini">Previous SP comes from imported Stock Report${importedAt ? ` (${escapeHtml(formatVkf9DateTime(importedAt))})` : ''}. Saved snapshots never change later.</div>`}
-
+        ${!hasMaster ? '<div class="mini">Stock Report not imported — Prev SP optional.</div>' : ''}
         ${candidatesHtml}
         ${searchResultsHtml}
         ${identifiedHtml}
 
-        ${!form.productIdentified ? `
-          <details class="correction">
-            <summary>Optional Product Details (Name / Barcode / Bansal CODE)</summary>
-            <div class="input-grid" style="margin-top:8px">
-              <label class="field">Product Name (optional)
-                <input id="vkf9ManualName" type="text" value="${escapeHtml(form.productName)}" placeholder="Leave blank if unknown" autocomplete="off">
-              </label>
-              <label class="field">Barcode (optional)
-                <input id="vkf9ManualBarcode" type="text" inputmode="numeric" value="${escapeHtml(form.barcode)}" placeholder="Leading zeros preserved" autocomplete="off">
-              </label>
-              <label class="field">Bansal CODE (optional)
-                <input id="vkf9ManualCode" type="text" inputmode="numeric" value="${escapeHtml(form.bansalCode)}" placeholder="Optional" autocomplete="off">
-              </label>
-              <label class="field">Previous SP ₹ (optional)
-                <input id="vkf9PrevSpDisplay" type="text" value="${escapeHtml(form.previousSp)}" readonly placeholder="Auto from Stock Report">
-              </label>
-            </div>
-          </details>` : ''}
-      </section>
-
-      <section class="card">
-        <div class="section-title"><h2>Price Change Details</h2></div>
         <div class="vkf9-price-strip">
           <div class="vkf9-price-box">
-            <small>Previous SP (Snapshot)</small>
+            <small>Prev SP (Snapshot)</small>
             <strong id="vkf9PrevSpReadout">${escapeHtml(formatSpDisplay(form.previousSp))}</strong>
           </div>
           <div class="vkf9-price-box is-new">
             <small>New SP <span class="vkf9-req-mark">*</span></small>
-            <input id="vkf9NewSp" type="text" inputmode="decimal" value="${escapeHtml(form.newSp)}" placeholder="Enter New SP ₹" autocomplete="off">
+            <input id="vkf9NewSp" type="text" inputmode="decimal" value="${escapeHtml(form.newSp)}" placeholder="₹ New SP" autocomplete="off">
           </div>
         </div>
 
-        <label class="field">Reason <span class="vkf9-req-mark">*</span>
-          <select id="vkf9ReasonSelect">
-            ${VKF9_REASONS.map(r => `<option value="${escapeHtml(r)}" ${form.selectedReason === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
-          </select>
+        <label class="field">Reason for price change <span class="vkf9-req-mark">*</span>
+          <textarea id="vkf9ReasonInput" rows="2" placeholder="Type your reason… (English / ગુજરાતી)" autocomplete="off">${escapeHtml(form.reasonText)}</textarea>
         </label>
 
-        ${showCustomReason ? `
-          <label class="field">Custom Reason <span class="vkf9-req-mark">*</span>
-            <input id="vkf9CustomReason" type="text" value="${escapeHtml(form.customReason)}" placeholder="Type reason for this price change" autocomplete="off">
-          </label>` : ''}
+        <div class="vkf9-opt-toggles">
+          <button type="button" class="vkf9-opt-chip ${form.periodOpen ? 'active' : ''}" id="vkf9TogglePeriodBtn">+ Period</button>
+          <button type="button" class="vkf9-opt-chip ${form.reminderOpen || form.reminderEnabled ? 'active' : ''}" id="vkf9ToggleReminderBtn">+ Closing Reminder</button>
+        </div>
 
-        <label class="field">Additional Explanation (optional)
-          <textarea id="vkf9Notes" rows="2" placeholder="Optional note for superiors (not required)">${escapeHtml(form.notes)}</textarea>
-        </label>
+        ${form.periodOpen ? `
+          <div class="vkf9-optional-box">
+            <div class="input-grid">
+              <label class="field">Start Date
+                <input id="vkf9PeriodStart" type="date" value="${escapeHtml(form.periodStart)}">
+              </label>
+              <label class="field">End Date
+                <input id="vkf9PeriodEnd" type="date" value="${escapeHtml(form.periodEnd)}">
+              </label>
+            </div>
+          </div>` : ''}
+
+        ${form.reminderOpen ? `
+          <div class="vkf9-optional-box">
+            <label class="vkf9-inline-check">
+              <input type="checkbox" id="vkf9ReminderEnabled" ${form.reminderEnabled ? 'checked' : ''}>
+              <span>Closing reminder notification</span>
+            </label>
+            <div class="input-grid">
+              <label class="field">Date
+                <input id="vkf9ReminderDate" type="date" value="${escapeHtml(form.reminderDate || form.periodEnd || '')}">
+              </label>
+              <label class="field">Time (suggested 21:00)
+                <input id="vkf9ReminderTime" type="time" value="${escapeHtml(form.reminderTime || DEFAULT_REMINDER_TIME)}">
+              </label>
+            </div>
+          </div>` : ''}
+
+        ${!form.productIdentified ? `
+          <details class="correction">
+            <summary>Optional: Manual Product Details / Note</summary>
+            <div class="input-grid" style="margin-top:8px">
+              <label class="field">Product Name
+                <input id="vkf9ManualName" type="text" value="${escapeHtml(form.productName)}" placeholder="Optional" autocomplete="off">
+              </label>
+              <label class="field">Barcode
+                <input id="vkf9ManualBarcode" type="text" inputmode="numeric" value="${escapeHtml(form.barcode)}" placeholder="Leading zeros kept" autocomplete="off">
+              </label>
+              <label class="field">Bansal CODE
+                <input id="vkf9ManualCode" type="text" inputmode="numeric" value="${escapeHtml(form.bansalCode)}" placeholder="Optional" autocomplete="off">
+              </label>
+              <label class="field">Note
+                <input id="vkf9Notes" type="text" value="${escapeHtml(form.notes)}" placeholder="Optional" autocomplete="off">
+              </label>
+            </div>
+          </details>` : `
+          <label class="field">Note (optional)
+            <input id="vkf9Notes" type="text" value="${escapeHtml(form.notes)}" placeholder="Optional note" autocomplete="off">
+          </label>`}
 
         ${form.errorMsg ? `<div class="notice warn" id="vkf9ErrorNotice">${escapeHtml(form.errorMsg)}</div>` : ''}
         ${form.statusNote ? `<div class="notice compact-pill" id="vkf9StatusNotice">${escapeHtml(form.statusNote)}</div>` : ''}
 
         <div class="vkf9-btn-row">
           <button type="button" class="action primary" id="vkf9SaveRecordBtn">Save Record</button>
-          <button type="button" class="action ghost" id="vkf9ClearFormBtn">Clear Form</button>
+          <button type="button" class="action ghost" id="vkf9ClearFormBtn">Clear</button>
         </div>
       </section>
     `;
@@ -416,8 +537,11 @@ export function mountVkf9Manager({
 
   function renderRecordDetailHtml(rec) {
     const title = getRecordDisplayTitle(rec);
+    const hasPeriod = !!(rec.periodStart || rec.periodEnd);
+    const initDone = !!rec.initialDoneAt;
+    const closeDone = !!rec.closingDoneAt;
     return `
-      <section class="card" id="vkf9RecordDetail">
+      <section class="card vkf9-compact-card" id="vkf9RecordDetail">
         <div class="section-title">
           <h2>Record Detail</h2>
           <button type="button" class="action ghost compact-action" id="vkf9BackToHistoryBtn">← Back</button>
@@ -425,7 +549,7 @@ export function mountVkf9Manager({
         <div class="vkf9-selected-title">${escapeHtml(title)}</div>
         <div class="vkf9-price-strip">
           <div class="vkf9-price-box">
-            <small>Previous SP (Snapshot)</small>
+            <small>Previous SP</small>
             <strong>${escapeHtml(formatSpDisplay(rec.previousSp))}</strong>
           </div>
           <div class="vkf9-price-box is-new">
@@ -434,20 +558,113 @@ export function mountVkf9Manager({
           </div>
         </div>
         <div class="vkf9-kv-grid">
-          <div class="vkf9-kv-cell"><small>Product Name</small><span>${escapeHtml(rec.productName || 'Not provided')}</span></div>
-          <div class="vkf9-kv-cell"><small>Created At</small><span>${escapeHtml(formatVkf9DateTime(rec.createdAt))}</span></div>
-          <div class="vkf9-kv-cell"><small>Barcode</small><span>${escapeHtml(rec.barcode || 'Not provided')}</span></div>
-          <div class="vkf9-kv-cell"><small>Bansal CODE</small><span>${escapeHtml(rec.bansalCode || 'Not provided')}</span></div>
           <div class="vkf9-kv-cell"><small>Reason</small><strong>${escapeHtml(rec.reason || '—')}</strong></div>
-          <div class="vkf9-kv-cell"><small>Operator</small><span>${escapeHtml(rec.operator || 'Not recorded')}</span></div>
-          <div class="vkf9-kv-cell"><small>Stock Report Snapshot</small><span>${escapeHtml(rec.stockSnapshotAt ? formatVkf9DateTime(rec.stockSnapshotAt) : 'Not available')}</span></div>
-          <div class="vkf9-kv-cell"><small>Record ID</small><span>${escapeHtml(rec.id)}</span></div>
+          <div class="vkf9-kv-cell"><small>Recorded</small><span>${escapeHtml(formatVkf9DateTime(rec.createdAt))}</span></div>
+          <div class="vkf9-kv-cell"><small>Barcode</small><span>${escapeHtml(rec.barcode || '—')}</span></div>
+          <div class="vkf9-kv-cell"><small>Bansal CODE</small><span>${escapeHtml(rec.bansalCode || '—')}</span></div>
+          ${hasPeriod ? `<div class="vkf9-kv-cell"><small>Period</small><span>${escapeHtml(rec.periodStart ? formatDisplayDate(rec.periodStart) : '—')} → ${escapeHtml(rec.periodEnd ? formatDisplayDate(rec.periodEnd) : '—')}</span></div>` : ''}
+          ${rec.operator ? `<div class="vkf9-kv-cell"><small>Operator</small><span>${escapeHtml(rec.operator)}</span></div>` : ''}
         </div>
-        ${rec.stockFile ? `<div class="mini">Source Stock File: ${escapeHtml(rec.stockFile)}</div>` : ''}
-        ${rec.notes ? `<div class="notice"><strong>Additional Explanation:</strong> ${escapeHtml(rec.notes)}</div>` : ''}
-        <div class="notice compact-pill">Append-only audit record. To record a correction, save a new VKF9 entry.</div>
-      </section>
-    `;
+        ${rec.notes ? `<div class="notice">${escapeHtml(rec.notes)}</div>` : ''}
+
+        <div class="vkf9-btn-row">
+          <button type="button" class="action ${initDone ? 'ghost' : 'primary'}" data-vkf9-toggle-done="${escapeHtml(rec.id)}" data-vkf9-kind="initial">
+            ${initDone ? '✓✓ R-SOFT Entered' : '✓✓ Mark R-SOFT Entered'}
+          </button>
+          ${(hasPeriod || rec.reminderEnabled) ? `
+            <button type="button" class="action ${closeDone ? 'ghost' : 'primary'}" data-vkf9-toggle-done="${escapeHtml(rec.id)}" data-vkf9-kind="closing">
+              ${closeDone ? '✓✓ Closing Done' : '✓✓ Confirm Closing'}
+            </button>` : ''}
+        </div>
+
+        <div class="vkf9-optional-box">
+          <div class="mini"><strong>Closing Reminder</strong> ${rec.reminderEnabled && rec.reminderDate ? `· ${escapeHtml(formatReminderLabel(rec.reminderDate, rec.reminderTime || DEFAULT_REMINDER_TIME))}` : '· None'}</div>
+          <div class="input-grid">
+            <input id="vkf9DetailRemDate" type="date" value="${escapeHtml(rec.reminderDate || rec.periodEnd || '')}">
+            <input id="vkf9DetailRemTime" type="time" value="${escapeHtml(rec.reminderTime || DEFAULT_REMINDER_TIME)}">
+          </div>
+          <div class="vkf9-btn-row">
+            <button type="button" class="action ghost compact-action" id="vkf9SaveRemBtn">${rec.reminderEnabled ? 'Update Reminder' : 'Set Reminder'}</button>
+            ${rec.reminderEnabled ? `<button type="button" class="action ghost compact-action" id="vkf9CancelRemBtn">Cancel Reminder</button>` : ''}
+          </div>
+        </div>
+
+        <div class="mini">Audit values (prices, reason, date) are append-only and never altered.</div>
+      </section>`;
+  }
+
+  function buildHistoryListHtml() {
+    const filtered = filterVkf9Records(records, {
+      search: historySearch,
+      dateIso: historyDate
+    });
+    const listHtml = filtered.length
+      ? filtered.map(rec => {
+        const hasClosing = !!(rec.periodEnd || rec.reminderEnabled);
+        const toggleKind = hasClosing && rec.initialDoneAt ? 'closing' : 'initial';
+        const isDone = toggleKind === 'closing' ? !!rec.closingDoneAt : !!rec.initialDoneAt;
+        const priceBit = `${rec.previousSp ? `${escapeHtml(formatSpDisplay(rec.previousSp))} → ` : ''}${escapeHtml(formatSpDisplay(rec.newSp))}`;
+        const metaParts = [
+          rec.bansalCode || rec.barcode ? escapeHtml(rec.bansalCode || rec.barcode) : '',
+          escapeHtml(formatVkf9DateTime(rec.createdAt).split(' ')[0]),
+          rec.reminderEnabled && rec.reminderDate ? `Rem ${escapeHtml(formatDisplayDate(rec.reminderDate))}` : ''
+        ].filter(Boolean).join(' · ');
+
+        return `
+          <div class="vkf9-compact-row ${isDone ? 'is-done' : ''}">
+            <button type="button" class="vkf9-row-main" data-vkf9-open-record="${escapeHtml(rec.id)}">
+              <span class="vkf9-row-top">
+                <span class="vkf9-row-title">${escapeHtml(getRecordDisplayTitle(rec))}</span>
+                <span class="vkf9-row-price">${priceBit}</span>
+              </span>
+              <span class="vkf9-row-sub">${escapeHtml(rec.reason || '')}${metaParts ? ` · ${metaParts}` : ''}</span>
+            </button>
+            <button type="button" class="vkf9-tick-btn ${isDone ? 'is-done' : ''}" data-vkf9-toggle-done="${escapeHtml(rec.id)}" data-vkf9-kind="${toggleKind}" aria-label="${toggleKind === 'closing' ? 'Confirm closing' : 'Confirm R-SOFT entered'}" title="${toggleKind === 'closing' ? 'Closing confirmation' : 'R-SOFT entered'}">${DOUBLE_TICK_SVG}</button>
+          </div>`;
+      }).join('')
+      : `<div class="vkf9-empty">${records.length ? 'No matching VKF9 records.' : 'No VKF9 records yet.'}</div>`;
+    return { filteredCount: filtered.length, html: listHtml };
+  }
+
+  /* CRITICAL FIX (Req #16): Update ONLY list, count & clear-filter button in place.
+     Never replace #vkf9HistorySearch DOM node while typing so Android IME stays open! */
+  function updateHistoryListDom() {
+    const listEl = document.getElementById('vkf9HistoryList');
+    if (!listEl) return;
+    const { filteredCount, html } = buildHistoryListHtml();
+    listEl.innerHTML = html;
+
+    const countEl = document.getElementById('vkf9HistoryCount');
+    if (countEl) countEl.textContent = `${filteredCount}/${records.length}`;
+
+    const clearWrap = document.getElementById('vkf9ClearFiltersWrap');
+    if (clearWrap) {
+      const hasFilter = !!(historySearch || historyDate);
+      clearWrap.innerHTML = hasFilter
+        ? '<button type="button" class="action ghost compact-action" id="vkf9ClearFiltersBtn">Clear Filters</button>'
+        : '';
+      document.getElementById('vkf9ClearFiltersBtn')?.addEventListener('click', () => {
+        historySearch = '';
+        historyDate = '';
+        const s = document.getElementById('vkf9HistorySearch');
+        const d = document.getElementById('vkf9HistoryDate');
+        if (s) s.value = '';
+        if (d) d.value = '';
+        updateHistoryListDom();
+      });
+    }
+
+    listEl.querySelectorAll('[data-vkf9-open-record]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeDetailId = btn.dataset.vkf9OpenRecord;
+        render();
+      });
+    });
+    listEl.querySelectorAll('[data-vkf9-toggle-done]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        handleToggleCompletion(btn.dataset.vkf9ToggleDone, btn.dataset.vkf9Kind);
+      });
+    });
   }
 
   function renderHistoryHtml() {
@@ -457,64 +674,28 @@ export function mountVkf9Manager({
       activeDetailId = null;
     }
 
-    const filtered = filterVkf9Records(records, {
-      search: historySearch,
-      reason: historyReason,
-      dateIso: historyDate
-    });
-
-    const listHtml = filtered.length
-      ? filtered.map(rec => `
-        <button type="button" class="vkf9-record-card" data-vkf9-open-record="${escapeHtml(rec.id)}">
-          <div class="vkf9-record-top">
-            <span class="vkf9-record-title">${escapeHtml(getRecordDisplayTitle(rec))}</span>
-            <span class="vkf9-record-prices">
-              ${rec.previousSp ? `<span class="vkf9-price-old">${escapeHtml(formatSpDisplay(rec.previousSp))}</span><span>→</span>` : ''}
-              <span class="vkf9-price-new">${escapeHtml(formatSpDisplay(rec.newSp))}</span>
-            </span>
-          </div>
-          <div class="vkf9-meta-line">
-            <span class="vkf9-reason-badge">${escapeHtml(rec.reason)}</span>
-            <span>${escapeHtml(formatVkf9DateTime(rec.createdAt))}</span>
-          </div>
-          ${rec.barcode || rec.bansalCode ? `
-            <div class="vkf9-meta-line">
-              ${rec.barcode ? `<span>Barcode: ${escapeHtml(rec.barcode)}</span>` : ''}
-              ${rec.bansalCode ? `<span>Code: ${escapeHtml(rec.bansalCode)}</span>` : ''}
-            </div>` : ''}
-        </button>`).join('')
-      : `<div class="vkf9-empty">${
-        records.length
-          ? 'No VKF9 records match your search or filters.'
-          : 'No price-change audit records saved yet. Use "New Record" to save your first entry.'
-      }</div>`;
+    const { filteredCount, html } = buildHistoryListHtml();
+    const hasFilter = !!(historySearch || historyDate);
 
     return `
-      <section class="card">
+      <section class="card vkf9-compact-card">
         <div class="section-title">
-          <h2>Price Change History</h2>
-          <span class="tag">${filtered.length} / ${records.length}</span>
+          <h2>History</h2>
+          <span class="tag" id="vkf9HistoryCount">${filteredCount}/${records.length}</span>
         </div>
-        <div class="vkf9-filter-grid">
-          <label class="field">Search (Name, Barcode, CODE, Reason)
-            <input id="vkf9HistorySearch" type="search" value="${escapeHtml(historySearch)}" placeholder="Search history…" autocomplete="off">
-          </label>
-          <label class="field">Reason
-            <select id="vkf9HistoryReason">
-              <option value="all" ${historyReason === 'all' ? 'selected' : ''}>All Reasons</option>
-              ${VKF9_REASONS.map(r => `<option value="${escapeHtml(r)}" ${historyReason === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
-            </select>
-          </label>
-          <label class="field">Date
+        <div class="vkf9-top-search-row">
+          <input id="vkf9HistorySearch" type="search" value="${escapeHtml(historySearch)}" placeholder="Name / Barcode / CODE / Reason" autocomplete="off">
+          <button type="button" class="action ghost vkf9-icon-btn" id="vkf9HistoryScanBtn" aria-label="Scan barcode to search history" title="Scan to search">${SCAN_ICON_SVG}</button>
+          <button type="button" class="action ${historyFilterOpen || historyDate ? 'primary' : 'ghost'} vkf9-icon-btn" id="vkf9HistoryFilterToggleBtn" aria-label="Toggle date filter" title="Date filter">${FILTER_ICON_SVG}</button>
+        </div>
+        <div id="vkf9HistoryFilterPanel" class="${historyFilterOpen ? '' : 'hidden'}">
+          <label class="field">Filter by Date
             <input id="vkf9HistoryDate" type="date" value="${escapeHtml(historyDate)}">
           </label>
         </div>
-        ${historySearch || historyReason !== 'all' || historyDate
-          ? `<div class="vkf9-btn-row"><button type="button" class="action ghost compact-action" id="vkf9ClearFiltersBtn">Clear Filters</button></div>`
-          : ''}
-        <div class="vkf9-history-list" id="vkf9HistoryList">${listHtml}</div>
-      </section>
-    `;
+        <div id="vkf9ClearFiltersWrap">${hasFilter ? '<button type="button" class="action ghost compact-action" id="vkf9ClearFiltersBtn">Clear Filters</button>' : ''}</div>
+        <div class="vkf9-history-list" id="vkf9HistoryList">${html}</div>
+      </section>`;
   }
 
   function bindEvents() {
@@ -526,20 +707,12 @@ export function mountVkf9Manager({
       });
     });
 
-    document.getElementById('vkf9ScanBtn')?.addEventListener('click', handleScanBarcode);
-
-    document.getElementById('vkf9ProductSearch')?.addEventListener('input', e => {
-      form.searchQuery = e.target.value;
-    });
+    document.getElementById('vkf9ScanBtn')?.addEventListener('click', handleScanBarcodeForNew);
+    document.getElementById('vkf9ProductSearch')?.addEventListener('input', e => { form.searchQuery = e.target.value; });
     document.getElementById('vkf9ProductSearch')?.addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        handleBarcodeOrSearchLookup(form.searchQuery);
-      }
+      if (e.key === 'Enter') { e.preventDefault(); handleBarcodeOrSearchLookup(form.searchQuery); }
     });
-    document.getElementById('vkf9LookupBtn')?.addEventListener('click', () => {
-      handleBarcodeOrSearchLookup(form.searchQuery);
-    });
+    document.getElementById('vkf9LookupBtn')?.addEventListener('click', () => handleBarcodeOrSearchLookup(form.searchQuery));
 
     mount.querySelectorAll('[data-vkf9-pick-code]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -550,72 +723,56 @@ export function mountVkf9Manager({
         if (res.status === 'MATCH') applyIdentifiedProduct(res, form.barcode || res.barcode);
       });
     });
-
     document.getElementById('vkf9ClearProductBtn')?.addEventListener('click', clearSelectedProduct);
-
     document.getElementById('vkf9ManualName')?.addEventListener('input', e => { form.productName = e.target.value; });
     document.getElementById('vkf9ManualBarcode')?.addEventListener('input', e => { form.barcode = e.target.value; });
     document.getElementById('vkf9ManualCode')?.addEventListener('input', e => { form.bansalCode = e.target.value; });
-
-    document.getElementById('vkf9NewSp')?.addEventListener('input', e => {
-      form.newSp = e.target.value;
-      form.errorMsg = '';
-    });
-
-    document.getElementById('vkf9ReasonSelect')?.addEventListener('change', e => {
-      form.selectedReason = e.target.value;
-      form.errorMsg = '';
-      render();
-    });
-
-    document.getElementById('vkf9CustomReason')?.addEventListener('input', e => {
-      form.customReason = e.target.value;
-      form.errorMsg = '';
-    });
-
-    document.getElementById('vkf9Notes')?.addEventListener('input', e => {
-      form.notes = e.target.value;
-    });
-
+    document.getElementById('vkf9NewSp')?.addEventListener('input', e => { form.newSp = e.target.value; form.errorMsg = ''; });
+    document.getElementById('vkf9ReasonInput')?.addEventListener('input', e => { form.reasonText = e.target.value; form.errorMsg = ''; });
+    document.getElementById('vkf9Notes')?.addEventListener('input', e => { form.notes = e.target.value; });
+    document.getElementById('vkf9TogglePeriodBtn')?.addEventListener('click', () => { form.periodOpen = !form.periodOpen; render(); });
+    document.getElementById('vkf9ToggleReminderBtn')?.addEventListener('click', () => { form.reminderOpen = !form.reminderOpen; render(); });
+    document.getElementById('vkf9PeriodStart')?.addEventListener('change', e => { form.periodStart = e.target.value; });
+    document.getElementById('vkf9PeriodEnd')?.addEventListener('change', e => { form.periodEnd = e.target.value; });
+    document.getElementById('vkf9ReminderEnabled')?.addEventListener('change', e => { form.reminderEnabled = !!e.target.checked; });
+    document.getElementById('vkf9ReminderDate')?.addEventListener('change', e => { form.reminderDate = e.target.value; });
+    document.getElementById('vkf9ReminderTime')?.addEventListener('change', e => { form.reminderTime = e.target.value || DEFAULT_REMINDER_TIME; });
     document.getElementById('vkf9SaveRecordBtn')?.addEventListener('click', handleSaveRecord);
-    document.getElementById('vkf9ClearFormBtn')?.addEventListener('click', () => {
-      form = createEmptyForm();
-      render();
-    });
+    document.getElementById('vkf9ClearFormBtn')?.addEventListener('click', () => { form = createEmptyForm(); render(); });
 
+    // History search updates ONLY list DOM — NEVER calls render()!
     document.getElementById('vkf9HistorySearch')?.addEventListener('input', e => {
       historySearch = e.target.value;
-      const caret = e.target.selectionStart;
-      render();
-      const el = document.getElementById('vkf9HistorySearch');
-      if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch {} }
+      updateHistoryListDom();
     });
-    document.getElementById('vkf9HistoryReason')?.addEventListener('change', e => {
-      historyReason = e.target.value;
-      render();
+    document.getElementById('vkf9HistoryScanBtn')?.addEventListener('click', handleScanBarcodeForHistory);
+    document.getElementById('vkf9HistoryFilterToggleBtn')?.addEventListener('click', () => {
+      historyFilterOpen = !historyFilterOpen;
+      document.getElementById('vkf9HistoryFilterPanel')?.classList.toggle('hidden', !historyFilterOpen);
     });
     document.getElementById('vkf9HistoryDate')?.addEventListener('change', e => {
       historyDate = e.target.value;
-      render();
+      updateHistoryListDom();
     });
     document.getElementById('vkf9ClearFiltersBtn')?.addEventListener('click', () => {
       historySearch = '';
-      historyReason = 'all';
       historyDate = '';
-      render();
+      const s = document.getElementById('vkf9HistorySearch');
+      const d = document.getElementById('vkf9HistoryDate');
+      if (s) s.value = '';
+      if (d) d.value = '';
+      updateHistoryListDom();
     });
 
     mount.querySelectorAll('[data-vkf9-open-record]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeDetailId = btn.dataset.vkf9OpenRecord;
-        render();
-      });
+      btn.addEventListener('click', () => { activeDetailId = btn.dataset.vkf9OpenRecord; render(); });
     });
-
-    document.getElementById('vkf9BackToHistoryBtn')?.addEventListener('click', () => {
-      activeDetailId = null;
-      render();
+    mount.querySelectorAll('[data-vkf9-toggle-done]').forEach(btn => {
+      btn.addEventListener('click', () => handleToggleCompletion(btn.dataset.vkf9ToggleDone, btn.dataset.vkf9Kind));
     });
+    document.getElementById('vkf9BackToHistoryBtn')?.addEventListener('click', () => { activeDetailId = null; render(); });
+    document.getElementById('vkf9SaveRemBtn')?.addEventListener('click', () => activeDetailId && handleUpdateReminder(activeDetailId));
+    document.getElementById('vkf9CancelRemBtn')?.addEventListener('click', () => activeDetailId && handleCancelReminder(activeDetailId));
   }
 
   function render() {
@@ -631,9 +788,8 @@ export function mountVkf9Manager({
               <div class="eyebrow">AUREM / VKF9 AUDIT</div>
               <h1>VKF9 Manager</h1>
             </div>
-            <span class="vkf9-audit-pill">Append-Only Log</span>
+            <span class="vkf9-audit-pill">Append-Only</span>
           </div>
-          <p class="vkf9-note">Record price-change decisions here before manually updating R-SOFT VKF9. Saved history cannot be edited or deleted.</p>
         </section>
 
         <nav class="vkf9-subtabs" aria-label="VKF9 Manager sections">

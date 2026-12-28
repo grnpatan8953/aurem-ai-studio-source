@@ -122,7 +122,7 @@ export function productClass(p){
  const countable=/\b(?:PAMPERS|DIAPER|DIAPERS|SANITARY|NAPKIN|PADS|PANTY LINER|BABY PANTS)\b/.test(n+' '+data);
  return{edibleOil,rawGrocery,ghee,countable,onlyCategory:edibleOil||rawGrocery||ghee};
 }
-export const SUPPORTED_CORE_MANUAL_FORMATS=['ONLY','₹ OFF','% OFF','B1G1','B2G2'];
+export const SUPPORTED_CORE_MANUAL_FORMATS=['ONLY','₹ OFF','% OFF','B1G1','B1G2','B2G2'];
 export function normalizeManualCoreFormat(raw){
  const s=String(raw??'').trim().toUpperCase();
  if(!s||s==='AUTO')return '';
@@ -178,7 +178,7 @@ export function boardFormat(p,permCodes=new Set(),focusCodes=new Set(),manualFor
  }
  if(m===null||m<=0||s===null||s<=0||s>=m)return{format:'REVIEW',error:true,focus,permanent,kind,manualFormat:'',detail:'Check MRP and RETAIL: both must be positive and SP below MRP.'};
  const diff=m-s;let format;
- if(BigInt(s)*3n===BigInt(m))format='B1G2';
+ if(BigInt(s)===BigInt(m)/3n||BigInt(s)===(BigInt(m)+2n)/3n)format='B1G2';
  else if(BigInt(s)*2n===BigInt(m))format='B1G1';
  else if(diff>0&&diff<=200)format='ONLY';
  else if(permanent)format='% OFF';
