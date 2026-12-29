@@ -24,7 +24,9 @@ import {
 } from './noncore_helpers.js';
 
 export const CORE_BOARD_SIZES = ['1/20', '1/9', '1/8', '1/4', '1/3', '1/2', '1/1'];
+export const CORE_SELECTABLE_SIZES = ['1/20', '1/8', '1/4', '1/3', '1/2', '1/1'];
 export const NONCORE_BOARD_SIZES = ['1/20', '1/9', '1/8', '1/6', '1/5', '1/4', '1/3', '1/2', '1/1'];
+const coreSizeLabel = sz => sz === '1/8' ? '1/9' : sz;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
@@ -846,7 +848,9 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
     const maxRender = 200;
     const slice = shown.slice(0, maxRender);
     listEl.innerHTML = slice.map(it => {
-      const sizeList = it.section === 'CORE' ? CORE_BOARD_SIZES : NONCORE_BOARD_SIZES;
+      const sizeList = it.section === 'CORE'
+        ? (it.size === '1/9' ? CORE_BOARD_SIZES : CORE_SELECTABLE_SIZES)
+        : NONCORE_BOARD_SIZES;
       const badgeClass = it.status === 'READY' ? 'tag' : 'tag bulk-review-tag';
       const candHtml = it.candidates?.length
         ? `<label class="field">Select matching REG-STAT product<select data-bulk-cand="${esc(it.id)}"><option value="">Choose match…</option>${it.candidates.map(c => `<option value="${esc(c)}">${esc(c)} — ${esc(getContext()?.master?.products?.[c]?.name || '')}</option>`).join('')}</select></label>`
@@ -875,7 +879,7 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
         ${candHtml}
         <div class="input-grid">
           <label class="field">Board name<input type="text" data-bulk-name="${esc(it.id)}" value="${esc(it.displayName)}"></label>
-          <label class="field">Board size<select data-bulk-size="${esc(it.id)}">${sizeList.map(sz => `<option value="${sz}"${sz === it.size ? ' selected' : ''}>${sz}</option>`).join('')}</select></label>
+          <label class="field">Board size<select data-bulk-size="${esc(it.id)}">${sizeList.map(sz => `<option value="${sz}"${sz === it.size ? ' selected' : ''}>${it.section === 'CORE' ? (sz === '1/9' ? '1/9 (Legacy)' : coreSizeLabel(sz)) : sz}</option>`).join('')}</select></label>
           <label class="field">Copies<input type="number" min="1" max="300" step="1" data-bulk-copies="${esc(it.id)}" value="${esc(String(it.copies))}"></label>
           ${priceInputsHtml}
         </div>

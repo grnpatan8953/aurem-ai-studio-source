@@ -2,7 +2,7 @@ import {isNonCoreProduct,parseDelimited,detectTextEncoding,makeMaster,parseEanMa
 
 import {parseXlsxAll} from './xlsx.js';
 
-import {boardSvg,pagePlan,a4Svg,makeTestPDF,coreBoardPdfDescriptors,planByPaper,boardPhysicalSize} from './preview.js';
+import {boardSvg,pagePlan,a4Svg,makeTestPDF,coreBoardPdfDescriptors,planByPaper,boardPhysicalSize,filterCoreBoardItems} from './preview.js';
 
 import {exportDescriptorPdf} from './turbo_export.js';
 
@@ -41,6 +41,11 @@ let expandedRecentCodes=new Set(),expandedCoreBoardCodes=new Set(),coreHistorySe
 let coreSelectedBoardCodes=new Set(),coreKnownBoardCodes=new Set();
 let coreRecentExpanded=false,coreBoardsListOpen=false,coreBulkEditOpen=false,coreBulkUndoSnapshot=null,coreOfferDetailsOpen=false,historyDrawerOpen=false,coreManualSeq=0;
 const CORE_ALL_SIZES=['1/8','1/4','1/2','1/1','1/3','1/9','1/20'];
+const CORE_SELECTABLE_SIZES=['1/20','1/8','1/4','1/3','1/2','1/1'];
+const CORE_FILTER_TYPES=['ONLY','₹ OFF','% OFF','B1G1','B1G2','B2G2'];
+const coreSizeLabel=s=>s==='1/8'?'1/9':s;
+const corePaperLabel=fmt=>['B1G1','B1G2','B2G2'].includes(String(fmt?.format||'').toUpperCase())?'PINK':(fmt?.focus?'★ YELLOW':'WHITE');
+let corePrintFilterSizes=new Set(),corePrintFilterTypes=new Set(),corePrintFilterOpen=false;
 const activeCoreSelectionSet=()=>historyReturnState?coreHistorySelectedCodes:coreSelectedBoardCodes;
 function syncCoreBoardSelections(){
  const codes=Object.keys(state.selected||{});
@@ -69,8 +74,8 @@ function coreGroupEntries(baseCode){
   return va-vb;
  });
 }
-const getLastCoreSize=()=>readLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'core',CORE_ALL_SIZES);
-const setLastCoreSize=size=>saveLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'core',size,CORE_ALL_SIZES);
+const getLastCoreSize=()=>{const saved=readLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'core',CORE_SELECTABLE_SIZES);return saved==='1/9'?'1/8':saved;};
+const setLastCoreSize=size=>saveLastBoardSize(typeof localStorage!=='undefined'?localStorage:null,'core',size,CORE_SELECTABLE_SIZES);
 const getDefaultStyle20=()=>readDefaultStyle20(typeof localStorage!=='undefined'?localStorage:null);
 const setDefaultStyle20=style=>saveDefaultStyle20(typeof localStorage!=='undefined'?localStorage:null,style);
 function partitionCoreWalk(onlyCodes=null){
@@ -746,14 +751,15 @@ function showRepeatScanDialog({mode='core',baseCode='',productName='',existingEn
  modal.setAttribute('aria-modal','true');
  modal.setAttribute('aria-labelledby','repeatScanTitle');
  const entries=Array.isArray(existingEntries)?existingEntries:[];
- const sizeOpts=(validSizes.length?validSizes:['1/8','1/4','1/2','1/1']).map(sz=>`<option value="${escape(sz)}"${sz===defaultSize?' selected':''}>${escape(sz)}</option>`).join('');
+ const sizeOpts=(validSizes.length?validSizes:CORE_SELECTABLE_SIZES).map(sz=>`<option value="${escape(sz)}"${sz===defaultSize?' selected':''}>${escape(mode==='core'?coreSizeLabel(sz):sz)}</option>`).join('');
  const rowsHtml=entries.map(([k,ch])=>{
   const copies=Math.max(1,Number(ch?.copies)||1);
   const tagTxt=mode==='noncore'?(ch?.kind==='dual'?'DUAL':(ch?.kind==='save'?'SAVE':'ONLY')):(ch?.manualFormat||'AUTO');
   const styleTxt=mode==='core'&&ch?.size==='1/20'?(ch?.style20==='mahir'?' · Mahir':' · Std'):'';
-  return `<div class="repeat-scan-variant"><strong>${escape(ch?.size||'1/8')}</strong><span>× ${copies} ${copies===1?'copy':'copies'}</span><span class="tag">${escape(tagTxt)}${escape(styleTxt)}</span></div>`;
+  const szLabel=mode==='core'?(ch?.size==='1/9'?'1/9 (Legacy)':coreSizeLabel(ch?.size||'1/8')):(ch?.size||'1/8');
+  return `<div class="repeat-scan-variant"><strong>${escape(szLabel)}</strong><span>× ${copies} ${copies===1?'copy':'copies'}</span><span class="tag">${escape(tagTxt)}${escape(styleTxt)}</span></div>`;
  }).join('');
- const replaceOpts=entries.map(([k,ch],idx)=>`<option value="${escape(k)}">#${idx+1} · ${escape(ch?.size||'1/8')} × ${Math.max(1,Number(ch?.copies)||1)}</option>`).join('');
+ const replaceOpts=entries.map(([k,ch],idx)=>`<option value="${escape(k)}">#${idx+1} · ${escape(mode==='core'?(ch?.size==='1/9'?'1/9 (Legacy)':coreSizeLabel(ch?.size||'1/8')):(ch?.size||'1/8'))} × ${Math.max(1,Number(ch?.copies)||1)}</option>`).join('');
  modal.innerHTML=`<div class="inv-finder-backdrop" data-repeat-close></div>
   <section class="card inv-finder-sheet repeat-scan-sheet">
    <div class="inv-finder-sheet-head"><h2 id="repeatScanTitle">Product Already Added</h2><button type="button" class="action ghost compact-action" data-repeat-skip>Skip</button></div>
@@ -784,7 +790,7 @@ function showRepeatScanDialog({mode='core',baseCode='',productName='',existingEn
   const {sz,match}=getMatch();
   const btn=modal.querySelector('#repeatScanAddBtn');
   if(!btn)return;
-  btn.textContent=match?`Add More Copies (${sz})`:`Add Board (${sz})`;
+  btn.textContent=match?`Add More Copies (${mode==='core'?coreSizeLabel(sz):sz})`:`Add Board (${mode==='core'?coreSizeLabel(sz):sz})`;
  };
  syncAddBtn();
  modal.querySelector('#repeatScanSize')?.addEventListener('change',syncAddBtn);
@@ -848,14 +854,14 @@ function findScan(raw,fromCamera=false){
     productName:prodName,
     existingEntries:existingGroup,
     defaultSize:baseChoice.size||'1/8',
-    validSizes:CORE_ALL_SIZES,
+    validSizes:CORE_SELECTABLE_SIZES,
     candidateSettings:baseChoice,
     onAddBoard:(sz,cp)=>{
      const vk=newCoreVariantKey(result.code);
      state.selected[vk]={...baseChoice,baseCode:result.code,isVariant:true,size:sz,copies:cp};
      setLastCoreSize(sz);editorCode=vk;editorDirty=false;
      save().catch(e=>toast('Autosave failed: '+e.message));renderScan();renderBoards();
-     setMessage('scanResult',`Added ${sz} × ${cp} — ${prodName}`,'good');
+     setMessage('scanResult',`Added ${coreSizeLabel(sz)} × ${cp} — ${prodName}`,'good');
      $('scanEditor')?.scrollIntoView({behavior:'smooth',block:'start'});
     },
     onAddCopies:(targetKey,cp)=>{
@@ -863,7 +869,7 @@ function findScan(raw,fromCamera=false){
      cur.copies=Math.min(300,(Number(cur.copies)||1)+cp);
      editorCode=targetKey;editorDirty=false;
      save().catch(e=>toast('Autosave failed: '+e.message));renderScan();renderBoards();
-     setMessage('scanResult',`Updated copies to ${cur.copies} (${cur.size}) — ${prodName}`,'good');
+     setMessage('scanResult',`Updated copies to ${cur.copies} (${coreSizeLabel(cur.size)}) — ${prodName}`,'good');
     },
     onEditExisting:targetKey=>{
      editorCode=targetKey;editorDirty=false;renderScan();
@@ -933,7 +939,8 @@ function createCoreExtraSizeRow(variantKey='',size='1/4',copies=1,style20=getDef
  const row=document.createElement('div');
  row.className='extra-size-row';
  row.dataset.variantKey=variantKey;
- const sizeOpts=['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].map(s=>`<option value="${s}"${s===size?' selected':''}>${s}</option>`).join('');
+ const list=size==='1/9'?CORE_ALL_SIZES:CORE_SELECTABLE_SIZES;
+ const sizeOpts=list.map(s=>`<option value="${s}"${s===size?' selected':''}>${s==='1/9'?'1/9 (Legacy)':coreSizeLabel(s)}</option>`).join('');
  const styleOpts=`<option value="mahir"${style20==='mahir'?' selected':''}>Mahir</option><option value="standard"${style20==='standard'?' selected':''}>Standard</option>`;
  row.innerHTML=`<select class="extra-size-select" aria-label="Additional board size">${sizeOpts}</select><input type="number" class="extra-copies-input" min="1" max="300" step="1" value="${escape(String(copies||1))}" aria-label="Copies"><select class="extra-style20-select${size==='1/20'?'':' hidden'}" aria-label="1/20 style">${styleOpts}</select><button type="button" class="action ghost compact-action extra-remove-btn" aria-label="Remove size">✕</button>`;
  return row;
@@ -993,7 +1000,14 @@ function editorControls(force=false){
  lastEditorRenderedCode=editorCode;
  $('editManualFormat').value=normalizeManualCoreFormat(activeChoice.manualFormat||'');
  $('restoreAutoFormatBtn')?.classList.toggle('hidden',!normalizeManualCoreFormat(activeChoice.manualFormat||''));
- $('editSize').value=activeChoice.size||'1/8';$('editStyle20').value=activeChoice.style20==='standard'?'standard':(activeChoice.style20==='mahir'?'mahir':getDefaultStyle20());$('editCopies').value=activeChoice.copies||1;$('editQty').value=activeChoice.qty??'';$('editUnit').value=['KG','G','LTR','ML','NOS'].includes(activeChoice.unit)?activeChoice.unit:'';
+ const editSizeEl=$('editSize');
+ if(editSizeEl){
+  const legacyOpt=editSizeEl.querySelector('option[value="1/9"]');
+  if(activeChoice.size==='1/9'&&!legacyOpt){const o=document.createElement('option');o.value='1/9';o.textContent='1/9 (Legacy)';editSizeEl.insertBefore(o,editSizeEl.querySelector('option[value="1/8"]')||null);}
+  else if(activeChoice.size!=='1/9'&&legacyOpt)legacyOpt.remove();
+  editSizeEl.value=activeChoice.size||'1/8';
+ }
+ $('editStyle20').value=activeChoice.style20==='standard'?'standard':(activeChoice.style20==='mahir'?'mahir':getDefaultStyle20());$('editCopies').value=activeChoice.copies||1;$('editQty').value=activeChoice.qty??'';$('editUnit').value=['KG','G','LTR','ML','NOS'].includes(activeChoice.unit)?activeChoice.unit:'';
  if(switched)renderCoreExtraSizes(groupEntries);
  else updateCoreExtraSizesSummary();
 
@@ -1042,7 +1056,8 @@ async function saveEdit(){if(state.walkStatus==='finished'&&!historyReturnState)
  const sizeRows=collectCoreSizeRows();
  for(let rIdx=0;rIdx<sizeRows.length;rIdx++){
   const r=sizeRows[rIdx];
-  if(!['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].includes(r.size)){if(rIdx>0&&$('coreAdditionalInfo'))$('coreAdditionalInfo').open=true;return toast('Select a valid board size.');}
+  const existingRowSize=r.key&&state.selected?.[r.key]?state.selected[r.key].size:(r.primary?c.size:'');
+  if(!CORE_SELECTABLE_SIZES.includes(r.size)&&!(r.size==='1/9'&&existingRowSize==='1/9')){if(rIdx>0&&$('coreAdditionalInfo'))$('coreAdditionalInfo').open=true;return toast('Select a valid board size.');}
   if(!Number.isInteger(r.copies)||r.copies<1||r.copies>300){if(rIdx>0&&$('coreAdditionalInfo'))$('coreAdditionalInfo').open=true;return toast('Copies must be a whole number between 1 and 300.');}
   if(!['standard','mahir'].includes(r.style20)){if(rIdx>0&&$('coreAdditionalInfo'))$('coreAdditionalInfo').open=true;return toast('Select a valid 1/20 style.');}
  }
@@ -1058,7 +1073,7 @@ async function saveEdit(){if(state.walkStatus==='finished'&&!historyReturnState)
  if(testFmt.error)return toast(testFmt.detail||'Check MRP / Selling Price and Board Type.');
  for(const r of sizeRows){
   const checkArt=boardSvg(testProd,testFmt,{...c,size:r.size,copies:r.copies,style20:r.style20});
-  if(checkArt.overflow)return toast(`Board name does not fit ${r.size} board. Shorten the name.`);
+  if(checkArt.overflow)return toast(`Board name does not fit ${coreSizeLabel(r.size)} board. Shorten the name.`);
  }
 
   if(!manual&&p){
@@ -1078,7 +1093,7 @@ async function saveEdit(){if(state.walkStatus==='finished'&&!historyReturnState)
    if(historyReturnState)coreHistorySelectedCodes.add(primaryKey);
    const prod0=selectedProduct(primaryKey);
    const fmt0=boardFormat(prod0,perms,focus,common.manualFormat);
-   savedVariants.push({kind:'core',code:primaryKey,title:name,meta:`${fmt0.detail||fmt0.format} · SP ₹${money(fmt0.spCents)} · ${sizeRows[0].size} · ${sizeRows[0].copies} copy/copies`,svg:boardSvg(prod0,fmt0,state.selected[primaryKey]).svg});
+   savedVariants.push({kind:'core',code:primaryKey,title:name,meta:`${fmt0.detail||fmt0.format} · SP ₹${money(fmt0.spCents)} · ${coreSizeLabel(sizeRows[0].size)} · ${sizeRows[0].copies} copy/copies`,svg:boardSvg(prod0,fmt0,state.selected[primaryKey]).svg});
 
    const variantLiveFields={...(c.liveOnly?{liveOnly:true}:{}),...(c.liveSnapshot?{liveSnapshot:structuredClone(c.liveSnapshot)}:{}),...(c.liveError?{liveError:structuredClone(c.liveError)}:{})};
    for(const extra of sizeRows.slice(1)){
@@ -1088,7 +1103,7 @@ async function saveEdit(){if(state.walkStatus==='finished'&&!historyReturnState)
     if(historyReturnState)coreHistorySelectedCodes.add(vKey);
     const vProd=selectedProduct(vKey);
     const vFmt=boardFormat(vProd,perms,focus,common.manualFormat);
-    savedVariants.push({kind:'core',code:vKey,title:name,meta:`${vFmt.detail||vFmt.format} · SP ₹${money(vFmt.spCents)} · ${extra.size} · ${extra.copies} copy/copies`,svg:boardSvg(vProd,vFmt,state.selected[vKey]).svg});
+    savedVariants.push({kind:'core',code:vKey,title:name,meta:`${vFmt.detail||vFmt.format} · SP ₹${money(vFmt.spCents)} · ${coreSizeLabel(extra.size)} · ${extra.copies} copy/copies`,svg:boardSvg(vProd,vFmt,state.selected[vKey]).svg});
    }
    for(const oldExtra of existingExtras){
     if(!keepExtraKeys.has(oldExtra)){delete state.selected[oldExtra];coreHistorySelectedCodes.delete(oldExtra);coreSelectedBoardCodes.delete(oldExtra);}
@@ -1274,7 +1289,7 @@ function missingOptionalReportsWarning(){
  if(!state.focus?.length)missing.push('Focus');
  if(!state.permanent?.length)missing.push('Permanent');
  if(!missing.length)return'';
- return `${missing.join(' & ')} report not imported (optional) — items print on WHITE paper.`;
+ return `${missing.join(' & ')} report not imported (optional) — B1G1/B1G2/B2G2 print on PINK, others on WHITE.`;
 }
 
 function selectedPrintableCodes(){
@@ -1282,8 +1297,48 @@ function selectedPrintableCodes(){
  return partitionCoreWalk(activeCoreSelectionSet()).completedCodes;
 }
 
+function corePrintItems(){
+ const base=selections(selectedPrintableCodes());
+ return filterCoreBoardItems(base,{sizes:corePrintFilterSizes,types:corePrintFilterTypes});
+}
+
+function renderCorePrintFilters(){
+ const panel=$('corePrintFilterPanel'),btn=$('corePrintFilterBtn'),badge=$('corePrintFilterBadge'),countEl=$('corePrintFilterCount');
+ const activeCount=corePrintFilterSizes.size+corePrintFilterTypes.size;
+ if(btn){
+  btn.classList.toggle('is-active',activeCount>0||corePrintFilterOpen);
+  btn.setAttribute('aria-expanded',corePrintFilterOpen?'true':'false');
+ }
+ if(badge){
+  badge.textContent=String(activeCount);
+  badge.classList.toggle('hidden',activeCount===0);
+ }
+ panel?.classList.toggle('hidden',!corePrintFilterOpen);
+ const sizeHost=$('corePrintFilterSizes'),typeHost=$('corePrintFilterTypes');
+ const hasLegacy19=Object.values(state.selected||{}).some(ch=>ch?.size==='1/9')||corePrintFilterSizes.has('1/9');
+ const filterSizes=hasLegacy19?[...CORE_SELECTABLE_SIZES,'1/9']:CORE_SELECTABLE_SIZES;
+ if(sizeHost){
+  sizeHost.innerHTML=filterSizes.map(sz=>{
+   const on=corePrintFilterSizes.has(sz);
+   const lbl=sz==='1/9'?'1/9 (Legacy)':coreSizeLabel(sz);
+   return `<label class="print-filter-chip${on?' is-checked':''}"><input type="checkbox" data-pf-size="${escape(sz)}"${on?' checked':''}><span>${escape(lbl)}</span></label>`;
+  }).join('');
+ }
+ if(typeHost){
+  typeHost.innerHTML=CORE_FILTER_TYPES.map(tp=>{
+   const on=corePrintFilterTypes.has(tp);
+   return `<label class="print-filter-chip${on?' is-checked':''}"><input type="checkbox" data-pf-type="${escape(tp)}"${on?' checked':''}><span>${escape(tp)}</span></label>`;
+  }).join('');
+ }
+ if(countEl){
+  const allItems=selections(selectedPrintableCodes());
+  const matched=filterCoreBoardItems(allItems,{sizes:corePrintFilterSizes,types:corePrintFilterTypes});
+  countEl.textContent=activeCount?`${matched.length} of ${allItems.length} board(s) match`:`All ${allItems.length} board(s) included`;
+ }
+}
+
 function selectedPages(){
- const items=selections(selectedPrintableCodes());
+ const items=corePrintItems();
  const all=planByPaper(items,state.printMode||'standard',Number(state.saverMargin)||0);
  return state.paperSelection&&state.paperSelection!=='ALL'?all.filter(p=>p.paper===state.paperSelection):all;
 }
@@ -1546,15 +1601,15 @@ async function addAllFocus(){
 
  const eligible=c.newCodes.filter(code=>!isNonCoreProduct(state.master.products[code]));if(!eligible.length)return toast('No CORE Focus products remain after REG-STAT MAIN CODE classification.');for(const code of eligible)state.selected[code]=initialChoice(code);
 
- try{await save();previewPage=0;renderScan();renderBoards();setMessage('focusBulkNotice','Focus = YELLOW · Others = WHITE','good');toast('CORE Focus boards added. Review before printing.')}
+ try{await save();previewPage=0;renderScan();renderBoards();setMessage('focusBulkNotice','B1G1/B1G2/B2G2 = PINK · Focus = YELLOW · Others = WHITE','good');toast('CORE Focus boards added. Review before printing.')}
 
  catch(e){toast('Could not save Focus list: '+e.message)}
 
 }
 
 function renderCoreBoardMatches(){/* Consolidated into #coreBoardSearch */}
-function openBoardQuickEdit(code){const c=state.selected[code];if(!c)return;if(!isCoreManualCode(code,c)&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');quickEditCode=code;$('quickEditTitle').textContent='Quick edit · '+(isCoreManualCode(code,c)?'MANUAL CORE':baseKeyOf(code,c))+(c.isVariant?` (${c.size})`:'');$('quickName').value=c.name;if($('quickManualFormat'))$('quickManualFormat').value=normalizeManualCoreFormat(c.manualFormat||'');$('quickSize').value=c.size;$('quickCopies').value=c.copies;$('quickQty').value=c.qty||'';$('quickUnit').value=['KG','G','LTR','ML','NOS'].includes(c.unit)?c.unit:'';if($('quickMrp'))$('quickMrp').value=c.mrpOverride??'';if($('quickSp'))$('quickSp').value=c.spOverride??'';if($('quickStyle20'))$('quickStyle20').value=c.style20==='standard'?'standard':'mahir';$('quickStyle20Wrap')?.classList.toggle('hidden',c.size!=='1/20');$('boardQuickEdit')?.classList.remove('hidden');$('quickBoardForm')?.classList.remove('hidden');$('boardQuickEdit')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
-async function saveBoardQuickEdit(){const code=quickEditCode;if(!code||!state.selected[code])return;const c=state.selected[code],baseCode=baseKeyOf(code,c),manual=isCoreManualCode(code,c);if(!manual&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');const name=$('quickName').value.trim().replace(/\s+/g,' ').toUpperCase(),qty=$('quickQty').value.trim(),unit=$('quickUnit').value,size=$('quickSize').value,copies=Number($('quickCopies').value),manualFormat=normalizeManualCoreFormat($('quickManualFormat')?.value ?? c.manualFormat ?? ''),mrpOverride=$('quickMrp')?$('quickMrp').value.trim():(c.mrpOverride??''),spOverride=$('quickSp')?$('quickSp').value.trim():(c.spOverride??''),style20=$('quickStyle20')?$('quickStyle20').value:(c.style20||'mahir');if(!name)return toast('Board name cannot be empty.');if(qty&&(!/^\d+(?:\.\d+)?$/.test(qty)||Number(qty)<=0))return toast('Enter a positive total quantity.');if(!['1/20','1/9','1/8','1/4','1/3','1/2','1/1'].includes(size))return toast('Select a valid board size.');if(!Number.isInteger(copies)||copies<1||copies>300)return toast('Copies must be a whole number between 1 and 300.');if(mrpOverride&&parseMoneyCents(mrpOverride)===null)return toast('Enter a valid MRP override.');if(spOverride&&(parseMoneyCents(spOverride)===null||parseMoneyCents(spOverride)<=0))return toast('Enter a valid Selling Price override.');const choice={...c,name,qty,unit,size,copies,manualFormat,mrpOverride,spOverride,style20},baseProd=selectedProduct(code),product={...baseProd,name,mrp:mrpOverride||baseProd.mrp,retail:spOverride||baseProd.retail};const fmt=boardFormat(product,new Set(state.permanent),new Set(state.focus),manualFormat);if(fmt.error)return toast(fmt.detail||'Check board pricing and type.');const rendered=boardSvg(product,fmt,choice);if(rendered?.overflow)return toast('Name does not fit the original board. Shorten the name; nothing changed.');state.selected[code]=choice;setLastCoreSize(size);if(!manual&&state.master?.products?.[baseCode]){if(name!==state.master.products[baseCode].name)state.nameOverrides[baseCode]=name;else delete state.nameOverrides[baseCode];}try{if(!historyReturnState&&!manual&&!choice.isVariant&&/^\d{9}$/.test(baseCode))await saveVerified(baseCode,{name,qty,unit,size,coreSize:size,kind:'core'});if(!historyReturnState)await save();quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');renderScan();renderBoards();if(rendered){showMiniPreview({kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,variants:[{kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${size} · ${copies} copy/copies`,svg:rendered.svg}],svg:rendered.svg,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}toast(historyReturnState?'Board updated in saved walk view. Tap Save Changes to keep.':'Board saved.')}catch(e){toast('Save failed: '+e.message)}}
+function openBoardQuickEdit(code){const c=state.selected[code];if(!c)return;if(!isCoreManualCode(code,c)&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');quickEditCode=code;$('quickEditTitle').textContent='Quick edit · '+(isCoreManualCode(code,c)?'MANUAL CORE':baseKeyOf(code,c))+(c.isVariant?` (${coreSizeLabel(c.size)})`:'');$('quickName').value=c.name;if($('quickManualFormat'))$('quickManualFormat').value=normalizeManualCoreFormat(c.manualFormat||'');const qSizeEl=$('quickSize');if(qSizeEl){const leg=qSizeEl.querySelector('option[value="1/9"]');if(c.size==='1/9'&&!leg){const o=document.createElement('option');o.value='1/9';o.textContent='1/9 (Legacy)';qSizeEl.insertBefore(o,qSizeEl.querySelector('option[value="1/8"]')||null);}else if(c.size!=='1/9'&&leg)leg.remove();qSizeEl.value=c.size;}$('quickCopies').value=c.copies;$('quickQty').value=c.qty||'';$('quickUnit').value=['KG','G','LTR','ML','NOS'].includes(c.unit)?c.unit:'';if($('quickMrp'))$('quickMrp').value=c.mrpOverride??'';if($('quickSp'))$('quickSp').value=c.spOverride??'';if($('quickStyle20'))$('quickStyle20').value=c.style20==='standard'?'standard':'mahir';$('quickStyle20Wrap')?.classList.toggle('hidden',c.size!=='1/20');$('boardQuickEdit')?.classList.remove('hidden');$('quickBoardForm')?.classList.remove('hidden');$('boardQuickEdit')?.scrollIntoView({behavior:'smooth',block:'nearest'});}
+async function saveBoardQuickEdit(){const code=quickEditCode;if(!code||!state.selected[code])return;const c=state.selected[code],baseCode=baseKeyOf(code,c),manual=isCoreManualCode(code,c);if(!manual&&!ready())return;if(state.walkStatus==='finished'&&!historyReturnState)return toast('Reopen the floor walk before editing.');const name=$('quickName').value.trim().replace(/\s+/g,' ').toUpperCase(),qty=$('quickQty').value.trim(),unit=$('quickUnit').value,size=$('quickSize').value,copies=Number($('quickCopies').value),manualFormat=normalizeManualCoreFormat($('quickManualFormat')?.value ?? c.manualFormat ?? ''),mrpOverride=$('quickMrp')?$('quickMrp').value.trim():(c.mrpOverride??''),spOverride=$('quickSp')?$('quickSp').value.trim():(c.spOverride??''),style20=$('quickStyle20')?$('quickStyle20').value:(c.style20||'mahir');if(!name)return toast('Board name cannot be empty.');if(qty&&(!/^\d+(?:\.\d+)?$/.test(qty)||Number(qty)<=0))return toast('Enter a positive total quantity.');if(!CORE_SELECTABLE_SIZES.includes(size)&&!(size==='1/9'&&c.size==='1/9'))return toast('Select a valid board size.');if(!Number.isInteger(copies)||copies<1||copies>300)return toast('Copies must be a whole number between 1 and 300.');if(mrpOverride&&parseMoneyCents(mrpOverride)===null)return toast('Enter a valid MRP override.');if(spOverride&&(parseMoneyCents(spOverride)===null||parseMoneyCents(spOverride)<=0))return toast('Enter a valid Selling Price override.');const choice={...c,name,qty,unit,size,copies,manualFormat,mrpOverride,spOverride,style20},baseProd=selectedProduct(code),product={...baseProd,name,mrp:mrpOverride||baseProd.mrp,retail:spOverride||baseProd.retail};const fmt=boardFormat(product,new Set(state.permanent),new Set(state.focus),manualFormat);if(fmt.error)return toast(fmt.detail||'Check board pricing and type.');const rendered=boardSvg(product,fmt,choice);if(rendered?.overflow)return toast('Name does not fit the original board. Shorten the name; nothing changed.');state.selected[code]=choice;setLastCoreSize(size);if(!manual&&state.master?.products?.[baseCode]){if(name!==state.master.products[baseCode].name)state.nameOverrides[baseCode]=name;else delete state.nameOverrides[baseCode];}try{if(!historyReturnState&&!manual&&!choice.isVariant&&/^\d{9}$/.test(baseCode))await saveVerified(baseCode,{name,qty,unit,size,coreSize:size,kind:'core'});if(!historyReturnState)await save();quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');renderScan();renderBoards();if(rendered){showMiniPreview({kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${coreSizeLabel(size)} · ${copies} copy/copies`,variants:[{kind:'core',code,title:name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${coreSizeLabel(size)} · ${copies} copy/copies`,svg:rendered.svg}],svg:rendered.svg,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}toast(historyReturnState?'Board updated in saved walk view. Tap Save Changes to keep.':'Board saved.')}catch(e){toast('Save failed: '+e.message)}}
 function printHistoryJob(pages){
 
  const ids=new Set();for(const page of pages)for(const it of page.items)ids.add(it.product.code);
@@ -1579,7 +1634,7 @@ function renderPrintHistory(){
  const all=state.printHistory||[];
  const list=all.filter(x=>!historyDateFilterVal||localIsoDate(x.createdAt)===historyDateFilterVal);
  if($('historyCount'))$('historyCount').textContent=(historyDateFilterVal?`${list.length}/${all.length}`:all.length)+' jobs';
- if($('historyList'))$('historyList').innerHTML=list.length?list.map(x=>`<div class="history-item"><div class="compact-history-job"><div><strong>${escape(humanDate(x.createdAt))}</strong><div class="subline">${escape(x.paper)} · ${escape(x.mode)} · ${escape(String(x.pages))} A4 · ${escape(String(x.boards?.length||0))} boards</div></div><button data-reuse-history="${escape(x.id)}">Load All</button></div><details class="correction"><summary>Single board from this job</summary><label class="field">Choose board<select data-history-product="${escape(x.id)}">${(x.boards||[]).map(it=>`<option value="${escape(it.code)}">${escape(it.name)} · ${it.isManual?'MANUAL':escape(it.baseCode||it.code)} · ${escape(it.choice.size)}</option>`).join('')}</select></label><button data-reuse-one="${escape(x.id)}">Load selected board</button></details></div>`).join(''):'<p class="quiet">No CORE print history matches.</p>';
+ if($('historyList'))$('historyList').innerHTML=list.length?list.map(x=>`<div class="history-item"><div class="compact-history-job"><div><strong>${escape(humanDate(x.createdAt))}</strong><div class="subline">${escape(x.paper)} · ${escape(x.mode)} · ${escape(String(x.pages))} A4 · ${escape(String(x.boards?.length||0))} boards</div></div><button data-reuse-history="${escape(x.id)}">Load All</button></div><details class="correction"><summary>Single board from this job</summary><label class="field">Choose board<select data-history-product="${escape(x.id)}">${(x.boards||[]).map(it=>`<option value="${escape(it.code)}">${escape(it.name)} · ${it.isManual?'MANUAL':escape(it.baseCode||it.code)} · ${escape(it.choice.size==='1/9'?'1/9 (Legacy)':coreSizeLabel(it.choice.size))}</option>`).join('')}</select></label><button data-reuse-one="${escape(x.id)}">Load selected board</button></details></div>`).join(''):'<p class="quiet">No CORE print history matches.</p>';
 }
 
 async function reusePrintJob(id,onlyCode=null){
@@ -1605,7 +1660,7 @@ async function reusePrintJob(id,onlyCode=null){
 
  state.selected=next;state.issues={};state.totalScans=available.length;state.duplicates=0;state.walkStatus='in-progress';state.walkId='FW-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
 
- state.printMode=job.mode==='saver'?'saver':'standard';state.saverMargin=[0,1,2,3].includes(job.margin)?(job.margin||3):3;state.paperSelection=['WHITE','YELLOW','ALL'].includes(job.paper)?job.paper:'ALL';
+ state.printMode=job.mode==='saver'?'saver':'standard';state.saverMargin=[0,1,2,3].includes(job.margin)?(job.margin||3):3;state.paperSelection=['WHITE','YELLOW','PINK','ALL'].includes(job.paper)?job.paper:'ALL';
 
  for(const item of available){const manual=!!(item.isManual||item.choice?.isManual);if(manual)continue;const bc=baseKeyOf(item.code,item.choice),name=next[item.code].name;if(name!==state.master.products[bc].name)state.nameOverrides[bc]=name;else delete state.nameOverrides[bc]}
 
@@ -1647,29 +1702,34 @@ function renderBoards(){
  }
 
  const visibleList=selections().filter(it=>!q||it.product.code.toLowerCase().includes(q)||(it.product.baseCode||'').toLowerCase().includes(q)||it.choice.name.toLowerCase().includes(q));
- $('boardList').innerHTML=!codes.length?'<p class="quiet">No boards yet. Scan a product or tap + Quick Manual first.</p>':(visibleList.length?visibleList.map(it=>{const code=it.product.code,baseCode=it.product.baseCode||code,manual=isCoreManualCode(code,it.choice),incomplete=manual&&isCoreManualIncomplete(code,it.choice).incomplete,isExp=expandedCoreBoardCodes.has(code),paperTag=it.format.focus?'★ YELLOW':'WHITE',styleStr=it.choice.size==='1/20'?' '+(it.choice.style20==='mahir'&&['B1G1','B1G2','B2G2'].includes(it.format.format)?'Mahir’s Style':'Standard'):'';const checked=selSet.has(code);const histControls=`<div class="hist-row-inline"><label class="hist-check-label"><input type="checkbox" data-cboard-check="${escape(code)}" ${checked?'checked':''} aria-label="Include ${escape(it.choice.name)}"></label>${historyReturnState?`<input type="number" class="hist-copies-input" min="1" max="300" step="1" data-cboard-copies="${escape(code)}" value="${escape(String(it.choice.copies||1))}" aria-label="Copies">`:''}</div>`;return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head">${histControls}<button type="button" class="compact-row-toggle" data-btoggle="${escape(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${escape(it.choice.name||(manual?'UNFINISHED MANUAL':baseCode))}</span>${incomplete?'<span class="manual-badge">INCOMPLETE</span>':(manual?'<span class="manual-badge">MANUAL</span>':'')}<span class="tag compact-size-tag">${escape(it.choice.size)}×${escape(String(it.choice.copies))}</span><span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${manual?'MANUAL (NO CODE)':escape(baseCode)}${it.product.mrp?` · MRP ₹${escape(it.product.mrp)}`:''} · SP ₹${escape(it.product.retail)} · ${escape(it.format.format)}${it.choice.manualFormat?' (Manual)':''} · ${escape(it.choice.size)}${styleStr} · ${escape(String(it.choice.copies))} copies · ${paperTag}</div><div class="board-actions"><button data-quick="${escape(code)}">Edit</button><button data-cpreview="${escape(code)}">Preview</button><button data-delete="${escape(code)}">Remove</button></div></div>`:''}</div>`;}).join(''):'<p class="quiet">No boards match that search.</p>');
+ $('boardList').innerHTML=!codes.length?'<p class="quiet">No boards yet. Scan a product or tap + Quick Manual first.</p>':(visibleList.length?visibleList.map(it=>{const code=it.product.code,baseCode=it.product.baseCode||code,manual=isCoreManualCode(code,it.choice),incomplete=manual&&isCoreManualIncomplete(code,it.choice).incomplete,isExp=expandedCoreBoardCodes.has(code),paperTag=corePaperLabel(it.format),szText=it.choice.size==='1/9'?'1/9 (Legacy)':coreSizeLabel(it.choice.size),styleStr=it.choice.size==='1/20'?' '+(it.choice.style20==='mahir'&&['B1G1','B1G2','B2G2'].includes(it.format.format)?'Mahir’s Style':'Standard'):'';const checked=selSet.has(code);const histControls=`<div class="hist-row-inline"><label class="hist-check-label"><input type="checkbox" data-cboard-check="${escape(code)}" ${checked?'checked':''} aria-label="Include ${escape(it.choice.name)}"></label>${historyReturnState?`<input type="number" class="hist-copies-input" min="1" max="300" step="1" data-cboard-copies="${escape(code)}" value="${escape(String(it.choice.copies||1))}" aria-label="Copies">`:''}</div>`;return `<div class="board-item compact-item${isExp?' is-expanded':''}"><div class="compact-row-head">${histControls}<button type="button" class="compact-row-toggle" data-btoggle="${escape(code)}" aria-expanded="${isExp?'true':'false'}"><span class="compact-row-title">${escape(it.choice.name||(manual?'UNFINISHED MANUAL':baseCode))}</span>${incomplete?'<span class="manual-badge">INCOMPLETE</span>':(manual?'<span class="manual-badge">MANUAL</span>':'')}<span class="tag compact-size-tag">${escape(szText)}×${escape(String(it.choice.copies))}</span><span class="compact-row-chevron">${isExp?'▴':'▾'}</span></button></div>${isExp?`<div class="compact-row-details"><div class="subline">${manual?'MANUAL (NO CODE)':escape(baseCode)}${it.product.mrp?` · MRP ₹${escape(it.product.mrp)}`:''} · SP ₹${escape(it.product.retail)} · ${escape(it.format.format)}${it.choice.manualFormat?' (Manual)':''} · ${escape(szText)}${styleStr} · ${escape(String(it.choice.copies))} copies · ${paperTag}</div><div class="board-actions"><button data-quick="${escape(code)}">Edit</button><button data-cpreview="${escape(code)}">Preview</button><button data-delete="${escape(code)}">Remove</button></div></div>`:''}</div>`;}).join(''):'<p class="quiet">No boards match that search.</p>');
 
+ renderCorePrintFilters();
  const {incompleteManualCodes}=partitionCoreWalk();
  updateCoreUnfinishedUi(incompleteManualCodes);
  const skippedMsg=formatIncompleteManualWarning(incompleteManualCodes.length);
  const optMissingMsg=missingOptionalReportsWarning();
  const softWarn=[skippedMsg,optMissingMsg].filter(Boolean).join(' · ');
- const problem=allBoardChecks();$('downloadTestPdf').disabled=!!problem;$('printReview').disabled=!!problem;if($('shareWhatsAppBtn'))$('shareWhatsAppBtn').disabled=!!problem;setMessage('pdfWarning',problem||(softWarn?`Ready · ${softWarn}`:'Ready · verify paper & preview'),problem?'error':(softWarn?'warn':'good'));
+ const problem=allBoardChecks();
+ let filteredPages=[];
+ let layoutErr='';
+ if(codes.length&&(valid||hasManual)){try{filteredPages=selectedPages();}catch(e){layoutErr=e.message;}}
+ const hasActiveFilter=corePrintFilterSizes.size>0||corePrintFilterTypes.size>0;
+ const noMatchMsg=(!problem&&!layoutErr&&codes.length&&filteredPages.length===0)?(hasActiveFilter?'No boards match the selected Size / Type print filters.':'No completed boards in this paper group.'):'';
+ const exportBlocked=!!problem||!!layoutErr||filteredPages.length===0;
+ $('downloadTestPdf').disabled=exportBlocked;$('printReview').disabled=exportBlocked;if($('shareWhatsAppBtn'))$('shareWhatsAppBtn').disabled=exportBlocked;setMessage('pdfWarning',problem||layoutErr||noMatchMsg||(softWarn?`Ready · ${softWarn}`:'Ready · verify paper & preview'),(problem||layoutErr)?'error':((noMatchMsg||softWarn)?'warn':'good'));
  $('pdfWarning')?.classList.add('compact-pill');
 
  if(!codes.length||(!valid&&!hasManual)){$('boardPreview').innerHTML='<p class="quiet">A4 preview will appear here.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}
 
- try{
+ if(layoutErr){setMessage('previewWarning','Layout cannot be generated: '+layoutErr,'error');return;}
+ const pages=filteredPages;if(!pages.length){$('boardPreview').innerHTML=`<p class="quiet">${escape(noMatchMsg||'No completed boards in this paper group.')}</p>`;$('previewPosition').textContent='0 / 0';$('previewProduct').textContent=noMatchMsg||'No completed products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;setMessage('previewWarning',noMatchMsg||'No matching boards.','warn');return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true,interactive:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
 
-  const pages=selectedPages();if(!pages.length){$('boardPreview').innerHTML='<p class="quiet">No completed boards in this paper group.</p>';$('previewPosition').textContent='0 / 0';$('previewProduct').textContent='No completed products in the chosen paper group.';$('previousBoard').disabled=true;$('nextBoard').disabled=true;return;}if(previewCode){const idx=pages.findIndex(p=>p.items.some(i=>i.product.code===previewCode));if(idx>=0)previewPage=idx;previewCode=null;}previewPage=Math.max(0,Math.min(previewPage,pages.length-1));const page=pages[previewPage];$('boardPreview').innerHTML=a4Svg(page,{watermark:false,showSafeGuide:true,interactive:true});$('previewPosition').textContent=`${previewPage+1} / ${pages.length}`;
+ $('previewProduct').textContent=`${page.paper} paper · ${page.mode==='saver'?'Page Saver':(coreSizeLabel(page.size)+' Standard')} · ${page.items.length} boards on this sheet`;
 
-  $('previewProduct').textContent=`${page.paper} paper · ${page.mode==='saver'?'Page Saver':page.size+' Standard'} · ${page.items.length} boards on this sheet`;
+ $('previousBoard').disabled=previewPage===0;$('nextBoard').disabled=previewPage===pages.length-1;
 
-  $('previousBoard').disabled=previewPage===0;$('nextBoard').disabled=previewPage===pages.length-1;
-
-  setMessage('previewWarning',problem?`REVIEW: ${problem}`:(softWarn?softWarn:'Preview is ready. Confirm lettering and physical print size before printing.'),problem?'warn':(softWarn?'warn':'good'));
-
- }catch(e){setMessage('previewWarning','Layout cannot be generated: '+e.message,'error')}
+ setMessage('previewWarning',problem?`REVIEW: ${problem}`:(softWarn?softWarn:'Preview is ready. Confirm lettering and physical print size before printing.'),problem?'warn':(softWarn?'warn':'good'));
 
 }
 
@@ -1677,7 +1737,7 @@ async function shareWhatsApp(){if(!(await window.auremEnsureOwnerAccess()))retur
  try{
   const pages=selectedPages();if(!pages.length)throw Error("No boards in this paper group");
   toast("Generating PDF for WhatsApp…");
-  const srcs=selections(selectedPrintableCodes());
+  const srcs=corePrintItems();
   const {descriptors,planningMs}=coreBoardPdfDescriptors(srcs,pages);
   const fileName="AUREM_"+(state.paperSelection||"ALL")+"_BOARDS.pdf";
   const res=await exportDescriptorPdf({
@@ -1697,7 +1757,7 @@ async function downloadPdf(){if(!(await window.auremEnsureOwnerAccess()))return;
  try{
   const pages=selectedPages();if(!pages.length)throw Error('No boards in this paper group');
   const pdfStarted=performance.now();
-  const srcs=selections(selectedPrintableCodes());
+  const srcs=corePrintItems();
   const {descriptors,planningMs}=coreBoardPdfDescriptors(srcs,pages);
   const fileName='AUREM_'+(state.paperSelection||'ALL')+'_BOARDS.pdf';
   let pipeline=null;
@@ -1730,7 +1790,8 @@ async function printPreview(){
 
  const pages=selectedPages();if(!pages.length)return toast('No boards selected for this paper group.');
 
- if(state.paperSelection==='ALL'&&pages.some(p=>p.paper==='YELLOW')&&pages.some(p=>p.paper==='WHITE'))return toast('Select WHITE or YELLOW paper before printing. Do not mix paper colors.');
+ const distinctPapers=new Set(pages.map(p=>p.paper));
+ if(state.paperSelection==='ALL'&&distinctPapers.size>1)return toast('Select WHITE, YELLOW, or PINK paper before printing. Do not mix paper colors.');
 
  const btn=$('printReview');corePrintInFlight=true;if(btn)btn.disabled=true;
 
@@ -1740,7 +1801,7 @@ async function printPreview(){
 
    toast('Preparing print layout…');
 
-   const srcs=selections(selectedPrintableCodes());
+   const srcs=corePrintItems();
    const {descriptors,planningMs}=coreBoardPdfDescriptors(srcs,pages);
    await exportDescriptorPdf({
     keyPrefix:'core',
@@ -2118,7 +2179,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
   if(!editorCode||(state.walkStatus==='finished'&&!historyReturnState))return;
   const host=$('coreExtraSizes');if(!host)return;
   const usedSizes=new Set([$('editSize').value,...[...host.querySelectorAll('.extra-size-select')].map(s=>s.value)]);
-  const nextSize=CORE_ALL_SIZES.find(s=>!usedSizes.has(s))||'1/4';
+  const nextSize=CORE_SELECTABLE_SIZES.find(s=>!usedSizes.has(s))||'1/4';
   host.appendChild(createCoreExtraSizeRow('',nextSize,1,getDefaultStyle20()));
   syncCoreExtraSizesToState(true);
  });
@@ -2206,7 +2267,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('infoMonthlyBtn')?.addEventListener('click',()=>toast(`CORE Membership: ${state.focus.length} Focus · ${state.permanent.length} Permanent${state.monthlyFile?' · '+state.monthlyFile:''}`));
  $('infoNcFocusBtn')?.addEventListener('click',()=>toast(`NON-CORE Focus: ${(state.nonCoreFocus||[]).length} products${state.nonCoreFocusFile?' · '+state.nonCoreFocusFile:''}`));
  $('datasetStatusInfoBtn')?.addEventListener('click',()=>toast(`Datasets stored offline. REG: ${state.stockFile||'none'} · EAN: ${eanLibrary?.sourceFile||'none'}`));
- $('coreFocusInfoBtn')?.addEventListener('click',()=>toast('Focus products print on YELLOW paper. Permanent & others print on WHITE paper. Never mix paper colors.'));
+ $('coreFocusInfoBtn')?.addEventListener('click',()=>toast('B1G1, B1G2, and B2G2 always print on PINK paper (overrides Focus). Other Focus products print on YELLOW paper. Others print on WHITE paper. Never mix paper colors.'));
  $('miniPreviewClose')?.addEventListener('click',()=>hideMiniPreview(true));
  $('miniPreviewCloseBtn')?.addEventListener('click',()=>hideMiniPreview(true));
  $('miniPreviewPrev')?.addEventListener('click',()=>renderMiniPreviewVariant((miniPreviewHandlers.index||0)-1));
@@ -2218,7 +2279,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
 
  $('pendingList').addEventListener('click',e=>{const b=e.target.closest('[data-resolve]');if(!b)return;const inp=[...$('pendingList').querySelectorAll('[data-code-for]')].find(x=>x.dataset.codeFor===b.dataset.resolve);resolveIssue(b.dataset.resolve,inp?.value||'')});
 
- $('recentItems').addEventListener('click',e=>{const tog=e.target.closest('[data-rtoggle]');if(tog){const code=tog.dataset.rtoggle;if(expandedRecentCodes.has(code))expandedRecentCodes.delete(code);else expandedRecentCodes.add(code);renderRecent();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),fmt=boardFormat(prod,new Set(state.permanent),new Set(state.focus),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>{editorCode=cur?.code||code;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:cur=>{previewCode=cur?.code||code;selectTab('boards');}});}return;}const rdel=e.target.closest('[data-rdelete]');if(rdel){const code=rdel.dataset.rdelete,name=state.selected[code]?.name||code;if(confirm('Remove this board from walk?\n\n'+name)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const b=e.target.closest('[data-edit]');if(!b)return;editorCode=b.dataset.edit;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
+ $('recentItems').addEventListener('click',e=>{const tog=e.target.closest('[data-rtoggle]');if(tog){const code=tog.dataset.rtoggle;if(expandedRecentCodes.has(code))expandedRecentCodes.delete(code);else expandedRecentCodes.add(code);renderRecent();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),fmt=boardFormat(prod,new Set(state.permanent),new Set(state.focus),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${coreSizeLabel(c.size)} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`SP ₹${prod.retail} · ${coreSizeLabel(c.size)} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>{editorCode=cur?.code||code;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'});},onFullPreview:cur=>{previewCode=cur?.code||code;selectTab('boards');}});}return;}const rdel=e.target.closest('[data-rdelete]');if(rdel){const code=rdel.dataset.rdelete,name=state.selected[code]?.name||code;if(confirm('Remove this board from walk?\n\n'+name)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const b=e.target.closest('[data-edit]');if(!b)return;editorCode=b.dataset.edit;editorControls(true);$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
 
  for(const id of ['editName','editManualFormat','editSize','editStyle20','editCopies','editQty','editUnit','editMrp','editSp'])$(id)?.addEventListener('input',draftEditor);
  $('editSize')?.addEventListener('change',()=>{if($('editSize')?.value)setLastCoreSize($('editSize').value);});
@@ -2233,7 +2294,7 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  $('saveEdit').addEventListener('click',saveEdit);$('resetBoardName').addEventListener('click',resetName);
 
  $('coreBoardSearch')?.addEventListener('input',renderBoards);let coreNameSearchTimer;$('coreProductSearch').addEventListener('input',()=>{clearTimeout(coreNameSearchTimer);coreNameSearchTimer=setTimeout(renderCoreProductMatches,90)});$('coreProductResults').addEventListener('click',e=>{const b=e.target.closest('[data-core-product]');if(b)selectCoreProductByName(b.dataset.coreProduct)});
- $('boardList').addEventListener('click',e=>{const tog=e.target.closest('[data-btoggle]');if(tog){const code=tog.dataset.btoggle;if(expandedCoreBoardCodes.has(code))expandedCoreBoardCodes.delete(code);else expandedCoreBoardCodes.add(code);renderBoards();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),srcP=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent,srcF=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus,fmt=boardFormat(prod,new Set(srcP||[]),new Set(srcF||[]),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${c.size} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const del=e.target.closest('[data-delete]');if(del){const code=del.dataset.delete,name=state.selected[code]?.name||state.master?.products?.[code]?.name||code;const promptMsg=historyReturnState?`Remove this board from this saved walk view?\n\n${name}`:`Remove this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(quickEditCode===code)quickEditCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const q=e.target.closest('[data-quick]');if(q)return openBoardQuickEdit(q.dataset.quick);const b=e.target.closest('[data-jump]');if(!b)return;editorCode=b.dataset.jump;selectTab('scan');$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
+ $('boardList').addEventListener('click',e=>{const tog=e.target.closest('[data-btoggle]');if(tog){const code=tog.dataset.btoggle;if(expandedCoreBoardCodes.has(code))expandedCoreBoardCodes.delete(code);else expandedCoreBoardCodes.add(code);renderBoards();return;}const pv=e.target.closest('[data-cpreview]');if(pv){const code=pv.dataset.cpreview,c=state.selected[code],prod=selectedProduct(code),srcP=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.permanent:state.permanent,srcF=(historyReturnState&&coreHistoryPriceMode==='latest')?historyReturnState.focus:state.focus,fmt=boardFormat(prod,new Set(srcP||[]),new Set(srcF||[]),c?.manualFormat||'');if(c&&prod&&!fmt.error){const sv=boardSvg(prod,fmt,c).svg;showMiniPreview({kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${coreSizeLabel(c.size)} · ${c.copies} copy/copies`,variants:[{kind:'core',code,title:c.name,meta:`${fmt.detail||fmt.format} · SP ₹${money(fmt.spCents)} · ${coreSizeLabel(c.size)} · ${c.copies} copy/copies`,svg:sv}],svg:sv,onEdit:cur=>openBoardQuickEdit(cur?.code||code),onFullPreview:cur=>{previewCode=cur?.code||code;renderBoards();$('boardPreview')?.scrollIntoView({behavior:'smooth',block:'nearest'});}});}return;}const del=e.target.closest('[data-delete]');if(del){const code=del.dataset.delete,name=state.selected[code]?.name||state.master?.products?.[code]?.name||code;const promptMsg=historyReturnState?`Remove this board from this saved walk view?\n\n${name}`:`Remove this board from the current floor walk?\n\n${name}`;if(confirm(promptMsg)){const rem=removeBoardKeyPreservingGroup(state.selected,code,baseKeyOf);state.selected=rem.nextMap;coreSelectedBoardCodes.delete(code);coreHistorySelectedCodes.delete(code);coreKnownBoardCodes.delete(code);if(editorCode===code)editorCode=rem.promotedKey||null;if(quickEditCode===code)quickEditCode=null;if(!historyReturnState)save().then(()=>{renderScan();renderBoards()}).catch(x=>toast('Delete failed: '+x.message));else{renderScan();renderBoards();}}return;}const q=e.target.closest('[data-quick]');if(q)return openBoardQuickEdit(q.dataset.quick);const b=e.target.closest('[data-jump]');if(!b)return;editorCode=b.dataset.jump;selectTab('scan');$('scanEditor').scrollIntoView({behavior:'smooth',block:'start'})});
  $('boardList').addEventListener('change',e=>{const chk=e.target.closest('[data-cboard-check],[data-chist-check]');if(chk){const code=chk.dataset.cboardCheck||chk.dataset.chistCheck;const selSet=activeCoreSelectionSet();if(chk.checked)selSet.add(code);else selSet.delete(code);previewPage=0;renderBoards();return;}const cp=e.target.closest('[data-cboard-copies],[data-chist-copies]');if(cp){const code=cp.dataset.cboardCopies||cp.dataset.chistCopies,n=Number(cp.value);if(state.selected[code]&&Number.isInteger(n)&&n>=1&&n<=300){state.selected[code].copies=n;previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards();}else if(state.selected[code]){cp.value=String(state.selected[code].copies||1);toast('Copies must be 1 to 300');}}});
 
  $('addAllFocus').addEventListener('click',addAllFocus);$('saveQuickEdit').addEventListener('click',saveBoardQuickEdit);$('cancelQuickEdit').addEventListener('click',()=>{quickEditCode=null;$('boardQuickEdit')?.classList.add('hidden');maybeAutoPresentUpdateModal();});$('quickSize')?.addEventListener('change',e=>{$('quickStyle20Wrap')?.classList.toggle('hidden',e.target.value!=='1/20');});$('boardPreview')?.addEventListener('click',e=>{const hit=e.target.closest('[data-preview-edit-key]');if(!hit)return;const key=hit.getAttribute('data-preview-edit-key');if(key&&state.selected[key])openBoardQuickEdit(key);});$('historyList')?.addEventListener('click',e=>{const b=e.target.closest('[data-reuse-history]');if(b)return reusePrintJob(b.dataset.reuseHistory);const one=e.target.closest('[data-reuse-one]');if(one){const picker=[...$('historyList').querySelectorAll('[data-history-product]')].find(x=>x.dataset.historyProduct===one.dataset.reuseOne);if(picker?.value)reusePrintJob(one.dataset.reuseOne,picker.value)}});
@@ -2247,6 +2308,14 @@ function connect(){document.querySelectorAll('[data-tab]').forEach(b=>b.addEvent
  document.querySelectorAll('input[name=printMode]').forEach(x=>x.addEventListener('change',()=>{state.printMode=x.value;$('marginGroup').classList.toggle('hidden',state.printMode!=='saver');previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards()}));
 
  document.querySelectorAll('input[name=paperSelection]').forEach(x=>x.addEventListener('change',()=>{state.paperSelection=x.value;previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards()}));
+ $('corePrintFilterBtn')?.addEventListener('click',()=>{corePrintFilterOpen=!corePrintFilterOpen;renderCorePrintFilters();});
+ $('corePrintFilterReset')?.addEventListener('click',()=>{corePrintFilterSizes.clear();corePrintFilterTypes.clear();previewPage=0;renderBoards();});
+ $('corePrintFilterPanel')?.addEventListener('change',e=>{
+  const sz=e.target.closest('[data-pf-size]');
+  if(sz){if(sz.checked)corePrintFilterSizes.add(sz.dataset.pfSize);else corePrintFilterSizes.delete(sz.dataset.pfSize);previewPage=0;renderBoards();return;}
+  const tp=e.target.closest('[data-pf-type]');
+  if(tp){if(tp.checked)corePrintFilterTypes.add(tp.dataset.pfType);else corePrintFilterTypes.delete(tp.dataset.pfType);previewPage=0;renderBoards();return;}
+ });
 
  $('saverMargin').addEventListener('change',e=>{state.saverMargin=Number(e.target.value);previewPage=0;if(!historyReturnState)save().catch(()=>{});renderBoards()});
 

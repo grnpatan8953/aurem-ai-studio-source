@@ -1366,14 +1366,14 @@ export const TUTORIAL_REGISTRY = [
     category: 'import_history',
     order: 20,
     supportsPracticeSample: false,
-    estimatedMinutes: 2,
+    estimatedMinutes: 1,
     title: {
-      en: 'Offer Date Manager: Track Start & Expiry Dates',
-      gu: 'ઓફર ડેટ મેનેજર: શરૂ અને સમાપ્તિ તારીખો ટ્રેક કરો'
+      en: 'Offer Manager: Price Comparison',
+      gu: 'ઓફર મેનેજર: ભાવ સરખામણી'
     },
     summary: {
-      en: 'Import Excel or CSV offer sheets, confirm campaign dates, track daily Start and Expiry actions, and review campaign history.',
-      gu: 'એક્સેલ અથવા CSV ઓફર શીટ ઇમ્પોર્ટ કરો, તારીખોની ખાતરી કરો, રોજના સ્ટાર્ટ અને એક્સપાયરી કામ ટ્રેક કરો અને હિસ્ટ્રી જુઓ.'
+      en: 'Import an offer file or photo and compare Offer SP against the current Stock Report in Not Updated and Updated tabs.',
+      gu: 'ઓફર ફાઇલ અથવા ફોટો ઇમ્પોર્ટ કરો અને સ્ટોક રિપોર્ટ સાથે સરખામણી કરીને Not Updated અને Updated યાદી જુઓ.'
     },
     steps: [
       {
@@ -1386,76 +1386,50 @@ export const TUTORIAL_REGISTRY = [
           en: 'Open Offer Manager',
           gu: 'ઓફર મેનેજર ખોલો'
         },
-        en: 'Tap OFFER MANAGER in the top navigation bar. This module tracks offer dates independently from board printing.',
-        gu: 'ઉપરની બારમાં OFFER MANAGER દબાવો. આ વિભાગ બોર્ડ પ્રિન્ટિંગથી અલગ ઓફર તારીખો ટ્રેક કરે છે.'
+        en: 'Tap OFFER MANAGER to compare Offer Report prices against your latest imported Stock Report.',
+        gu: 'તમારા સ્ટોક રિપોર્ટ સાથે ઓફરના ભાવ સરખાવવા OFFER MANAGER દબાવો.'
       },
       {
         stepId: 'om_today_summary',
         route: { mode: 'offers', offerSub: 'summary' },
-        target: '#omTabSummary',
+        target: '#omTabNotUpdated',
+        fallbackTarget: '#omTabUpdated',
         actionType: 'action-or-continue',
         allowContinue: true,
         title: {
-          en: "Today's Summary & Action Queue",
-          gu: 'આજનો સારાંશ અને કામની યાદી'
+          en: 'Not Updated vs Updated',
+          gu: 'Not Updated અને Updated ટેબ'
         },
-        en: 'Overdue and pending Start/Expiry tasks for today appear first. Mark tasks complete manually — dates passing never auto-complete tasks.',
-        gu: 'આજના બાકી અને મુદત વીતી ગયેલા સ્ટાર્ટ/એક્સપાયરી કામ પહેલાં દેખાય છે. કામ જાતે પૂર્ણ માર્ક કરો — તારીખ વીતવાથી આપમેળે પૂર્ણ થતું નથી.'
+        en: 'Products where Stock SP differs from Offer SP appear in Not Updated. Matching prices appear in Updated.',
+        gu: 'જ્યાં સ્ટોક SP અને ઓફર SP અલગ હોય તે Not Updated માં અને સરખા હોય તે Updated માં દેખાય છે.'
       },
       {
         stepId: 'om_import_file',
         route: { mode: 'offers', offerSub: 'import' },
         target: '#omOfferFile',
-        fallbackTarget: '#omTabImport',
+        fallbackTarget: '#omImportToggleBtn',
         actionType: 'action-or-continue',
         allowContinue: true,
         title: {
-          en: 'Import Excel or CSV Offer Sheet',
-          gu: 'એક્સેલ અથવા CSV ઓફર ફાઇલ પસંદ કરો'
+          en: 'Import Offer File or Photo',
+          gu: 'ઓફર ફાઇલ અથવા ફોટો પસંદ કરો'
         },
-        en: 'Choose a .xlsx, .csv, .tsv, or .txt offer sheet. AUREM detects title rows, flexible columns, leading zeros, and warns about combined sheets like ALL IN ONE.',
-        gu: '.xlsx, .csv, .tsv અથવા .txt ફાઇલ પસંદ કરો. AUREM ટાઇટલ રો, અલગ કોલમ, આગળના શૂન્ય અને ALL IN ONE જેવી ડુપ્લિકેટ શીટની ચેતવણી આપે છે.'
+        en: 'Choose a .xlsx, .csv, .tsv, .txt file or offer photo. Compare Only is default, and you can optionally save it.',
+        gu: '.xlsx, .csv, .tsv, .txt ફાઇલ અથવા ફોટો પસંદ કરો. ડિફોલ્ટ Compare Only છે, અને જરૂર હોય તો સેવ કરી શકો છો.'
       },
       {
-        stepId: 'om_campaign_dates',
-        route: { mode: 'offers', offerSub: 'import' },
-        target: '#omCampaignType',
-        fallbackTarget: '#omStartDate',
+        stepId: 'om_search_results',
+        route: { mode: 'offers', offerSub: 'summary' },
+        target: '#omSearchInput',
+        fallbackTarget: '#omTabNotUpdated',
         actionType: 'action-or-continue',
         allowContinue: true,
         title: {
-          en: 'Set & Confirm Inclusive Campaign Dates',
-          gu: 'ઓફરનો પ્રકાર અને તારીખો નક્કી કરો'
+          en: 'Search Products & Refresh Automatically',
+          gu: 'વસ્તુ શોધો અને આપમેળે રિફ્રેશ મેળવો'
         },
-        en: 'Pick the campaign type and enter Start/End dates (for FOCUS, use the month selector to propose dates). Expiry actions are scheduled the day AFTER the End Date.',
-        gu: 'ઓફરનો પ્રકાર પસંદ કરીને શરૂ/અંત તારીખ નાખો (FOCUS માટે મહિનો પસંદ કરીને તારીખ મેળવી શકો છો). એક્સપાયરી કામ અંત તારીખના બીજા દિવસે આવે છે.'
-      },
-      {
-        stepId: 'om_save_campaign',
-        route: { mode: 'offers', offerSub: 'import' },
-        target: '#omSaveCampaignBtn',
-        fallbackTarget: '#omEndDate',
-        actionType: 'action-or-continue',
-        allowContinue: true,
-        title: {
-          en: 'Save with Duplicate Protection',
-          gu: 'ડુપ્લિકેટ સુરક્ષા સાથે સેવ કરો'
-        },
-        en: 'When saving, if a similar campaign already exists you can create a separate campaign or update it while keeping previous revisions and completions.',
-        gu: 'સેવ કરતી વખતે જો સમાન કેમ્પેઇન હોય તો નવું બનાવો અથવા જૂના રિવિઝન અને પૂર્ણ થયેલા કામ જાળવીને અપડેટ કરો.'
-      },
-      {
-        stepId: 'om_history',
-        route: { mode: 'offers', offerSub: 'history' },
-        target: '#omTabHistory',
-        actionType: 'action-or-continue',
-        allowContinue: true,
-        title: {
-          en: 'Campaign History & Revisions',
-          gu: 'કેમ્પેઇન હિસ્ટ્રી અને રિવિઝન'
-        },
-        en: 'Search and filter active, upcoming, or expired campaigns here. Open any campaign to view products, revisions, source file, and task status.',
-        gu: 'અહીં ચાલુ, આવનાર અને પૂર્ણ થયેલા કેમ્પેઇન શોધો અને ફિલ્ટર કરો. કોઈપણ કેમ્પેઇન ખોલીને વસ્તુઓ, રિવિઝન અને કામની સ્થિતિ જુઓ.'
+        en: 'Search by product name or code. Whenever you import a fresh Stock Report, saved offers recalculate automatically.',
+        gu: 'નામ અથવા કોડથી શોધો. નવો સ્ટોક રિપોર્ટ ઇમ્પોર્ટ થતાં જ સેવ કરેલી ઓફર આપમેળે ફરી સરખાઈ જશે.'
       }
     ]
   },

@@ -33,6 +33,7 @@ import {
 const DB_NAME = 'AUREM_Offline_Data';
 const STORE_NAME = 'data';
 
+const SEARCH_ICON_SVG = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
 const SCAN_ICON_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/></svg>';
 const FILTER_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>';
 const DOUBLE_TICK_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12.5 5.5 16.5 14 7"/><path d="M8 12.5 12 16.5 22.5 6"/></svg>';
@@ -445,8 +446,8 @@ export function mountVkf9Manager({
     return `
       <section class="card vkf9-compact-card">
         <div class="vkf9-top-search-row">
-          <input id="vkf9ProductSearch" type="search" value="${escapeHtml(form.searchQuery)}" placeholder="Name / Barcode / CODE (optional)" autocomplete="off">
-          <button type="button" class="action ghost vkf9-inline-btn" id="vkf9LookupBtn">Find</button>
+          <input id="vkf9ProductSearch" type="search" value="${escapeHtml(form.searchQuery)}" placeholder="Name / Barcode / CODE" autocomplete="off">
+          <button type="button" class="action ghost vkf9-icon-btn" id="vkf9LookupBtn" aria-label="Search product" title="Search">${SEARCH_ICON_SVG}</button>
           <button type="button" class="action primary vkf9-icon-btn" id="vkf9ScanBtn" aria-label="Scan barcode" title="Scan barcode">${SCAN_ICON_SVG}</button>
         </div>
         ${!hasMaster ? '<div class="mini">Stock Report not imported — Prev SP optional.</div>' : ''}

@@ -313,10 +313,26 @@ export function boardPhysicalSize(size,specOverride=null){
  const scale=boardSizeScale(size);
  return{w:(W/g.cols)*scale,h:(H/g.rows)*scale,portrait:!!g.portrait,scale};
 }
-export function paperGroup(item){return item.format.focus?'YELLOW':'WHITE';}
+const PINK_CORE_FORMATS=new Set(['B1G1','B1G2','B2G2']);
+export function paperGroup(item){
+ const fmt=String(item?.format?.format||'').trim().toUpperCase();
+ if(PINK_CORE_FORMATS.has(fmt))return 'PINK';
+ return item?.format?.focus?'YELLOW':'WHITE';
+}
+export function filterCoreBoardItems(items,{sizes=null,types=null}={}){
+ const list=Array.isArray(items)?items:[];
+ const sizeSet=sizes&&sizes.size?sizes:null;
+ const typeSet=types&&types.size?types:null;
+ if(!sizeSet&&!typeSet)return list;
+ return list.filter(item=>{
+  if(sizeSet&&!sizeSet.has(item?.choice?.size))return false;
+  if(typeSet&&!typeSet.has(String(item?.format?.format||'').trim()))return false;
+  return true;
+ });
+}
 export function planByPaper(items,mode='standard',margin=SAFE_PAGE_INSET_MM){
  const out=[];
- for(const color of ['WHITE','YELLOW']){
+ for(const color of ['WHITE','YELLOW','PINK']){
   const group=items.filter(x=>paperGroup(x)===color);if(!group.length)continue;
   const pages=mode==='saver'?pageSaverPlan(group,margin):pagePlan(group);
   for(const p of pages)out.push({...p,paper:color,mode});

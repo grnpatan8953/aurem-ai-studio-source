@@ -1,12 +1,11 @@
 /* ============================================================================
- * AUREM Phase 1 — Offer Date Manager Module (Streamlined Productivity UI)
+ * AUREM — Offer Manager (Pure Price Comparison)
  * ----------------------------------------------------------------------------
- * Persists exclusively inside existing IndexedDB `AUREM_Offline_Data` (`data`
- * store) under versioned keys:
- *   - auremOfferCampaignsV1
- *   - auremOfferTasksV1
- *   - auremOfferImportHistoryV1
- * Automatically covered by AUREM Backup/Restore (`backup.js`).
+ * STOCK REPORT + OFFER REPORT = PRICE COMPARISON
+ * Shows two clean tabs: Not Updated (default) and Updated, plus a compact
+ * collapsible warning for unmatched or unclear-price rows.
+ * Preserves existing IndexedDB keys (`auremOfferCampaignsV1`,
+ * `auremOfferTasksV1`, `auremOfferImportHistoryV1`) for backward compatibility.
  * ============================================================================ */
 
 import { parseDelimited, detectTextEncoding } from './core.js';
@@ -15,47 +14,29 @@ import {
   OFFER_STORAGE_KEYS,
   CAMPAIGN_TYPES,
   escapeHtml,
-  getCampaignTypeLabel,
-  isFocusCampaignType,
   getLocalTodayIso,
   formatDisplayDate,
   addDaysIso,
-  getMonthDateRange,
   validateCampaignDates,
-  getCampaignValidityStatus,
-  getValidityBadgeLabel,
-  parseOfferRows,
   detectCombinedSummarySheets,
   deduplicateImportedItems,
-  detectDuplicateCampaigns,
   buildCampaignAndTasks,
   replaceCampaignTasks,
-  toggleTaskStatus,
-  getTaskOperationalStatus,
-  filterCampaignHistory,
-  extractFocusItemsFromContext,
-  compareOfferItems,
+  compareOfferSets,
+  collectOfferItemsForComparison,
   parseOfferOcrText,
-  classifyCompactOfferGroup,
   isLegacyBinaryXls,
   parseHtmlTableRows
 } from './offer_manager_helpers.js';
 import {
   DEFAULT_REMINDER_TIME,
-  hasNativeReminders,
-  getReminderPermissionStatus,
-  requestReminderPermission,
   buildReminderTimestampMs,
-  formatReminderLabel,
   scheduleSharedReminder,
   cancelSharedReminder
 } from './reminders.js';
 
 const DB_NAME = 'AUREM_Offline_Data';
 const STORE_NAME = 'data';
-const DAILY_REMINDER_KEY = 'auremOfferDailyReminderV1';
-
-const DOUBLE_TICK_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12.5 5.5 16.5 14 7"/><path d="M8 12.5 12 16.5 22.5 6"/></svg>';
 
 function openOfferDb() {
   return new Promise((resolve, reject) => {
@@ -110,31 +91,8 @@ async function writeOfferDataAtomic({ campaigns, tasks, imports }) {
   }
 }
 
-function loadDailyReminderPref() {
-  try {
-    const raw = localStorage.getItem(DAILY_REMINDER_KEY);
-    if (!raw) return { enabled: false, time: DEFAULT_REMINDER_TIME, date: '' };
-    const parsed = JSON.parse(raw);
-    return {
-      enabled: !!parsed.enabled,
-      time: /^\d{2}:\d{2}$/.test(parsed.time || '') ? parsed.time : DEFAULT_REMINDER_TIME,
-      date: String(parsed.date || '')
-    };
-  } catch {
-    return { enabled: false, time: DEFAULT_REMINDER_TIME, date: '' };
-  }
-}
-
-function saveDailyReminderPref(pref) {
-  try { localStorage.setItem(DAILY_REMINDER_KEY, JSON.stringify(pref)); } catch {}
-}
-
-function defaultMonthValue(todayIso) {
-  return String(todayIso || getLocalTodayIso()).slice(0, 7);
-}
-
 function formatDateTimeShort(iso) {
-  if (!iso) return '—';
+  if (!iso) return '';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return String(iso);
   const d = getLocalTodayIso(dt);
@@ -194,7 +152,12 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   const mount = document.getElementById('offerManagerMount');
   if (!mount) return null;
 
-  let activeSubTab = 'summary'; // 'summary' | 'import' | 'history'
+  let activeView = 'compare'; // 'compare' | 'import'
+  let activeResultTab = 'not_updated'; // 'not_updated' | 'updated'
+  let searchQuery = '';
+  let warningsOpen = false;
+  let savedListsOpen = false;
+
   let campaigns = [];
   let tasks = [];
   let importHistory = [];
@@ -202,20 +165,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   let loadError = '';
   let writeChain = Promise.resolve();
 
-  // Summary UI state
-  let summaryFilter = 'to_start'; // 'to_start' | 'running' | 'to_close' | 'all'
-  let summarySearch = '';
-  let activeDetailTaskId = null;
-  let dailyPref = loadDailyReminderPref();
-  let dailyPanelOpen = false;
-  let dailyStatusMsg = '';
-
-  // History UI state
-  let historySearch = '';
-  let historyTypeFilter = 'all';
-  let historyStatusFilter = 'all';
-  let activeDetailCampaignId = null;
-
+  // Optional active imported offer (Compare Only default, never auto-saved)
   const createEmptyDraft = () => ({
     sourceFile: '',
     sheets: [],
@@ -224,11 +174,9 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     combinedWarnings: [],
     selectedSheets: new Set(),
     parsedItems: [],
-    duplicateRowsRemoved: 0,
     parseWarnings: [],
-    campaignName: '',
-    campaignType: 'festival',
-    focusMonth: defaultMonthValue(getLocalTodayIso()),
+    offerName: '',
+    offerType: 'festival',
     datesOpen: false,
     startDate: '',
     endDate: '',
@@ -236,37 +184,32 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     reminderEnabled: false,
     reminderDate: '',
     reminderTime: DEFAULT_REMINDER_TIME,
-    comparison: null,
-    comparisonFilter: 'all',
-    duplicateMatches: [],
-    pendingSaveError: '',
-    pendingStatusNote: ''
+    statusMsg: '',
+    errorMsg: ''
   });
   let draft = createEmptyDraft();
+  let comparison = { notUpdated: [], updated: [], warnings: [], hasStock: false, stockTimestamp: '', total: 0 };
 
-  function notify(msg, isError = false) {
+  function notify(msg) {
     if (typeof toast === 'function') toast(msg);
-    if (isError) {
-      const box = document.getElementById('omGlobalNotice');
-      if (box) {
-        box.textContent = msg;
-        box.className = 'notice warn';
-        box.classList.remove('hidden');
-      }
-    }
   }
 
   function safeContext() {
     try { return getContext() || {}; } catch { return {}; }
   }
 
-  function getLiveSnapshotsIfVerified() {
-    try {
-      const live = window.auremGetRsoftLiveSnapshots?.();
-      return live && typeof live === 'object' ? live : null;
-    } catch {
-      return null;
-    }
+  function activeOfferSourceLabel() {
+    if (draft.parsedItems.length) return draft.sourceFile || 'Imported Offer (Compare Only)';
+    if (campaigns.length) return `${campaigns.length} saved offer list(s)`;
+    return '';
+  }
+
+  function recomputeComparisons() {
+    const ctx = safeContext();
+    const offerItems = draft.parsedItems.length
+      ? draft.parsedItems
+      : collectOfferItemsForComparison(campaigns, ctx);
+    comparison = compareOfferSets(offerItems, ctx);
   }
 
   async function ensureLoaded(force = false) {
@@ -278,9 +221,10 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       importHistory = data.imports;
       loaded = true;
       loadError = '';
+      recomputeComparisons();
     } catch (err) {
       loadError = err?.message || 'Offline storage unavailable.';
-      notify(`Offer Manager storage error: ${loadError}`, true);
+      notify(`Offer Manager storage error: ${loadError}`);
     }
   }
 
@@ -294,42 +238,21 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     const warnings = [];
     for (const analysis of draft.sheetAnalyses) {
       if (!draft.selectedSheets.has(analysis.name)) continue;
-      if (!analysis.parsed?.hasHeader) {
-        warnings.push(...(analysis.parsed?.warnings || []));
-        continue;
-      }
       warnings.push(...(analysis.parsed?.warnings || []));
-      collected.push(...(analysis.parsed?.items || []));
+      if (analysis.parsed?.hasHeader) collected.push(...(analysis.parsed?.items || []));
     }
     const dedup = deduplicateImportedItems(collected);
     draft.parsedItems = dedup.items;
-    draft.duplicateRowsRemoved = dedup.duplicateCount;
     draft.parseWarnings = warnings;
-    draft.duplicateMatches = [];
-    draft.comparison = null;
-  }
-
-  function runComparison() {
-    if (!draft.parsedItems.length) {
-      draft.pendingSaveError = 'Load a file, photo, or FOCUS list first to compare.';
-      render();
-      return;
-    }
-    draft.comparison = compareOfferItems(draft.parsedItems, safeContext(), {
-      liveSnapshots: getLiveSnapshotsIfVerified()
-    });
-    draft.comparisonFilter = 'all';
-    draft.pendingSaveError = '';
-    const c = draft.comparison.counts;
-    draft.pendingStatusNote = `Compare Only result (not saved): ${c.matched} matched, ${c.need_update} need update, ${c.not_found} not found, ${c.needs_review} need review.`;
-    render();
+    recomputeComparisons();
   }
 
   async function handleFileSelected(file) {
     if (!file) return;
     draft = createEmptyDraft();
-    draft.sourceFile = file.name || 'offers_file';
-    draft.pendingStatusNote = 'Reading file…';
+    draft.sourceFile = file.name || 'offer_file';
+    draft.statusMsg = 'Reading file…';
+    activeView = 'import';
     render();
 
     try {
@@ -338,7 +261,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       let sheets = [];
 
       if (isImage) {
-        draft.pendingStatusNote = 'Scanning photo with on-device OCR…';
+        draft.statusMsg = 'Scanning photo with on-device OCR…';
         render();
         const rawB64 = await fileToRawBase64(file);
         const ocrText = await runOfferOcr(rawB64);
@@ -347,16 +270,12 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
           throw Error('No readable offer lines detected in this image. Try a clearer crop or import Excel/CSV.');
         }
         draft.parsedItems = parsedOcr.items;
-        draft.campaignName = String(file.name || 'Photo Offer').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
-        draft.parseWarnings = ['OCR rows were extracted automatically — review flagged items carefully before acting or saving.'];
-        if (parsedOcr.detectedDate) {
-          draft.parseWarnings.push(`Date text seen in photo: ${formatDisplayDate(parsedOcr.detectedDate)} (not applied automatically).`);
-        }
-        draft.comparison = compareOfferItems(draft.parsedItems, safeContext(), {
-          liveSnapshots: getLiveSnapshotsIfVerified()
-        });
-        draft.pendingStatusNote = `OCR extracted ${parsedOcr.items.length} line(s) — Compare Only (not saved yet).`;
-        draft.pendingSaveError = '';
+        draft.offerName = String(file.name || 'Photo Offer').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+        draft.parseWarnings = ['OCR rows extracted — unclear prices/codes are flagged under warnings and never marked Updated.'];
+        draft.statusMsg = `Loaded ${parsedOcr.items.length} line(s) for Compare Only.`;
+        recomputeComparisons();
+        activeResultTab = 'not_updated';
+        activeView = 'compare';
         render();
         return;
       }
@@ -371,28 +290,22 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         const buf = await file.arrayBuffer();
         const bytes = new Uint8Array(buf);
         if (isLegacyBinaryXls(bytes)) {
-          throw Error('Legacy binary .xls (Excel 97–2003 OLE2) cannot be parsed offline. Save/export as .xlsx or .csv and re-import.');
+          throw Error('Legacy binary .xls (Excel 97–2003) cannot be parsed offline. Save as .xlsx or .csv and re-import.');
         }
         const encoding = detectTextEncoding(bytes);
         const text = new TextDecoder(encoding).decode(bytes);
-        let rows = [];
-        if (/<tr[\s>]/i.test(text)) {
-          rows = parseHtmlTableRows(text);
-        } else {
-          const delim = text.split(/\r?\n/, 3)[0]?.includes('\t') ? '\t' : ',';
-          rows = parseDelimited(text, delim);
-        }
+        const rows = /<tr[\s>]/i.test(text)
+          ? parseHtmlTableRows(text)
+          : parseDelimited(text, text.split(/\r?\n/, 3)[0]?.includes('\t') ? '\t' : ',');
         sheets = [{ name: file.name.replace(/\.[^.]+$/, '') || 'Sheet 1', rows }];
       } else if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
         const buf = await file.arrayBuffer();
         const bytes = new Uint8Array(buf);
         const encoding = detectTextEncoding(bytes);
         const text = new TextDecoder(encoding).decode(bytes);
-        const delim = lower.endsWith('.tsv')
-          ? '\t'
-          : (text.split(/\r?\n/, 3)[0]?.includes('\t') && !text.split(/\r?\n/, 3)[0]?.includes(',') ? '\t' : ',');
-        const rows = parseDelimited(text, delim);
-        sheets = [{ name: file.name.replace(/\.[^.]+$/, '') || 'Sheet 1', rows }];
+        const firstLine = text.split(/\r?\n/, 3)[0] || '';
+        const delim = lower.endsWith('.tsv') ? '\t' : (firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',');
+        sheets = [{ name: file.name.replace(/\.[^.]+$/, '') || 'Sheet 1', rows: parseDelimited(text, delim) }];
       } else {
         throw Error('Unsupported format. Use .xlsx, .xls (text/HTML), .csv, .tsv, .txt, or a photo.');
       }
@@ -407,146 +320,49 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
       const combinedSet = new Set(analysis.combinedSheetNames);
       const nonCombinedValid = analysis.sheetAnalyses.filter(a => a.parsed.hasHeader && a.itemCount > 0 && !combinedSet.has(a.name));
-      if (nonCombinedValid.length) {
-        nonCombinedValid.forEach(a => draft.selectedSheets.add(a.name));
-      } else {
-        analysis.sheetAnalyses
-          .filter(a => a.parsed.hasHeader && a.itemCount > 0)
-          .forEach(a => draft.selectedSheets.add(a.name));
-      }
+      (nonCombinedValid.length ? nonCombinedValid : analysis.sheetAnalyses.filter(a => a.parsed.hasHeader && a.itemCount > 0))
+        .forEach(a => draft.selectedSheets.add(a.name));
 
-      draft.campaignName = String(file.name || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+      draft.offerName = String(file.name || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
       recomputeDraftItems();
       if (draft.parsedItems.length) {
-        draft.comparison = compareOfferItems(draft.parsedItems, safeContext(), {
-          liveSnapshots: getLiveSnapshotsIfVerified()
-        });
-        draft.pendingStatusNote = `Loaded ${draft.parsedItems.length} item(s) — Compare Only (not saved yet). Tap Save Offer only if you want to keep it.`;
+        draft.statusMsg = `Loaded ${draft.parsedItems.length} item(s) — Compare Only (not saved yet).`;
+        activeResultTab = 'not_updated';
+        if (draft.sheetAnalyses.length <= 1 && !draft.combinedWarnings.length) {
+          activeView = 'compare';
+        }
       } else {
-        draft.pendingStatusNote = 'No valid offer rows detected in selected sheet(s).';
+        draft.statusMsg = 'No valid offer rows detected in selected sheet(s).';
       }
-      draft.pendingSaveError = '';
+      draft.errorMsg = '';
     } catch (err) {
-      draft.pendingSaveError = err?.message || 'Could not parse offer file.';
-      draft.pendingStatusNote = '';
-      notify(`Import failed: ${draft.pendingSaveError}`, true);
+      draft.errorMsg = err?.message || 'Could not parse offer file.';
+      draft.statusMsg = '';
+      notify(`Import failed: ${draft.errorMsg}`);
     }
     render();
   }
 
-  async function handleSyncFocusFromContext() {
-    const ctx = safeContext();
-    const { core, noncore } = extractFocusItemsFromContext(ctx);
-    if (!core.length && !noncore.length) {
-      notify('No imported CORE or NON-CORE FOCUS list found yet.', true);
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    let nextCampaigns = [...campaigns];
-    let nextTasks = [...tasks];
-    let nextImports = [...importHistory];
-    let syncedGroups = 0;
-
-    for (const group of [
-      { type: 'core_focus', name: 'CORE FOCUS', items: core },
-      { type: 'noncore_focus', name: 'NON-CORE FOCUS', items: noncore }
-    ]) {
-      if (!group.items.length) continue;
-      const existing = nextCampaigns.find(c => c.type === group.type && c.sourceFile === 'AUREM_IMPORTED_FOCUS') || null;
-      const built = buildCampaignAndTasks({
-        existingCampaign: existing,
-        existingTasks: nextTasks,
-        mode: existing ? 'update' : 'new',
-        name: existing ? existing.name : group.name,
-        type: group.type,
-        startDate: existing?.startDate || '',
-        endDate: existing?.endDate || '',
-        optionalDates: true,
-        reminderEnabled: !!existing?.reminderEnabled,
-        reminderDate: existing?.reminderDate || '',
-        reminderTime: existing?.reminderTime || DEFAULT_REMINDER_TIME,
-        reminderId: existing?.reminderId || '',
-        sourceFile: 'AUREM_IMPORTED_FOCUS',
-        sheets: [group.name],
-        items: group.items,
-        nowIso
-      });
-      nextCampaigns = existing
-        ? nextCampaigns.map(c => (c.id === existing.id ? built.campaign : c))
-        : [built.campaign, ...nextCampaigns];
-      nextTasks = replaceCampaignTasks(nextTasks, built.campaign.id, built.tasks);
-      nextImports = [built.importRecord, ...nextImports];
-      syncedGroups++;
-    }
-
-    try {
-      await queueSave({ campaigns: nextCampaigns, tasks: nextTasks, imports: nextImports });
-      campaigns = nextCampaigns;
-      tasks = nextTasks;
-      importHistory = nextImports;
-      notify(`Synced ${syncedGroups} FOCUS group(s) from existing imports. Previous confirmations preserved.`);
-      render();
-    } catch (err) {
-      notify(`Could not sync FOCUS: ${err?.message || 'Storage error'}`, true);
-    }
-  }
-
-  function applyFocusMonthProposal() {
-    const range = getMonthDateRange(draft.focusMonth);
-    if (!range) {
-      draft.pendingSaveError = 'Choose a valid month (YYYY-MM).';
+  async function handleSaveOffer() {
+    if (!draft.parsedItems.length) {
+      draft.errorMsg = 'Import an offer file or photo first.';
       render();
       return;
     }
-    draft.datesOpen = true;
-    draft.startDate = range.startDate;
-    draft.endDate = range.endDate;
-    draft.pendingSaveError = '';
-    draft.pendingStatusNote = `Applied ${formatDisplayDate(range.startDate)} → ${formatDisplayDate(range.endDate)} (optional dates).`;
-    render();
-  }
-
-  function validateDraftForSave() {
-    if (!draft.parsedItems.length) return 'No offer products loaded to save.';
-    if (draft.sheetAnalyses.length && !draft.selectedSheets.size) return 'Select at least one worksheet to save.';
-    if (!String(draft.campaignName || '').trim()) return 'Please enter a Campaign Name.';
+    const name = String(draft.offerName || draft.sourceFile || 'Saved Offer').trim();
     if (draft.startDate || draft.endDate) {
       const dc = validateCampaignDates(draft.startDate, draft.endDate, { optional: true });
-      if (!dc.ok) return dc.error;
+      if (!dc.ok) {
+        draft.errorMsg = dc.error;
+        render();
+        return;
+      }
     }
     if (draft.reminderEnabled) {
       const rDate = draft.reminderDate || draft.endDate || nextFutureDateForTime(draft.reminderTime);
-      const ts = buildReminderTimestampMs(rDate, draft.reminderTime);
-      if (!ts || ts <= Date.now()) return 'Choose a future reminder date & time, or turn off Reminder.';
-    }
-    return '';
-  }
-
-  async function commitCampaignSave({ mode = 'new', targetCampaignId = '' } = {}) {
-    const err = validateDraftForSave();
-    if (err) {
-      draft.pendingSaveError = err;
-      render();
-      return;
-    }
-    const existing = mode === 'update'
-      ? campaigns.find(c => c.id === targetCampaignId) || null
-      : null;
-
-    if (mode === 'new' && !targetCampaignId) {
-      const matches = detectDuplicateCampaigns(campaigns, {
-        name: draft.campaignName,
-        type: draft.campaignType,
-        sourceFile: draft.sourceFile,
-        startDate: draft.startDate,
-        endDate: draft.endDate,
-        items: draft.parsedItems
-      });
-      if (matches.length && !draft.duplicateMatches.length) {
-        draft.duplicateMatches = matches;
-        draft.pendingSaveError = '';
-        draft.pendingStatusNote = 'Matching campaign exists. Update it or create a separate campaign.';
+      const ts = buildReminderTimestampMs(rDate, draft.reminderTime || DEFAULT_REMINDER_TIME);
+      if (!ts || ts <= Date.now()) {
+        draft.errorMsg = 'Choose a future reminder date & time, or turn off Reminder.';
         render();
         return;
       }
@@ -554,92 +370,64 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
     try {
       const nowIso = new Date().toISOString();
-      const effectiveReminderDate = draft.reminderEnabled
+      const effectiveRemDate = draft.reminderEnabled
         ? (draft.reminderDate || draft.endDate || nextFutureDateForTime(draft.reminderTime))
         : '';
       const built = buildCampaignAndTasks({
-        existingCampaign: existing,
+        existingCampaign: null,
         existingTasks: tasks,
-        mode: existing ? 'update' : 'new',
-        name: draft.campaignName,
-        type: draft.campaignType,
+        mode: 'new',
+        name,
+        type: draft.offerType,
         startDate: draft.startDate,
         endDate: draft.endDate,
         optionalDates: true,
         reminderEnabled: draft.reminderEnabled,
-        reminderDate: effectiveReminderDate,
+        reminderDate: effectiveRemDate,
         reminderTime: draft.reminderTime || DEFAULT_REMINDER_TIME,
-        reminderId: existing?.reminderId || '',
-        sourceFile: draft.sourceFile || 'Manual / Photo Offer',
+        sourceFile: draft.sourceFile || 'Imported Offer',
         sheets: draft.selectedSheets.size ? Array.from(draft.selectedSheets) : ['Offer List'],
         items: draft.parsedItems,
         nowIso
       });
 
-      let reminderNote = '';
       if (built.campaign.reminderEnabled && built.campaign.reminderDate) {
         const ts = buildReminderTimestampMs(built.campaign.reminderDate, built.campaign.reminderTime);
         if (ts && ts > Date.now()) {
-          const rRes = scheduleSharedReminder({
+          scheduleSharedReminder({
             id: built.campaign.reminderId,
             module: 'offers',
             refId: built.campaign.id,
             title: `Offer Reminder: ${built.campaign.name}`,
-            body: `Check ${built.campaign.itemCount} item(s) in R-SOFT.`,
+            body: `Review ${built.campaign.itemCount} item(s) against Stock Report.`,
             triggerAtMs: ts
           });
-          if (rRes.mode === 'inexact') reminderNote = ' (Inexact alarm mode)';
-          else if (rRes.mode === 'saved_only') reminderNote = ' (Saved in app; OS alerts require Android)';
-          else if (rRes.notificationsEnabled === false) reminderNote = ' (Enable notifications in Android Settings)';
         }
       }
 
-      const nextCampaigns = existing
-        ? campaigns.map(c => (c.id === existing.id ? built.campaign : c))
-        : [built.campaign, ...campaigns];
+      const nextCampaigns = [built.campaign, ...campaigns];
       const nextTasks = replaceCampaignTasks(tasks, built.campaign.id, built.tasks);
       const nextImports = [built.importRecord, ...importHistory];
-
       await queueSave({ campaigns: nextCampaigns, tasks: nextTasks, imports: nextImports });
       campaigns = nextCampaigns;
       tasks = nextTasks;
       importHistory = nextImports;
-
-      const msg = `${existing ? 'Updated' : 'Saved'} "${built.campaign.name}" (${built.campaign.itemCount} item(s))${reminderNote}.`;
       draft = createEmptyDraft();
-      activeSubTab = 'summary';
-      summaryFilter = 'to_start';
-      notify(msg);
+      recomputeComparisons();
+      activeView = 'compare';
+      activeResultTab = 'not_updated';
+      notify(`Saved "${built.campaign.name}" (${built.campaign.itemCount} item(s)).`);
       render();
-    } catch (saveErr) {
-      draft.pendingSaveError = saveErr?.message || 'Failed to save campaign.';
-      notify(`Save failed: ${draft.pendingSaveError}`, true);
-      render();
-    }
-  }
-
-  async function handleToggleTask(taskId) {
-    const idx = tasks.findIndex(t => t.id === taskId);
-    if (idx < 0) return;
-    const updated = toggleTaskStatus(tasks[idx], new Date().toISOString());
-    const nextTasks = tasks.map((t, i) => (i === idx ? updated : t));
-    try {
-      await queueSave({ tasks: nextTasks });
-      tasks = nextTasks;
-      notify(updated.status === 'completed'
-        ? `Confirmed ${updated.action === 'expiry' ? 'closing' : 'R-SOFT update'} for ${updated.productName || updated.productCode}.`
-        : 'Marked back to pending.');
-      if (activeDetailTaskId === taskId) render();
-      else updateSummaryListDom();
     } catch (err) {
-      notify(`Could not update task: ${err?.message || 'Storage error'}`, true);
+      draft.errorMsg = err?.message || 'Could not save offer.';
+      render();
     }
   }
 
-  async function handleDeleteCampaign(campaignId) {
+  async function handleDeleteSavedOffer(campaignId) {
     const camp = campaigns.find(c => c.id === campaignId);
     if (!camp) return;
-    if (!confirm(`Delete campaign "${camp.name}" and its tracked tasks?\n\nThis cannot be undone.`)) return;
+    if (!confirm(`Remove saved offer list "${camp.name}"?`)) return;
     if (camp.reminderId) cancelSharedReminder(camp.reminderId);
     const nextCampaigns = campaigns.filter(c => c.id !== campaignId);
     const nextTasks = tasks.filter(t => t.campaignId !== campaignId);
@@ -647,309 +435,108 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       await queueSave({ campaigns: nextCampaigns, tasks: nextTasks });
       campaigns = nextCampaigns;
       tasks = nextTasks;
-      if (activeDetailCampaignId === campaignId) activeDetailCampaignId = null;
-      notify(`Deleted campaign "${camp.name}".`);
+      recomputeComparisons();
+      notify(`Removed "${camp.name}".`);
       render();
     } catch (err) {
-      notify(`Could not delete campaign: ${err?.message || 'Storage error'}`, true);
+      notify(`Could not remove offer: ${err?.message || 'Storage error'}`);
     }
   }
 
-  function handleSaveDailyReminder() {
-    const timeVal = document.getElementById('omDailyTime')?.value || dailyPref.time || DEFAULT_REMINDER_TIME;
-    const enabled = !!document.getElementById('omDailyEnabled')?.checked;
-    dailyPref = { enabled, time: timeVal, date: enabled ? nextFutureDateForTime(timeVal) : '' };
-    saveDailyReminderPref(dailyPref);
-
-    if (!enabled) {
-      cancelSharedReminder('offer_daily_summary');
-      dailyStatusMsg = 'Daily summary reminder turned off.';
-      notify(dailyStatusMsg);
-      render();
-      return;
-    }
-
-    const ts = buildReminderTimestampMs(dailyPref.date, dailyPref.time);
-    const counts = getCompactCounts(getLocalTodayIso());
-    const res = scheduleSharedReminder({
-      id: 'offer_daily_summary',
-      module: 'offers',
-      refId: 'summary',
-      title: 'AUREM Daily Offer Summary',
-      body: `${counts.to_start} to start · ${counts.to_close} to close · ${counts.running} running`,
-      triggerAtMs: ts
+  function filteredRows(list) {
+    const q = searchQuery.trim().toUpperCase();
+    if (!q) return list;
+    return list.filter(r => {
+      const hay = `${r.item?.name || ''} ${r.matchedCode || ''} ${r.item?.code || ''}`.toUpperCase();
+      return hay.includes(q);
     });
-    if (!res.ok) {
-      dailyStatusMsg = res.error || 'Could not schedule reminder.';
-    } else if (res.mode === 'saved_only') {
-      dailyStatusMsg = `Reminder saved for ${formatReminderLabel(dailyPref.date, dailyPref.time)}. OS alerts require the Android app.`;
-    } else {
-      const modeNote = res.mode === 'inexact' ? ' (inexact alarm — exact permission disabled)' : '';
-      const permNote = res.notificationsEnabled === false ? ' Notification permission is currently off.' : '';
-      dailyStatusMsg = `Scheduled for ${formatReminderLabel(dailyPref.date, dailyPref.time)}${modeNote}.${permNote}`;
-    }
-    render();
   }
 
-  function getCompactCounts(todayIso) {
-    const campMap = new Map(campaigns.map(c => [c.id, c]));
-    const counts = { to_start: 0, running: 0, to_close: 0, all: 0 };
-    for (const t of tasks) {
-      if (!t || !t.id) continue;
-      counts.all++;
-      const g = classifyCompactOfferGroup(t, campMap.get(t.campaignId), todayIso);
-      if (g in counts) counts[g]++;
+  function buildComparisonListHtml() {
+    if (!comparison.hasStock) {
+      return `<div class="om-empty">No Stock Report loaded. Import REG-STAT in the <strong>Import</strong> tab to compare prices.</div>`;
     }
-    return counts;
-  }
-
-  function buildSummaryListHtml(todayIso) {
-    const campMap = new Map(campaigns.map(c => [c.id, c]));
-    const q = summarySearch.trim().toUpperCase();
-    const grouped = new Map();
-    let totalShown = 0;
-
-    for (const t of tasks) {
-      if (!t || !t.id) continue;
-      const camp = campMap.get(t.campaignId);
-      const groupKey = classifyCompactOfferGroup(t, camp, todayIso);
-      if (summaryFilter !== 'all' && groupKey !== summaryFilter) continue;
-      if (q) {
-        const hay = `${t.productCode || ''} ${t.productName || ''} ${t.campaignName || ''} ${t.offer || ''}`.toUpperCase();
-        if (!hay.includes(q)) continue;
-      }
-      totalShown++;
-      if (totalShown > 160) continue;
-      const cId = t.campaignId || 'other';
-      if (!grouped.has(cId)) {
-        grouped.set(cId, {
-          name: camp?.name || t.campaignName || 'Offers',
-          type: camp?.type || t.campaignType || 'other',
-          items: []
-        });
-      }
-      grouped.get(cId).items.push({ task: t, camp, groupKey });
+    if (comparison.total === 0) {
+      return `<div class="om-empty">No offer prices loaded yet. Tap <strong>Import Offer</strong> above to compare.</div>`;
     }
-
-    if (!grouped.size) {
-      return {
-        totalShown: 0,
-        html: `<div class="om-empty">${
-          !campaigns.length
-            ? 'No offers saved yet. Sync imported FOCUS or use Import / Compare.'
-            : 'No items in this filter.'
-        }</div>`
-      };
+    const sourceList = activeResultTab === 'updated' ? comparison.updated : comparison.notUpdated;
+    const rows = filteredRows(sourceList);
+    if (!rows.length) {
+      return `<div class="om-empty">${searchQuery.trim() ? 'No matching products.' : (activeResultTab === 'updated' ? 'No matching prices yet.' : 'All matched offer prices match the Stock Report.')}</div>`;
     }
-
-    const parts = [];
-    for (const [cId, grp] of grouped.entries()) {
-      const rows = grp.items.map(({ task: t, groupKey }) => {
-        const isDone = t.status === 'completed';
-        const priceBit = t.retail ? `₹${escapeHtml(t.retail)}` : (t.mrp ? `MRP ₹${escapeHtml(t.mrp)}` : '');
-        const dateBit = t.dueDate ? escapeHtml(formatDisplayDate(t.dueDate)) : '';
-        const metaParts = [
-          t.productCode ? escapeHtml(t.productCode) : '',
-          priceBit,
-          t.offer && t.offer !== grp.name ? escapeHtml(t.offer) : '',
-          dateBit ? `${t.action === 'expiry' ? 'Close ' : ''}${dateBit}` : ''
-        ].filter(Boolean).join(' · ');
-
-        return `
-          <div class="om-compact-row ${isDone ? 'is-done' : ''} ${groupKey === 'to_close' && !isDone ? 'is-close' : ''}">
-            <button type="button" class="om-row-main" data-om-open-task="${escapeHtml(t.id)}">
-              <span class="om-row-name">${escapeHtml(t.productName || t.productCode || 'Item')}</span>
-              <span class="om-row-sub">${metaParts || 'Tap for details'}</span>
-            </button>
-            <button type="button" class="om-tick-btn ${isDone ? 'is-done' : ''}" data-om-toggle-task="${escapeHtml(t.id)}" aria-label="${isDone ? 'Mark pending' : 'Confirm updated in R-SOFT'}" title="${isDone ? 'Confirmed' : 'Confirm R-SOFT update'}">${DOUBLE_TICK_SVG}</button>
-          </div>`;
-      }).join('');
-
-      parts.push(`
-        <div class="om-group-block" data-om-group="${escapeHtml(cId)}">
-          <div class="om-group-head">
-            <strong>${escapeHtml(grp.name)}</strong>
-            <span>${grp.items.length}</span>
+    const capped = rows.slice(0, 200);
+    const html = capped.map(r => {
+      const nm = escapeHtml(r.item?.name || r.matchedCode || r.item?.code || 'Item');
+      const code = escapeHtml(r.matchedCode || r.item?.code || '—');
+      const priceLine = activeResultTab === 'updated'
+        ? `Stock ₹${escapeHtml(r.currentSp)} = Offer ₹${escapeHtml(r.offerSp)}`
+        : `Stock ₹${escapeHtml(r.currentSp)} → Offer ₹${escapeHtml(r.offerSp)}`;
+      return `
+        <div class="om-compact-row om-cmp-row ${activeResultTab === 'updated' ? 'is-updated' : 'is-pending'}">
+          <div class="om-row-main">
+            <span class="om-row-name">${nm}</span>
+            <span class="om-row-code">${code}</span>
           </div>
-          <div class="om-compact-list">${rows}</div>
-        </div>`);
-    }
-
-    if (totalShown > 160) {
-      parts.push(`<div class="mini">Showing first 160 of ${totalShown} items. Search to narrow down.</div>`);
-    }
-    return { totalShown, html: parts.join('') };
+          <span class="om-row-price">${priceLine}</span>
+        </div>`;
+    }).join('');
+    return rows.length > 200
+      ? `${html}<div class="mini">Showing first 200 of ${rows.length} items. Search to narrow down.</div>`
+      : html;
   }
 
-  function updateSummaryListDom() {
-    const todayIso = getLocalTodayIso();
-    const listEl = document.getElementById('omCompactGroups');
-    if (!listEl) return;
-    const res = buildSummaryListHtml(todayIso);
-    listEl.innerHTML = res.html;
-
-    const counts = getCompactCounts(todayIso);
-    const labelMap = {
-      to_start: `To Start / Update (${counts.to_start})`,
-      running: `Running (${counts.running})`,
-      to_close: `To Close (${counts.to_close})`,
-      all: `All (${counts.all})`
-    };
-    mount.querySelectorAll('[data-om-sum-filter]').forEach(btn => {
-      const k = btn.dataset.omSumFilter;
-      if (labelMap[k]) btn.textContent = labelMap[k];
-      btn.classList.toggle('active', summaryFilter === k);
-    });
-
-    listEl.querySelectorAll('[data-om-toggle-task]').forEach(btn => {
-      btn.addEventListener('click', () => handleToggleTask(btn.dataset.omToggleTask));
-    });
-    listEl.querySelectorAll('[data-om-open-task]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeDetailTaskId = btn.dataset.omOpenTask;
-        render();
-      });
+  function updateListDom() {
+    const listEl = document.getElementById('omCompareRows');
+    if (listEl) listEl.innerHTML = buildComparisonListHtml();
+    mount.querySelectorAll('[data-om-res-tab]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.omResTab === activeResultTab);
     });
   }
 
-  function renderTaskDetailModal(todayIso) {
-    if (!activeDetailTaskId) return '';
-    const t = tasks.find(x => x.id === activeDetailTaskId);
-    if (!t) { activeDetailTaskId = null; return ''; }
-    const camp = campaigns.find(c => c.id === t.campaignId);
-    const isDone = t.status === 'completed';
-    const opStatus = getTaskOperationalStatus(t, todayIso);
-    return `
-      <div class="om-modal-backdrop" id="omTaskDetailBackdrop">
-        <div class="om-modal-sheet" role="dialog" aria-modal="true" aria-label="Offer item details">
-          <div class="section-title">
-            <h3>${escapeHtml(t.productName || t.productCode || 'Offer Item')}</h3>
-            <button type="button" class="action ghost compact-action" id="omCloseTaskDetailBtn">Close</button>
-          </div>
-          <div class="om-task-kv">
-            <div><small>Code</small><span>${escapeHtml(t.productCode || '—')}</span></div>
-            <div><small>Campaign</small><span>${escapeHtml(camp?.name || t.campaignName || '—')}</span></div>
-            <div><small>MRP</small><span>${t.mrp ? `₹${escapeHtml(t.mrp)}` : '—'}</span></div>
-            <div><small>Offer / SP</small><span>${t.retail ? `₹${escapeHtml(t.retail)}` : '—'}</span></div>
-            <div><small>Offer Text</small><span>${escapeHtml(t.offer || '—')}</span></div>
-            <div><small>Action</small><span>${t.action === 'expiry' ? 'To Close' : 'To Start / Update'} · ${escapeHtml(opStatus)}</span></div>
-            <div><small>Due Date</small><span>${escapeHtml(t.dueDate ? formatDisplayDate(t.dueDate) : 'Not set')}</span></div>
-            <div><small>Confirmed</small><span>${isDone && t.completedAt ? escapeHtml(formatDateTimeShort(t.completedAt)) : 'Pending'}</span></div>
-          </div>
-          <button type="button" class="action primary om-full-btn ${isDone ? 'is-done' : ''}" data-om-toggle-task="${escapeHtml(t.id)}">
-            ${isDone ? '✓✓ Confirmed — Mark Pending' : '✓✓ Confirm Updated in R-SOFT'}
-          </button>
-        </div>
-      </div>`;
-  }
-
-  function renderSummaryHtml(todayIso) {
-    const counts = getCompactCounts(todayIso);
-    const focusData = extractFocusItemsFromContext(safeContext());
-    const focusTotal = focusData.core.length + focusData.noncore.length;
-    const perm = getReminderPermissionStatus();
-    const listBuilt = buildSummaryListHtml(todayIso);
-
-    const filterButtons = [
-      ['to_start', `To Start / Update (${counts.to_start})`],
-      ['running', `Running (${counts.running})`],
-      ['to_close', `To Close (${counts.to_close})`],
-      ['all', `All (${counts.all})`]
-    ];
+  function renderCompareViewHtml() {
+    const stockStamp = comparison.hasStock
+      ? (comparison.stockTimestamp ? formatDateTimeShort(comparison.stockTimestamp) : 'Imported')
+      : 'Not loaded — import REG-STAT in Import tab';
+    const srcLbl = activeOfferSourceLabel();
+    const warnRows = comparison.warnings;
 
     return `
       <section class="card om-compact-card">
-        <div class="om-summary-bar">
-          <input id="omSummarySearch" class="om-compact-search" type="search" value="${escapeHtml(summarySearch)}" placeholder="Search product, code, campaign…" autocomplete="off">
-          <button type="button" class="action primary compact-action" id="omQuickImportBtn">+ Compare</button>
+        <div class="om-compare-meta">
+          <div class="mini" id="omStockStamp">Stock Report: <strong>${escapeHtml(stockStamp)}</strong></div>
+          ${srcLbl ? `<div class="mini om-source-line"><span>Offer: <strong>${escapeHtml(srcLbl)}</strong></span>${draft.parsedItems.length ? '<button type="button" class="text-button" id="omClearDraftBtn">Clear</button>' : ''}</div>` : ''}
         </div>
 
-        <div class="om-filter-pills" role="group" aria-label="Filter offer items">
-          ${filterButtons.map(([key, label]) => `
-            <button type="button" class="om-pill-btn ${summaryFilter === key ? 'active' : ''}" data-om-sum-filter="${key}">${escapeHtml(label)}</button>
-          `).join('')}
+        <div class="om-subtabs om-two-tabs" role="tablist" aria-label="Price comparison results">
+          <button type="button" role="tab" id="omTabNotUpdated" class="om-subtab-btn ${activeResultTab === 'not_updated' ? 'active' : ''}" aria-selected="${activeResultTab === 'not_updated'}" data-om-res-tab="not_updated">Not Updated (${comparison.notUpdated.length})</button>
+          <button type="button" role="tab" id="omTabUpdated" class="om-subtab-btn ${activeResultTab === 'updated' ? 'active' : ''}" aria-selected="${activeResultTab === 'updated'}" data-om-res-tab="updated">Updated (${comparison.updated.length})</button>
         </div>
 
-        ${focusTotal > 0 ? `
-          <div class="om-focus-strip">
-            <span>Imported FOCUS ready (${focusData.core.length} Core · ${focusData.noncore.length} Non-Core)</span>
-            <button type="button" class="action ghost compact-action" id="omSyncFocusBtn">Sync FOCUS</button>
+        <input id="omSearchInput" class="om-compact-search" type="search" value="${escapeHtml(searchQuery)}" placeholder="Search product or code" autocomplete="off">
+
+        ${warnRows.length ? `
+          <div class="om-warn-collapse">
+            <button type="button" class="om-warn-toggle" id="omToggleWarningsBtn" aria-expanded="${warningsOpen}">
+              <span>⚠ ${warnRows.length} item(s) need review / unmatched</span>
+              <span>${warningsOpen ? '▴' : '▾'}</span>
+            </button>
+            ${warningsOpen ? `
+              <div class="om-warn-list">
+                ${warnRows.slice(0, 80).map(w => `
+                  <div class="om-warn-item">
+                    <strong>${escapeHtml(w.item?.name || w.item?.code || 'Item')}</strong>
+                    <span>${w.item?.code ? `${escapeHtml(w.item.code)} · ` : ''}${escapeHtml(w.detail || 'Check item')}</span>
+                  </div>`).join('')}
+                ${warnRows.length > 80 ? `<div class="mini">+${warnRows.length - 80} more item(s).</div>` : ''}
+              </div>` : ''}
           </div>` : ''}
 
-        <div class="om-daily-rem-bar">
-          <button type="button" class="om-link-toggle" id="omToggleDailyRemBtn">
-            ${dailyPref.enabled ? `Daily reminder: ${escapeHtml(dailyPref.time)}` : '+ Daily reminder (optional)'}
-          </button>
-          ${dailyPanelOpen ? `
-            <div class="om-optional-box">
-              <label class="om-inline-check">
-                <input type="checkbox" id="omDailyEnabled" ${dailyPref.enabled ? 'checked' : ''}>
-                <span>Enable daily closing summary notification</span>
-              </label>
-              <div class="om-btn-row" style="align-items:center">
-                <input id="omDailyTime" type="time" value="${escapeHtml(dailyPref.time || DEFAULT_REMINDER_TIME)}" style="flex:0 0 130px;min-height:44px">
-                <button type="button" class="action primary compact-action" id="omSaveDailyRemBtn">Save Reminder</button>
-              </div>
-              ${hasNativeReminders() && perm.needsRuntimePermission ? `<button type="button" class="action ghost compact-action" id="omReqNotifPermBtn">Enable Notifications</button>` : ''}
-              ${!hasNativeReminders() ? `<div class="mini">OS notifications require the AUREM Android app.</div>` : ''}
-              ${dailyStatusMsg ? `<div class="mini">${escapeHtml(dailyStatusMsg)}</div>` : ''}
-            </div>` : ''}
-        </div>
-
-        <div id="omCompactGroups" class="om-groups-wrap">${listBuilt.html}</div>
-      </section>
-      ${renderTaskDetailModal(todayIso)}
-    `;
-  }
-
-  function renderComparisonHtml() {
-    const cmp = draft.comparison;
-    if (!cmp) return '';
-    const c = cmp.counts;
-    const statusLabels = {
-      all: `All (${cmp.total})`,
-      need_update: `Need Update (${c.need_update})`,
-      matched: `Matched (${c.matched})`,
-      not_found: `Not Found (${c.not_found})`,
-      needs_review: `Review (${c.needs_review})`
-    };
-    const visible = cmp.results.filter(r => draft.comparisonFilter === 'all' || r.status === draft.comparisonFilter);
-    const snapText = cmp.snapshotAt ? formatDateTimeShort(cmp.snapshotAt) : 'Not recorded';
-
-    return `
-      <section class="card om-compact-card" id="omCompareSection">
-        <div class="section-title">
-          <h2>Compare Only Result</h2>
-          <span class="tag">Not Saved</span>
-        </div>
-        <div class="mini">Baseline: REG-STAT snapshot (${escapeHtml(snapText)}) · verified R-SOFT LIVE used when cached.</div>
-        <div class="om-filter-pills">
-          ${Object.entries(statusLabels).map(([k, lbl]) => `
-            <button type="button" class="om-pill-btn ${draft.comparisonFilter === k ? 'active' : ''}" data-om-cmp-filter="${k}">${escapeHtml(lbl)}</button>
-          `).join('')}
-        </div>
-        <div class="om-compact-list">
-          ${visible.slice(0, 120).map(r => `
-            <div class="om-compact-row om-cmp-row cmp-${escapeHtml(r.status)}">
-              <div class="om-row-main">
-                <span class="om-row-name">${escapeHtml(r.item?.name || r.item?.code || 'Item')}</span>
-                <span class="om-row-sub">
-                  ${r.matchedCode || r.item?.code ? `${escapeHtml(r.matchedCode || r.item?.code)} · ` : ''}${escapeHtml(r.detail)}
-                </span>
-              </div>
-              <span class="om-cmp-pill cmp-${escapeHtml(r.status)}">${escapeHtml(
-                r.status === 'matched' ? 'Matched' :
-                r.status === 'need_update' ? 'Update' :
-                r.status === 'not_found' ? 'Missing' : 'Review'
-              )}</span>
-            </div>`).join('') || '<div class="om-empty">No items in this comparison filter.</div>'}
-        </div>
+        <div id="omCompareRows" class="om-compact-list">${buildComparisonListHtml()}</div>
       </section>`;
   }
 
-  function renderImportHtml() {
-    const isFocus = isFocusCampaignType(draft.campaignType);
-    const sheetsHtml = draft.sheetAnalyses.length
+  function renderImportViewHtml() {
+    const sheetsHtml = draft.sheetAnalyses.length > 1
       ? draft.sheetAnalyses.map(a => {
         const isCombined = draft.combinedSheetNames.includes(a.name);
         const checked = draft.selectedSheets.has(a.name);
@@ -957,32 +544,19 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
           <label class="om-sheet-item ${isCombined ? 'is-combined' : ''}">
             <input type="checkbox" data-om-sheet-check="${escapeHtml(a.name)}" ${checked ? 'checked' : ''} ${!a.parsed.hasHeader ? 'disabled' : ''}>
             <div class="om-sheet-meta">
-              <strong>${escapeHtml(a.name)} ${isCombined ? '<span class="om-badge task-pending">Combined</span>' : ''}</strong>
-              <span>${a.parsed.hasHeader ? `${a.itemCount} item(s) · Row ${a.parsed.headerRowIndex + 1}` : 'No header'}</span>
+              <strong>${escapeHtml(a.name)} ${isCombined ? '<span class="tag">Combined</span>' : ''}</strong>
+              <span>${a.parsed.hasHeader ? `${a.itemCount} item(s)` : 'No header'}</span>
             </div>
           </label>`;
       }).join('')
       : '';
 
-    const dupHtml = draft.duplicateMatches.length
-      ? `
-        <div class="om-dup-panel" id="omDuplicatePanel">
-          <strong>Existing Campaign Found</strong>
-          ${draft.duplicateMatches.map(m => `
-            <div class="om-dup-match">
-              <div><strong>${escapeHtml(m.name)}</strong> (${m.itemCount} item(s))</div>
-              <button type="button" class="action primary compact-action" data-om-update-existing="${escapeHtml(m.campaignId)}">Update Existing</button>
-            </div>`).join('')}
-          <div class="om-btn-row">
-            <button type="button" class="action ghost" id="omCreateSeparateBtn">Create Separate</button>
-            <button type="button" class="action ghost" id="omCancelDupBtn">Cancel</button>
-          </div>
-        </div>`
-      : '';
-
     return `
       <section class="card om-compact-card">
-        <div class="section-title"><h2>Import / Compare Offers</h2><span class="tag">.xlsx / .xls / .csv / Photo</span></div>
+        <div class="section-title">
+          <h2>Import Offer</h2>
+          <button type="button" class="action ghost compact-action" id="omBackToCompareBtn">← Results</button>
+        </div>
         <div class="om-upload-row">
           <label class="action primary om-upload-btn">
             Choose File
@@ -993,328 +567,164 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
             <input id="omOfferCamera" type="file" accept="image/*" capture="environment" hidden>
           </label>
         </div>
-        ${draft.sourceFile ? `<div class="mini">Source: <strong>${escapeHtml(draft.sourceFile)}</strong> · ${draft.parsedItems.length} item(s)</div>` : ''}
-        ${draft.pendingStatusNote ? `<div class="notice compact-pill">${escapeHtml(draft.pendingStatusNote)}</div>` : ''}
-        ${draft.pendingSaveError ? `<div class="notice warn">${escapeHtml(draft.pendingSaveError)}</div>` : ''}
+        <div class="mini">Supports .xlsx, .xls (text/HTML), .csv, .tsv, .txt, and offer photos. Compare Only is default.</div>
+        ${draft.sourceFile ? `<div class="mini">Loaded: <strong>${escapeHtml(draft.sourceFile)}</strong> · ${draft.parsedItems.length} item(s)</div>` : ''}
+        ${draft.statusMsg ? `<div class="notice compact-pill">${escapeHtml(draft.statusMsg)}</div>` : ''}
+        ${draft.errorMsg ? `<div class="notice warn">${escapeHtml(draft.errorMsg)}</div>` : ''}
         ${draft.parseWarnings.length ? `<div class="mini">${draft.parseWarnings.map(escapeHtml).join(' • ')}</div>` : ''}
         ${draft.combinedWarnings.map(w => `<div class="notice warn">${escapeHtml(w.message)}</div>`).join('')}
         ${sheetsHtml ? `<div class="om-sheet-list">${sheetsHtml}</div>` : ''}
         ${draft.parsedItems.length ? `
           <div class="om-btn-row">
-            <button type="button" class="action primary" id="omCompareOnlyBtn">Compare Only</button>
-            <button type="button" class="action ghost" id="omResetImportBtn">Clear</button>
+            <button type="button" class="action primary" id="omViewResultsBtn">View Comparison</button>
+            <button type="button" class="action ghost" id="omResetDraftBtn">Clear</button>
           </div>` : ''}
       </section>
 
-      ${renderComparisonHtml()}
-
       ${draft.parsedItems.length ? `
         <section class="card om-compact-card">
-          <div class="section-title"><h2>Optional: Save Offer</h2><span class="tag">Optional</span></div>
-          <label class="field">Campaign Name
-            <input id="omCampaignName" type="text" value="${escapeHtml(draft.campaignName)}" placeholder="Offer name" autocomplete="off">
+          <div class="section-title"><h2>Save Offer (Optional)</h2><span class="tag">Optional</span></div>
+          <label class="field">Offer Name
+            <input id="omOfferName" type="text" value="${escapeHtml(draft.offerName)}" placeholder="Offer name" autocomplete="off">
           </label>
           <label class="field">Type
-            <select id="omCampaignType">
-              ${CAMPAIGN_TYPES.map(t => `<option value="${escapeHtml(t.id)}" ${draft.campaignType === t.id ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
+            <select id="omOfferType">
+              ${CAMPAIGN_TYPES.map(t => `<option value="${escapeHtml(t.id)}" ${draft.offerType === t.id ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
             </select>
           </label>
-
           <div class="om-opt-toggles">
             <button type="button" class="om-opt-chip ${draft.datesOpen ? 'active' : ''}" id="omToggleDatesBtn">+ Dates</button>
             <button type="button" class="om-opt-chip ${draft.reminderOpen || draft.reminderEnabled ? 'active' : ''}" id="omToggleReminderBtn">+ Reminder</button>
           </div>
-
           ${draft.datesOpen ? `
             <div class="om-optional-box">
-              ${isFocus ? `
-                <div class="om-btn-row" style="align-items:flex-end">
-                  <input id="omFocusMonth" type="month" value="${escapeHtml(draft.focusMonth)}" style="flex:1 1 140px;min-height:44px">
-                  <button type="button" class="action ghost compact-action" id="omProposeFocusDatesBtn">Use Month</button>
-                </div>` : ''}
               <div class="input-grid">
-                <label class="field">Start Date
-                  <input id="omStartDate" type="date" value="${escapeHtml(draft.startDate)}">
-                </label>
-                <label class="field">End Date
-                  <input id="omEndDate" type="date" value="${escapeHtml(draft.endDate)}">
-                </label>
+                <label class="field">Start Date<input id="omStartDate" type="date" value="${escapeHtml(draft.startDate)}"></label>
+                <label class="field">End Date<input id="omEndDate" type="date" value="${escapeHtml(draft.endDate)}"></label>
               </div>
-              <div class="mini">Dates are optional and never auto-invented or auto-connected to reminders.</div>
             </div>` : ''}
-
           ${draft.reminderOpen ? `
             <div class="om-optional-box">
               <label class="om-inline-check">
                 <input type="checkbox" id="omReminderEnabled" ${draft.reminderEnabled ? 'checked' : ''}>
-                <span>Schedule optional notification reminder</span>
+                <span>Optional closing reminder</span>
               </label>
               <div class="input-grid">
-                <label class="field">Date
-                  <input id="omReminderDate" type="date" value="${escapeHtml(draft.reminderDate || draft.endDate || '')}">
-                </label>
-                <label class="field">Time (suggested 21:00)
-                  <input id="omReminderTime" type="time" value="${escapeHtml(draft.reminderTime || DEFAULT_REMINDER_TIME)}">
-                </label>
+                <label class="field">Date<input id="omReminderDate" type="date" value="${escapeHtml(draft.reminderDate || draft.endDate || '')}"></label>
+                <label class="field">Time (suggested 21:00)<input id="omReminderTime" type="time" value="${escapeHtml(draft.reminderTime || DEFAULT_REMINDER_TIME)}"></label>
               </div>
             </div>` : ''}
-
-          ${dupHtml}
           <button type="button" class="action primary om-full-btn" id="omSaveCampaignBtn">Save Offer</button>
+        </section>` : ''}
+
+      ${campaigns.length ? `
+        <section class="card om-compact-card">
+          <button type="button" class="om-warn-toggle" id="omToggleSavedListsBtn" aria-expanded="${savedListsOpen}">
+            <span>Saved Offer Lists (${campaigns.length})</span>
+            <span>${savedListsOpen ? '▴' : '▾'}</span>
+          </button>
+          ${savedListsOpen ? `
+            <div class="om-compact-list">
+              ${campaigns.map(c => `
+                <div class="om-compact-row">
+                  <div class="om-row-main">
+                    <span class="om-row-name">${escapeHtml(c.name || 'Saved Offer')}</span>
+                    <span class="om-row-code">${Array.isArray(c.items) ? c.items.length : (c.itemCount || 0)} item(s)${c.endDate ? ` · End ${escapeHtml(formatDisplayDate(c.endDate))}` : ''}</span>
+                  </div>
+                  <button type="button" class="action ghost compact-action" data-om-delete-offer="${escapeHtml(c.id)}">Remove</button>
+                </div>`).join('')}
+            </div>` : ''}
         </section>` : ''}
     `;
   }
 
-  function renderCampaignDetailHtml(camp, todayIso) {
-    const validity = camp.startDate && camp.endDate ? getCampaignValidityStatus(camp, todayIso) : 'upcoming';
-    const campTasks = tasks.filter(t => t.campaignId === camp.id);
-    const taskByKey = new Map(campTasks.map(t => [`${t.itemKey}::${t.action}`, t]));
-
-    return `
-      <section class="card om-compact-card" id="omCampaignDetail">
-        <div class="section-title">
-          <h2>${escapeHtml(camp.name)}</h2>
-          <button type="button" class="action ghost compact-action" id="omBackToHistoryBtn">← Back</button>
-        </div>
-        <div class="om-meta-line">
-          <span>${escapeHtml(getCampaignTypeLabel(camp.type))}</span>
-          <span>${camp.startDate ? escapeHtml(formatDisplayDate(camp.startDate)) : 'No start'} → ${camp.endDate ? escapeHtml(formatDisplayDate(camp.endDate)) : 'No end'}</span>
-          ${camp.reminderEnabled && camp.reminderDate ? `<span>Reminder: ${escapeHtml(formatReminderLabel(camp.reminderDate, camp.reminderTime || DEFAULT_REMINDER_TIME))}</span>` : ''}
-        </div>
-        <div class="om-compact-list">
-          ${(camp.items || []).map(it => {
-            const st = taskByKey.get(`${it.itemKey}::start`);
-            const ex = taskByKey.get(`${it.itemKey}::expiry`);
-            const primary = ex && ex.dueDate && ex.dueDate <= todayIso && ex.status !== 'completed' ? ex : (st || ex);
-            const isDone = primary?.status === 'completed';
-            return `
-              <div class="om-compact-row ${isDone ? 'is-done' : ''}">
-                <div class="om-row-main">
-                  <span class="om-row-name">${escapeHtml(it.name || it.code)}</span>
-                  <span class="om-row-sub">${[it.code, it.retail ? `₹${it.retail}` : '', it.offer].filter(Boolean).map(escapeHtml).join(' · ')}</span>
-                </div>
-                ${primary ? `<button type="button" class="om-tick-btn ${isDone ? 'is-done' : ''}" data-om-toggle-task="${escapeHtml(primary.id)}" aria-label="Toggle confirmation">${DOUBLE_TICK_SVG}</button>` : ''}
-              </div>`;
-          }).join('')}
-        </div>
-        <button type="button" class="action ghost danger-text" data-om-delete-campaign="${escapeHtml(camp.id)}">Delete Campaign</button>
-      </section>`;
-  }
-
-  function renderHistoryHtml(todayIso) {
-    if (activeDetailCampaignId) {
-      const found = campaigns.find(c => c.id === activeDetailCampaignId);
-      if (found) return renderCampaignDetailHtml(found, todayIso);
-      activeDetailCampaignId = null;
-    }
-
-    const filtered = filterCampaignHistory(campaigns, {
-      search: historySearch,
-      type: historyTypeFilter,
-      status: historyStatusFilter
-    }, todayIso);
-
-    const listHtml = filtered.length
-      ? filtered.map(c => {
-        const cTasks = tasks.filter(t => t.campaignId === c.id);
-        const doneCount = cTasks.filter(t => t.status === 'completed').length;
-        return `
-          <button type="button" class="om-compact-row om-row-btn" data-om-open-campaign="${escapeHtml(c.id)}">
-            <div class="om-row-main">
-              <span class="om-row-name">${escapeHtml(c.name)}</span>
-              <span class="om-row-sub">${escapeHtml(getCampaignTypeLabel(c.type))} · ${Number(c.itemCount || c.items?.length || 0)} item(s) · ${doneCount}/${cTasks.length} done</span>
-            </div>
-            <span class="om-badge validity-${escapeHtml(c.validityStatus)}">${c.startDate && c.endDate ? getValidityBadgeLabel(c.validityStatus) : 'Saved'}</span>
-          </button>`;
-      }).join('')
-      : `<div class="om-empty">${campaigns.length ? 'No campaigns match these filters.' : 'No saved campaigns yet.'}</div>`;
-
-    return `
-      <section class="card om-compact-card">
-        <div class="section-title"><h2>History</h2><span class="tag">${filtered.length}/${campaigns.length}</span></div>
-        <div class="om-filter-grid">
-          <input id="omHistorySearch" type="search" value="${escapeHtml(historySearch)}" placeholder="Search campaign…" autocomplete="off">
-          <select id="omHistoryType">
-            <option value="all" ${historyTypeFilter === 'all' ? 'selected' : ''}>All Types</option>
-            ${CAMPAIGN_TYPES.map(t => `<option value="${escapeHtml(t.id)}" ${historyTypeFilter === t.id ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
-          </select>
-          <select id="omHistoryStatus">
-            <option value="all" ${historyStatusFilter === 'all' ? 'selected' : ''}>All</option>
-            <option value="active" ${historyStatusFilter === 'active' ? 'selected' : ''}>Active</option>
-            <option value="upcoming" ${historyStatusFilter === 'upcoming' ? 'selected' : ''}>Upcoming</option>
-            <option value="expired" ${historyStatusFilter === 'expired' ? 'selected' : ''}>Expired</option>
-          </select>
-        </div>
-        <div class="om-compact-list">${listHtml}</div>
-      </section>`;
-  }
-
   function bindEvents() {
-    mount.querySelectorAll('[data-om-subtab]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeSubTab = btn.dataset.omSubtab;
-        if (activeSubTab !== 'history') activeDetailCampaignId = null;
-        render();
-      });
+    document.getElementById('omImportToggleBtn')?.addEventListener('click', () => {
+      activeView = activeView === 'import' ? 'compare' : 'import';
+      render();
     });
-
-    document.getElementById('omQuickImportBtn')?.addEventListener('click', () => {
-      activeSubTab = 'import';
+    document.getElementById('omBackToCompareBtn')?.addEventListener('click', () => {
+      activeView = 'compare';
+      render();
+    });
+    document.getElementById('omViewResultsBtn')?.addEventListener('click', () => {
+      activeView = 'compare';
+      recomputeComparisons();
+      render();
+    });
+    document.getElementById('omClearDraftBtn')?.addEventListener('click', () => {
+      draft = createEmptyDraft();
+      recomputeComparisons();
+      render();
+    });
+    document.getElementById('omResetDraftBtn')?.addEventListener('click', () => {
+      draft = createEmptyDraft();
+      recomputeComparisons();
       render();
     });
 
-    document.getElementById('omSummarySearch')?.addEventListener('input', e => {
-      summarySearch = e.target.value;
-      updateSummaryListDom();
-    });
-
-    mount.querySelectorAll('[data-om-sum-filter]').forEach(btn => {
+    mount.querySelectorAll('[data-om-res-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
-        summaryFilter = btn.dataset.omSumFilter;
-        updateSummaryListDom();
+        activeResultTab = btn.dataset.omResTab;
+        updateListDom();
       });
     });
 
-    document.getElementById('omSyncFocusBtn')?.addEventListener('click', handleSyncFocusFromContext);
-    document.getElementById('omToggleDailyRemBtn')?.addEventListener('click', () => {
-      dailyPanelOpen = !dailyPanelOpen;
-      render();
-    });
-    document.getElementById('omSaveDailyRemBtn')?.addEventListener('click', handleSaveDailyReminder);
-    document.getElementById('omReqNotifPermBtn')?.addEventListener('click', () => {
-      requestReminderPermission();
-      notify('Notification permission dialog requested.');
+    // Update list in place so Android IME keyboard never closes while typing
+    document.getElementById('omSearchInput')?.addEventListener('input', e => {
+      searchQuery = e.target.value;
+      updateListDom();
     });
 
-    mount.querySelectorAll('[data-om-toggle-task]').forEach(btn => {
-      btn.addEventListener('click', () => handleToggleTask(btn.dataset.omToggleTask));
-    });
-    mount.querySelectorAll('[data-om-open-task]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeDetailTaskId = btn.dataset.omOpenTask;
-        render();
-      });
-    });
-    document.getElementById('omCloseTaskDetailBtn')?.addEventListener('click', () => {
-      activeDetailTaskId = null;
+    document.getElementById('omToggleWarningsBtn')?.addEventListener('click', () => {
+      warningsOpen = !warningsOpen;
       render();
     });
-    document.getElementById('omTaskDetailBackdrop')?.addEventListener('click', e => {
-      if (e.target.id === 'omTaskDetailBackdrop') {
-        activeDetailTaskId = null;
-        render();
-      }
+    document.getElementById('omToggleSavedListsBtn')?.addEventListener('click', () => {
+      savedListsOpen = !savedListsOpen;
+      render();
     });
 
-    document.getElementById('omOfferFile')?.addEventListener('change', e => {
-      const f = e.target.files?.[0];
-      if (f) handleFileSelected(f);
-    });
-    document.getElementById('omOfferCamera')?.addEventListener('change', e => {
-      const f = e.target.files?.[0];
-      if (f) handleFileSelected(f);
-    });
+    document.getElementById('omOfferFile')?.addEventListener('change', e => handleFileSelected(e.target.files?.[0]));
+    document.getElementById('omOfferCamera')?.addEventListener('change', e => handleFileSelected(e.target.files?.[0]));
 
     mount.querySelectorAll('[data-om-sheet-check]').forEach(chk => {
       chk.addEventListener('change', () => {
-        const name = chk.dataset.omSheetCheck;
-        if (chk.checked) draft.selectedSheets.add(name);
-        else draft.selectedSheets.delete(name);
+        const sName = chk.dataset.omSheetCheck;
+        if (chk.checked) draft.selectedSheets.add(sName);
+        else draft.selectedSheets.delete(sName);
         recomputeDraftItems();
         render();
       });
     });
 
-    document.getElementById('omCompareOnlyBtn')?.addEventListener('click', runComparison);
-    mount.querySelectorAll('[data-om-cmp-filter]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        draft.comparisonFilter = btn.dataset.omCmpFilter;
-        render();
-      });
-    });
-
-    document.getElementById('omCampaignName')?.addEventListener('input', e => {
-      draft.campaignName = e.target.value;
-      draft.duplicateMatches = [];
-    });
-    document.getElementById('omCampaignType')?.addEventListener('change', e => {
-      draft.campaignType = e.target.value;
-      draft.duplicateMatches = [];
-      render();
-    });
-    document.getElementById('omToggleDatesBtn')?.addEventListener('click', () => {
-      draft.datesOpen = !draft.datesOpen;
-      render();
-    });
-    document.getElementById('omToggleReminderBtn')?.addEventListener('click', () => {
-      draft.reminderOpen = !draft.reminderOpen;
-      render();
-    });
-    document.getElementById('omFocusMonth')?.addEventListener('change', e => { draft.focusMonth = e.target.value; });
-    document.getElementById('omProposeFocusDatesBtn')?.addEventListener('click', applyFocusMonthProposal);
-    document.getElementById('omStartDate')?.addEventListener('change', e => { draft.startDate = e.target.value; draft.duplicateMatches = []; });
-    document.getElementById('omEndDate')?.addEventListener('change', e => { draft.endDate = e.target.value; draft.duplicateMatches = []; });
+    document.getElementById('omOfferName')?.addEventListener('input', e => { draft.offerName = e.target.value; });
+    document.getElementById('omOfferType')?.addEventListener('change', e => { draft.offerType = e.target.value; });
+    document.getElementById('omToggleDatesBtn')?.addEventListener('click', () => { draft.datesOpen = !draft.datesOpen; render(); });
+    document.getElementById('omToggleReminderBtn')?.addEventListener('click', () => { draft.reminderOpen = !draft.reminderOpen; render(); });
+    document.getElementById('omStartDate')?.addEventListener('change', e => { draft.startDate = e.target.value; });
+    document.getElementById('omEndDate')?.addEventListener('change', e => { draft.endDate = e.target.value; });
     document.getElementById('omReminderEnabled')?.addEventListener('change', e => { draft.reminderEnabled = !!e.target.checked; });
     document.getElementById('omReminderDate')?.addEventListener('change', e => { draft.reminderDate = e.target.value; });
     document.getElementById('omReminderTime')?.addEventListener('change', e => { draft.reminderTime = e.target.value || DEFAULT_REMINDER_TIME; });
+    document.getElementById('omSaveCampaignBtn')?.addEventListener('click', handleSaveOffer);
 
-    document.getElementById('omSaveCampaignBtn')?.addEventListener('click', () => commitCampaignSave({ mode: 'new' }));
-    document.getElementById('omResetImportBtn')?.addEventListener('click', () => {
-      draft = createEmptyDraft();
-      render();
-    });
-    mount.querySelectorAll('[data-om-update-existing]').forEach(btn => {
-      btn.addEventListener('click', () => commitCampaignSave({ mode: 'update', targetCampaignId: btn.dataset.omUpdateExisting }));
-    });
-    document.getElementById('omCreateSeparateBtn')?.addEventListener('click', () => commitCampaignSave({ mode: 'new', targetCampaignId: '__force_new__' }));
-    document.getElementById('omCancelDupBtn')?.addEventListener('click', () => { draft.duplicateMatches = []; render(); });
-
-    document.getElementById('omHistorySearch')?.addEventListener('input', e => {
-      historySearch = e.target.value;
-      const caret = e.target.selectionStart;
-      render();
-      const el = document.getElementById('omHistorySearch');
-      if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch {} }
-    });
-    document.getElementById('omHistoryType')?.addEventListener('change', e => { historyTypeFilter = e.target.value; render(); });
-    document.getElementById('omHistoryStatus')?.addEventListener('change', e => { historyStatusFilter = e.target.value; render(); });
-    mount.querySelectorAll('[data-om-open-campaign]').forEach(btn => {
-      btn.addEventListener('click', () => { activeDetailCampaignId = btn.dataset.omOpenCampaign; render(); });
-    });
-    document.getElementById('omBackToHistoryBtn')?.addEventListener('click', () => { activeDetailCampaignId = null; render(); });
-    mount.querySelectorAll('[data-om-delete-campaign]').forEach(btn => {
-      btn.addEventListener('click', () => handleDeleteCampaign(btn.dataset.omDeleteCampaign));
+    mount.querySelectorAll('[data-om-delete-offer]').forEach(btn => {
+      btn.addEventListener('click', () => handleDeleteSavedOffer(btn.dataset.omDeleteOffer));
     });
   }
 
   function render() {
-    const todayIso = getLocalTodayIso();
-    let bodyHtml = '';
-    if (loadError) {
-      bodyHtml = `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`;
-    } else if (activeSubTab === 'import') {
-      bodyHtml = renderImportHtml();
-    } else if (activeSubTab === 'history') {
-      bodyHtml = renderHistoryHtml(todayIso);
-    } else {
-      bodyHtml = renderSummaryHtml(todayIso);
-    }
+    const bodyHtml = loadError
+      ? `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`
+      : (activeView === 'import' ? renderImportViewHtml() : renderCompareViewHtml());
 
     mount.innerHTML = `
       <div class="om-shell" id="offerManagerShell">
         <section class="card om-header-card">
-          <div>
-            <div class="eyebrow">AUREM / OFFER MANAGER</div>
-            <h1>Offer Manager</h1>
-          </div>
-          <span class="om-today-pill">${escapeHtml(formatDisplayDate(todayIso))}</span>
+          <h1>Offer Manager</h1>
+          <button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Comparison' : 'Import Offer'}</button>
         </section>
-        <div id="omGlobalNotice" class="notice hidden" role="status"></div>
-        <nav class="om-subtabs" aria-label="Offer Manager sections">
-          <button type="button" id="omTabSummary" class="om-subtab-btn ${activeSubTab === 'summary' ? 'active' : ''}" data-om-subtab="summary">Summary</button>
-          <button type="button" id="omTabImport" class="om-subtab-btn ${activeSubTab === 'import' ? 'active' : ''}" data-om-subtab="import">Import / Compare</button>
-          <button type="button" id="omTabHistory" class="om-subtab-btn ${activeSubTab === 'history' ? 'active' : ''}" data-om-subtab="history">History</button>
-        </nav>
         ${bodyHtml}
       </div>
     `;
@@ -1323,22 +733,28 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
   async function show() {
     await ensureLoaded(false);
+    recomputeComparisons();
     render();
   }
 
   async function refresh() {
     await ensureLoaded(true);
+    recomputeComparisons();
     render();
   }
 
+  // Automatically recalculate price comparisons whenever a new Stock/FOCUS report is imported
+  window.addEventListener('aurem-master-updated', () => {
+    if (!loaded) return;
+    recomputeComparisons();
+    if (!mount.classList.contains('hidden')) render();
+  });
+
   window.auremRenderOfferManager = show;
   window.auremOfferManagerRefresh = refresh;
-  window.auremSetOfferSubTab = sub => {
-    if (sub === 'summary' || sub === 'import' || sub === 'history') {
-      activeSubTab = sub;
-      if (sub !== 'history') activeDetailCampaignId = null;
-      show();
-    }
+  window.auremSetOfferSubTab = tab => {
+    activeView = tab === 'import' ? 'import' : 'compare';
+    show();
   };
 
   return { show, refresh };

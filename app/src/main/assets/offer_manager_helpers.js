@@ -1298,3 +1298,61 @@ export function parseHtmlTableRows(htmlText = '') {
   return rows;
 }
 
+/**
+ * Pure price comparison wrapper returning ONLY two main buckets
+ * (`notUpdated`, `updated`) plus a separate `warnings` list for unmatched,
+ * ambiguous, or unclear-price rows (never classified as updated).
+ */
+export function compareOfferSets(offerItems = [], context = {}, { liveSnapshots = null } = {}) {
+  const hasStock = !!(context?.master?.products && Object.keys(context.master.products).length);
+  const cmp = compareOfferItems(offerItems, context, { liveSnapshots });
+  const notUpdated = [];
+  const updated = [];
+  const warnings = [];
+  for (const r of cmp.results) {
+    if (r.status === 'matched') updated.push(r);
+    else if (r.status === 'need_update') notUpdated.push(r);
+    else warnings.push(r);
+  }
+  return {
+    notUpdated,
+    updated,
+    warnings,
+    hasStock,
+    stockTimestamp: cmp.snapshotAt || '',
+    total: cmp.total
+  };
+}
+
+/**
+ * Combines saved offer lists (newest first, deduped by itemKey) and any
+ * existing CORE/NON-CORE FOCUS imports that carry an explicit offer SP.
+ */
+export function collectOfferItemsForComparison(campaigns = [], context = {}) {
+  const seen = new Set();
+  const combined = [];
+  const ordered = [...(Array.isArray(campaigns) ? campaigns : [])].sort((a, b) =>
+    String(b?.updatedAt || b?.importedAt || '').localeCompare(String(a?.updatedAt || a?.importedAt || ''))
+  );
+  for (const camp of ordered) {
+    for (const it of Array.isArray(camp?.items) ? camp.items : []) {
+      const key = it?.itemKey || makeItemKey(it);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      combined.push({ ...it, itemKey: key, sourceLabel: camp?.name || 'Saved Offer' });
+    }
+  }
+  // Automatically reuse imported FOCUS lists that already contain valid numeric SP
+  const focus = extractFocusItemsFromContext(context);
+  for (const it of [...focus.core, ...focus.noncore]) {
+    const spCents = parseMoneyCents(it?.retail);
+    if (spCents === null || spCents <= 0) continue;
+    const key = it.itemKey || makeItemKey(it);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combined.push({ ...it, itemKey: key, sourceLabel: it.sheetName || 'FOCUS' });
+  }
+  return combined;
+}
+
+
