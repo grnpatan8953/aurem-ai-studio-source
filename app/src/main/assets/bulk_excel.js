@@ -25,10 +25,10 @@ import {
 import {
   evaluateOfferForProduct,
   parseOfferInstruction,
-  parseOfferOcrText,
   isLegacyBinaryXls,
   parseHtmlTableRows
 } from './offer_manager_helpers.js';
+import { runTableOcr, parseOcrTablePayload } from './ocr_table_parser.js';
 
 export const CORE_BOARD_SIZES = ['1/20', '1/9', '1/8', '1/4', '1/3', '1/2', '1/1'];
 export const CORE_SELECTABLE_SIZES = ['1/20', '1/8', '1/4', '1/3', '1/2', '1/1'];
@@ -161,7 +161,7 @@ const NAME_SYNONYMS = ['ITEM NAME', 'PRODUCT NAME', 'NAME', 'DESCRIPTION', 'PART
 const SIZE_SYNONYMS = ['BOARD SIZE', 'SIZE', 'FORMAT', 'BOARD FORMAT', 'PAPER SIZE'];
 const EXPLICIT_COPIES_SYNONYMS = ['PHYSICAL COPIES', 'COPIES', 'NO OF COPIES', 'PRINT COPIES', 'BOARDS', 'NO OF BOARDS', 'NOS'];
 const FALLBACK_COPIES_SYNONYMS = ['QTY', 'QUANTITY'];
-const SP_SYNONYMS = ['SELLING PRICE', 'SP', 'RETAIL', 'RETAIL PRICE', 'OFFER PRICE', 'SALE PRICE'];
+const SP_SYNONYMS = ['SELLING PRICE', 'SP', 'NEW SP', 'RETAIL', 'NEW RETAIL', 'RETAIL PRICE', 'OFFER PRICE', 'SALE PRICE'];
 const OFFER_SYNONYMS = ['OFFER', 'OFFER INSTRUCTION', 'OFFER RULE', 'OFFER DETAIL', 'OFFER DETAILS', 'SCHEME', 'PROMO', 'DISCOUNT', 'DISC'];
 const REVIEW_NOTE_SYNONYMS = ['REVIEW NOTE', 'OCR REVIEW'];
 const MRP_SYNONYMS = ['MRP', 'MAX RETAIL PRICE', 'M R P'];
@@ -732,33 +732,6 @@ function readFileAsRawBase64(file) {
   });
 }
 
-function runBulkFileOcr(rawBase64) {
-  if (typeof window === 'undefined' || typeof window.AUREMNative?.recognizeFullText !== 'function') {
-    return Promise.reject(Error('Photo OCR requires the AUREM Android app (ML Kit text recognition).'));
-  }
-  const id = `ftb-ocr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (window._auremOcrPending?.id === id) window._auremOcrPending = null;
-      reject(Error('OCR timed out. Try a clearer, closer photo.'));
-    }, 18000);
-    window._auremOcrPending = {
-      id,
-      resolve: text => {
-        clearTimeout(timer);
-        resolve(String(text || ''));
-      }
-    };
-    try {
-      window.AUREMNative.recognizeFullText(rawBase64, id);
-    } catch (err) {
-      clearTimeout(timer);
-      if (window._auremOcrPending?.id === id) window._auremOcrPending = null;
-      reject(err);
-    }
-  });
-}
-
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|heic|heif)$/i;
 
 export async function readBulkFileSheets(file) {
@@ -767,19 +740,20 @@ export async function readBulkFileSheets(file) {
   const mime = String(file.type || '').toLowerCase();
   if (mime.startsWith('image/') || IMAGE_EXT_RE.test(name)) {
     const b64 = await readFileAsRawBase64(file);
-    const ocrText = await runBulkFileOcr(b64);
-    const parsed = parseOfferOcrText(ocrText);
+    const ocrPayload = await runTableOcr(b64, 'ftb-ocr');
+    const parsed = parseOcrTablePayload(ocrPayload);
     if (!parsed.items.length) {
-      throw Error('No readable product/offer lines found in this photo. Try a clearer image.');
+      throw Error('No readable product/offer rows found in this photo. Try a clearer crop or import Excel/CSV.');
     }
     const rows = [
-      ['CODE', 'ITEM NAME', 'OFFER', 'SELLING PRICE', 'REVIEW NOTE'],
+      ['CODE', 'ITEM NAME', 'MRP', 'NEW SP', 'OFFER', 'REVIEW NOTE'],
       ...parsed.items.map(it => [
         it.code || '',
         it.name || '',
-        it.offer || '',
+        it.mrp || '',
         it.retail || '',
-        it.needsReview ? (it.reviewReason || 'Uncertain OCR line — verify manually.') : ''
+        it.offer || '',
+        it.needsReview ? (it.reviewReason || 'Uncertain OCR row — verify manually.') : ''
       ])
     ];
     return [{ name: `OCR: ${name}`, rows }];
@@ -969,16 +943,10 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
       const valBox = $('bulkValidationSummary');
       if (valBox) {
         if (review.length || warnings.length) {
-          const lines = [];
-          for (const it of review.slice(0, 10)) {
-            lines.push(`Row ${it.rowNumber} (Invalid): ${it.issues.join('; ')}`);
-          }
-          for (const it of warnings.slice(0, 5)) {
-            lines.push(`Row ${it.rowNumber} (Warning): ${it.warnings.join('; ')}`);
-          }
-          const extra = Math.max(0, review.length - 10) + Math.max(0, warnings.length - 5);
-          if (extra > 0) lines.push(`+${extra} more row(s) — filter by Invalid below to inspect.`);
-          valBox.textContent = lines.join(' | ');
+          const parts = [];
+          if (review.length) parts.push(`${review.length} row(s) need review — tap Invalid to inspect details.`);
+          if (warnings.length) parts.push(`${warnings.length} row(s) have warnings.`);
+          valBox.textContent = parts.join(' · ');
           valBox.className = 'notice ' + (review.length ? 'warn' : '');
           valBox.classList.remove('hidden');
         } else {

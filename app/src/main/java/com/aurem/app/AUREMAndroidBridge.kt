@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.media.ExifInterface
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -23,6 +24,7 @@ import org.json.JSONObject
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
@@ -181,6 +183,85 @@ class AUREMAndroidBridge(private val activity: Activity) {
                     bitmap.recycle()
                 }
         } catch (e: Exception) {
+            activity.runOnUiThread { webViewCallback("window.onAuremOcrResult(${JSONObject.quote(requestId)},'')") }
+        }
+    }
+
+    /**
+     * Table-aware OCR returning ML Kit blocks, lines, elements and bounding boxes
+     * (with EXIF orientation applied) so Offer Manager and FILE TO BOARDS can
+     * reconstruct rows/columns dynamically without fragile line-based parsing.
+     */
+    @JavascriptInterface
+    fun recognizeTableLayout(base64Image: String, requestId: String) {
+        try {
+            val bytes = Base64.decode(base64Image, Base64.DEFAULT)
+            val rotationDegrees = try {
+                val exif = ExifInterface(ByteArrayInputStream(bytes))
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            } catch (_: Exception) {
+                0
+            }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw IllegalArgumentException("Image could not be decoded")
+            val uprightW = if (rotationDegrees == 90 || rotationDegrees == 270) bitmap.height else bitmap.width
+            val uprightH = if (rotationDegrees == 90 || rotationDegrees == 270) bitmap.width else bitmap.height
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(InputImage.fromBitmap(bitmap, rotationDegrees))
+                .addOnSuccessListener { result ->
+                    val root = JSONObject()
+                    root.put("width", uprightW)
+                    root.put("height", uprightH)
+                    root.put("rotation", rotationDegrees)
+                    root.put("text", result.text)
+                    val blocksArr = JSONArray()
+                    for (block in result.textBlocks) {
+                        val bObj = JSONObject()
+                        bObj.put("text", block.text)
+                        block.boundingBox?.let { rect ->
+                            bObj.put("box", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
+                        }
+                        val linesArr = JSONArray()
+                        for (line in block.lines) {
+                            val lObj = JSONObject()
+                            lObj.put("text", line.text)
+                            line.boundingBox?.let { rect ->
+                                lObj.put("box", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
+                            }
+                            val elemsArr = JSONArray()
+                            for (el in line.elements) {
+                                val eObj = JSONObject()
+                                eObj.put("text", el.text)
+                                el.boundingBox?.let { rect ->
+                                    eObj.put("box", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
+                                }
+                                elemsArr.put(eObj)
+                            }
+                            lObj.put("elements", elemsArr)
+                            linesArr.put(lObj)
+                        }
+                        bObj.put("lines", linesArr)
+                        blocksArr.put(bObj)
+                    }
+                    root.put("blocks", blocksArr)
+                    val json = root.toString()
+                    activity.runOnUiThread {
+                        webViewCallback("window.onAuremOcrResult(${JSONObject.quote(requestId)},${JSONObject.quote(json)})")
+                    }
+                    recognizer.close()
+                    bitmap.recycle()
+                }
+                .addOnFailureListener {
+                    activity.runOnUiThread { webViewCallback("window.onAuremOcrResult(${JSONObject.quote(requestId)},'')") }
+                    recognizer.close()
+                    bitmap.recycle()
+                }
+        } catch (_: Exception) {
             activity.runOnUiThread { webViewCallback("window.onAuremOcrResult(${JSONObject.quote(requestId)},'')") }
         }
     }

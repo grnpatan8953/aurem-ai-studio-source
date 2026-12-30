@@ -31,6 +31,7 @@ import {exportDataAsCsv,exportDataAsExcel,parsePortabilityBundle,PORTABILITY_FOR
 import {uint8ArrayToBase64} from './backup.js';
 import {mountOfferManager} from './offer_manager.js';
 import {mountVkf9Manager} from './vkf9_manager.js';
+import {FOCUS_STORAGE_KEYS,extractFocusOfferEntriesFromSheets,compareFocusTransitions} from './focus_transition.js';
 
 const $=id=>document.getElementById(id);
 
@@ -598,6 +599,27 @@ function saveHistory(){if(typeof window!=='undefined'&&window.__auremTutorialPra
  return dbWrite;
 
 }
+async function readFocusTransitionStore(){
+ if(!saveOK)return{snapshots:{core:null,noncore:null},transitions:{core:null,noncore:null,history:[]}};
+ const db=await openDb();
+ try{
+  return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('data','readonly'),store=tx.objectStore('data');
+   const out={snapshots:{core:null,noncore:null},transitions:{core:null,noncore:null,history:[]}};
+   const r1=store.get(FOCUS_STORAGE_KEYS.snapshots),r2=store.get(FOCUS_STORAGE_KEYS.transitions);
+   r1.onsuccess=()=>{if(r1.result&&typeof r1.result==='object')out.snapshots={core:r1.result.core||null,noncore:r1.result.noncore||null};};
+   r2.onsuccess=()=>{if(r2.result&&typeof r2.result==='object')out.transitions={core:r2.result.core||null,noncore:r2.result.noncore||null,history:Array.isArray(r2.result.history)?r2.result.history:[]};};
+   tx.oncomplete=()=>resolve(out);
+   tx.onerror=()=>reject(tx.error||Error('Could not read FOCUS snapshots'));
+  });
+ }finally{db.close();}
+}
+async function writeFocusTransitionStore({snapshots,transitions}){
+ if(!saveOK)return;
+ const sClone=structuredClone(snapshots),tClone=structuredClone(transitions);
+ dbWrite=dbWrite.catch(()=>{}).then(async()=>{const db=await openDb();try{await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data');store.put(sClone,FOCUS_STORAGE_KEYS.snapshots);store.put(tClone,FOCUS_STORAGE_KEYS.transitions);tx.oncomplete=res;tx.onerror=()=>rej(tx.error||Error('Could not save FOCUS transitions'));})}finally{db.close()}});
+ return dbWrite;
+}
 
 function importYield(){return new Promise(resolve=>setTimeout(resolve,0))}
 function setImportProgress(value,label,kind=''){$('importProgress').value=Math.max(0,Math.min(100,value));$('importProgressText').textContent=label;$('importProgressText').className='mini'+(kind?' '+kind:'')}
@@ -651,6 +673,40 @@ async function importReports(){
   eanLibrary=applied.eanLibrary;
   setImportProgress(92,'Saving locally…');await importYield();
   await persistImportedState({writeMaster:!!(reg||(ean&&state.master)),writeLibrary:!!(reg||ean)});
+  if(month||(f&&p)||ncFocus){
+   try{
+    const nowIso=new Date(Date.now()).toISOString();
+    const storeData=await readFocusTransitionStore();
+    const nextSnapshots={...storeData.snapshots};
+    const nextTransitions={...storeData.transitions,history:[...(storeData.transitions.history||[])]};
+    const pushHistory=prevTr=>{if(prevTr&&prevTr.hasPrevious)nextTransitions.history.unshift({...prevTr,savedAt:nowIso});if(nextTransitions.history.length>12)nextTransitions.history=nextTransitions.history.slice(0,12);};
+    if(month||(f&&p)){
+     const coreSheets=monthlySheets||focusSheets||[];
+     const coreName=month?.name||f?.name||'CORE FOCUS';
+     const nextCoreSnap=extractFocusOfferEntriesFromSheets(coreSheets,{fileName:coreName,nowIso,sourceType:'CORE'});
+     if(nextCoreSnap.items.length){
+      const tr=compareFocusTransitions(nextSnapshots.core,nextCoreSnap,{kind:'CORE',nowIso});
+      if(!tr.isIdenticalRepeat||!nextTransitions.core){
+       pushHistory(nextTransitions.core);
+       nextTransitions.core=tr;
+      }
+      nextSnapshots.core=nextCoreSnap;
+     }
+    }
+    if(ncFocus){
+     const nextNcSnap=extractFocusOfferEntriesFromSheets(nonCoreSheets||[],{fileName:ncFocus.name||'NON-CORE FOCUS',nowIso,sourceType:'NONCORE'});
+     if(nextNcSnap.items.length){
+      const tr=compareFocusTransitions(nextSnapshots.noncore,nextNcSnap,{kind:'NONCORE',nowIso});
+      if(!tr.isIdenticalRepeat||!nextTransitions.noncore){
+       pushHistory(nextTransitions.noncore);
+       nextTransitions.noncore=tr;
+      }
+      nextSnapshots.noncore=nextNcSnap;
+     }
+    }
+    await writeFocusTransitionStore({snapshots:nextSnapshots,transitions:nextTransitions});
+   }catch(trErr){console.warn('FOCUS snapshot update skipped:',trErr);}
+  }
   try{
    const cachePatch={};
    if(reg)cachePatch.reg=await captureReportFileRecord('reg',reg);
@@ -664,6 +720,7 @@ async function importReports(){
   editorCode=null;editorDirty=false;previewPage=0;
   render();renderEanLibrary();refreshShareReportsUi().catch(()=>{});
   window.dispatchEvent(new CustomEvent('aurem-master-updated'));
+  await window.auremOfferManagerRefresh?.();
   const doneStamp=humanDate(Date.now());
   const fileNames=tasks.map(([,file])=>file?.name).filter(Boolean).join(', ');
   setImportProgress(100,fileNames?`Loaded ${fileNames} · Updated ${doneStamp}`:`Updated ${doneStamp}`,'good');

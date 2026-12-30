@@ -1,15 +1,17 @@
 /* ============================================================================
- * AUREM — Offer Manager (Pure Price Comparison)
+ * AUREM — Offer Manager (Price Comparison + Automatic FOCUS & Transitions)
  * ----------------------------------------------------------------------------
- * STOCK REPORT + OFFER REPORT = PRICE COMPARISON
- * Shows two clean tabs: Not Updated (default) and Updated, plus a compact
- * collapsible warning for unmatched or unclear-price rows.
+ * - Shared bounding-box table OCR for photos/screenshots.
+ * - Automatic single CORE FOCUS and NON-CORE FOCUS groups from active imports.
+ * - Compact comparison rows (tap to expand details), unmatched required SP,
+ *   delete saved offers (never deletes active FOCUS datasets), and embedded
+ *   FOCUS Transition view (CODE + Offer SP only).
  * Preserves existing IndexedDB keys (`auremOfferCampaignsV1`,
- * `auremOfferTasksV1`, `auremOfferImportHistoryV1`) for backward compatibility.
+ * `auremOfferTasksV1`, `auremOfferImportHistoryV1`).
  * ============================================================================ */
 
 import { parseDelimited, detectTextEncoding } from './core.js';
-import { parseXlsxAll } from './xlsx.js';
+import { parseXlsxAll, buildXlsxBytes } from './xlsx.js';
 import {
   OFFER_STORAGE_KEYS,
   CAMPAIGN_TYPES,
@@ -23,10 +25,17 @@ import {
   buildCampaignAndTasks,
   replaceCampaignTasks,
   buildOfferGroups,
-  parseOfferOcrText,
   isLegacyBinaryXls,
   parseHtmlTableRows
 } from './offer_manager_helpers.js';
+import { runTableOcr, parseOcrTablePayload } from './ocr_table_parser.js';
+import {
+  FOCUS_STORAGE_KEYS,
+  buildFocusTransitionWorkbookSheets,
+  buildFocusTransitionShareText
+} from './focus_transition.js';
+import { shareReportsBundle } from './report_share.js';
+import { uint8ArrayToBase64 } from './backup.js';
 import {
   DEFAULT_REMINDER_TIME,
   buildReminderTimestampMs,
@@ -36,6 +45,8 @@ import {
 
 const DB_NAME = 'AUREM_Offline_Data';
 const STORE_NAME = 'data';
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const TRASH_ICON_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
 
 function openOfferDb() {
   return new Promise((resolve, reject) => {
@@ -56,13 +67,35 @@ async function readOfferDataFromDb() {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const out = { campaigns: [], tasks: [], imports: [] };
+      const out = {
+        campaigns: [],
+        tasks: [],
+        imports: [],
+        focusSnapshots: { core: null, noncore: null },
+        focusTransitions: { core: null, noncore: null, history: [] }
+      };
       const r1 = store.get(OFFER_STORAGE_KEYS.campaigns);
       const r2 = store.get(OFFER_STORAGE_KEYS.tasks);
       const r3 = store.get(OFFER_STORAGE_KEYS.imports);
+      const r4 = store.get(FOCUS_STORAGE_KEYS.snapshots);
+      const r5 = store.get(FOCUS_STORAGE_KEYS.transitions);
       r1.onsuccess = () => { out.campaigns = Array.isArray(r1.result) ? r1.result : []; };
       r2.onsuccess = () => { out.tasks = Array.isArray(r2.result) ? r2.result : []; };
       r3.onsuccess = () => { out.imports = Array.isArray(r3.result) ? r3.result : []; };
+      r4.onsuccess = () => {
+        if (r4.result && typeof r4.result === 'object') {
+          out.focusSnapshots = { core: r4.result.core || null, noncore: r4.result.noncore || null };
+        }
+      };
+      r5.onsuccess = () => {
+        if (r5.result && typeof r5.result === 'object') {
+          out.focusTransitions = {
+            core: r5.result.core || null,
+            noncore: r5.result.noncore || null,
+            history: Array.isArray(r5.result.history) ? r5.result.history : []
+          };
+        }
+      };
       tx.oncomplete = () => resolve(out);
       tx.onerror = () => reject(tx.error || Error('Failed to read Offer Manager data.'));
       tx.onabort = () => reject(tx.error || Error('Offer Manager read transaction aborted.'));
@@ -120,48 +153,50 @@ function fileToRawBase64(file) {
   });
 }
 
-function runOfferOcr(rawBase64) {
-  if (typeof window === 'undefined' || typeof window.AUREMNative?.recognizeFullText !== 'function') {
-    return Promise.reject(Error('Photo OCR requires the AUREM Android app (ML Kit text recognition).'));
-  }
-  const id = `offer-ocr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (window._auremOcrPending?.id === id) window._auremOcrPending = null;
-      reject(Error('OCR timed out. Try a clearer, closer photo.'));
-    }, 18000);
-    window._auremOcrPending = {
-      id,
-      resolve: text => {
-        clearTimeout(timer);
-        resolve(String(text || ''));
-      }
-    };
-    try {
-      window.AUREMNative.recognizeFullText(rawBase64, id);
-    } catch (err) {
-      clearTimeout(timer);
-      if (window._auremOcrPending?.id === id) window._auremOcrPending = null;
-      reject(err);
-    }
-  });
+function sanitizeFileSlug(text) {
+  return String(text || 'FOCUS_Transition').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 64) || 'FOCUS_Transition';
+}
+
+function triggerBrowserDownload(bytes, fileName, mime) {
+  const blob = new Blob([bytes], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export function mountOfferManager({ getContext = () => ({}), toast = () => {} } = {}) {
   const mount = document.getElementById('offerManagerMount');
   if (!mount) return null;
 
-  let activeView = 'groups'; // 'groups' | 'detail' | 'import'
+  let activeView = 'groups'; // 'groups' | 'detail' | 'transition' | 'import'
   let activeGroupId = '';
   let activeResultTab = 'not_updated'; // 'not_updated' | 'updated'
   let belowCostOnly = false;
   let searchQuery = '';
   let warningsOpen = false;
   let savedListsOpen = false;
+  let expandedCmpKey = '';
+
+  // FOCUS Transition view state
+  let transitionTab = 'prepare'; // 'prepare' | 'keep' | 'remove' | 'price_changed'
+  let transitionReviewOpen = false;
+  let transitionHistoryOpen = false;
+  let transitionSelectedCodes = new Set();
+  let transitionSelectionForId = '';
+  let transitionPrepareSig = '';
+  let transitionPrepareAt = 0;
+  let transitionInFlight = false;
 
   let campaigns = [];
   let tasks = [];
   let importHistory = [];
+  let focusSnapshots = { core: null, noncore: null };
+  let focusTransitions = { core: null, noncore: null, history: [] };
   let loaded = false;
   let loadError = '';
   let writeChain = Promise.resolve();
@@ -201,8 +236,14 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
   function activeGroup() {
     if (!offerGroups.length) return null;
-    const hit = offerGroups.find(g => g.id === activeGroupId);
-    return hit || null;
+    return offerGroups.find(g => g.id === activeGroupId) || null;
+  }
+
+  function ensureTransitionSelection(tr) {
+    if (!tr || !tr.id) return;
+    if (transitionSelectionForId === tr.id) return;
+    transitionSelectionForId = tr.id;
+    transitionSelectedCodes = new Set((tr.prepare || []).map(it => it.code).filter(Boolean));
   }
 
   function recomputeComparisons() {
@@ -210,10 +251,10 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     const draftGroup = draft.parsedItems.length
       ? { name: draft.offerName || draft.sourceFile || 'Imported Offer', sourceFile: draft.sourceFile, items: draft.parsedItems }
       : null;
-    offerGroups = buildOfferGroups(campaigns, ctx, { draftGroup });
+    offerGroups = buildOfferGroups(campaigns, ctx, { draftGroup, focusSnapshots, focusTransitions });
     if (activeGroupId && !offerGroups.some(g => g.id === activeGroupId)) {
       activeGroupId = '';
-      if (activeView === 'detail') activeView = 'groups';
+      if (activeView === 'detail' || activeView === 'transition') activeView = 'groups';
     }
   }
 
@@ -224,6 +265,8 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       campaigns = data.campaigns;
       tasks = data.tasks;
       importHistory = data.imports;
+      focusSnapshots = data.focusSnapshots || { core: null, noncore: null };
+      focusTransitions = data.focusTransitions || { core: null, noncore: null, history: [] };
       loaded = true;
       loadError = '';
       recomputeComparisons();
@@ -262,26 +305,27 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
     try {
       const lower = String(file.name || '').toLowerCase();
-      const isImage = /^image\//i.test(file.type || '') || /\.(png|jpe?g|webp|bmp|heic)$/i.test(lower);
+      const isImage = /^image\//i.test(file.type || '') || /\.(png|jpe?g|webp|bmp|heic|heif)$/i.test(lower);
       let sheets = [];
 
       if (isImage) {
-        draft.statusMsg = 'Scanning photo with on-device OCR…';
+        draft.statusMsg = 'Scanning photo with on-device table OCR…';
         render();
         const rawB64 = await fileToRawBase64(file);
-        const ocrText = await runOfferOcr(rawB64);
-        const parsedOcr = parseOfferOcrText(ocrText);
+        const ocrPayload = await runTableOcr(rawB64, 'offer-ocr');
+        const parsedOcr = parseOcrTablePayload(ocrPayload);
         if (!parsedOcr.items.length) {
-          throw Error('No readable offer lines detected in this image. Try a clearer crop or import Excel/CSV.');
+          throw Error('No readable offer rows detected in this image. Try a clearer crop or import Excel/CSV.');
         }
         draft.parsedItems = parsedOcr.items;
         draft.offerName = String(file.name || 'Photo Offer').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
-        draft.parseWarnings = ['OCR rows extracted — unclear prices/codes are flagged under warnings and never marked Updated.'];
-        draft.statusMsg = `Loaded ${parsedOcr.items.length} line(s) for Compare Only.`;
+        draft.parseWarnings = Array.isArray(parsedOcr.warnings) ? parsedOcr.warnings : [];
+        draft.statusMsg = `Loaded ${parsedOcr.items.length} row(s) for Compare Only.`;
         recomputeComparisons();
         activeGroupId = 'draft_compare';
         activeResultTab = 'not_updated';
         belowCostOnly = false;
+        expandedCmpKey = '';
         activeView = 'detail';
         render();
         return;
@@ -337,6 +381,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         activeGroupId = 'draft_compare';
         activeResultTab = 'not_updated';
         belowCostOnly = false;
+        expandedCmpKey = '';
         if (draft.sheetAnalyses.length <= 1 && !draft.combinedWarnings.length) {
           activeView = 'detail';
         }
@@ -427,6 +472,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       activeView = 'detail';
       activeResultTab = 'not_updated';
       belowCostOnly = false;
+      expandedCmpKey = '';
       notify(`Saved "${built.campaign.name}" (${built.campaign.itemCount} item(s)).`);
       render();
     } catch (err) {
@@ -438,7 +484,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   async function handleDeleteSavedOffer(campaignId) {
     const camp = campaigns.find(c => c.id === campaignId);
     if (!camp) return;
-    if (!confirm(`Remove saved offer list "${camp.name}"?`)) return;
+    if (!confirm(`Delete saved offer "${camp.name}"? Active FOCUS datasets will not be affected.`)) return;
     if (camp.reminderId) cancelSharedReminder(camp.reminderId);
     const nextCampaigns = campaigns.filter(c => c.id !== campaignId);
     const nextTasks = tasks.filter(t => t.campaignId !== campaignId);
@@ -446,11 +492,162 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       await queueSave({ campaigns: nextCampaigns, tasks: nextTasks });
       campaigns = nextCampaigns;
       tasks = nextTasks;
+      if (activeGroupId === `camp:${campaignId}`) {
+        activeGroupId = '';
+        activeView = 'groups';
+      }
       recomputeComparisons();
-      notify(`Removed "${camp.name}".`);
+      notify(`Deleted "${camp.name}".`);
       render();
     } catch (err) {
-      notify(`Could not remove offer: ${err?.message || 'Storage error'}`);
+      notify(`Could not delete offer: ${err?.message || 'Storage error'}`);
+    }
+  }
+
+  async function handlePrepareTransitionBoards() {
+    if (transitionInFlight) return notify('Board preparation already in progress…');
+    const grp = activeGroup();
+    const tr = grp?.transition;
+    if (!grp || !grp.isAutoFocus || !tr?.hasPrevious) return;
+
+    const selected = (tr.prepare || []).filter(it => transitionSelectedCodes.has(it.code));
+    if (!selected.length) return notify('Select at least one board to prepare.');
+
+    const sig = `${tr.id}:${selected.map(x => `${x.code}=${x.newSp}`).sort().join(',')}`;
+    if (sig === transitionPrepareSig && (Date.now() - transitionPrepareAt) < 12000) {
+      return notify('These selected boards were already prepared.');
+    }
+
+    const ctx = safeContext();
+    const products = ctx?.master?.products || null;
+    if (!products) return notify('Import REG-STAT Stock Report first to prepare boards.');
+
+    transitionInFlight = true;
+    try {
+      let res = { added: 0, updated: 0 };
+      let missingStock = 0;
+      const inStock = selected.filter(it => {
+        if (products[it.code]) return true;
+        missingStock++;
+        return false;
+      });
+      if (!inStock.length) {
+        return notify(`Selected product(s) not found in Stock Report (${missingStock} skipped).`);
+      }
+
+      if (grp.focusKind === 'CORE') {
+        if (typeof window.auremAddBulkCoreBoards !== 'function') {
+          throw Error('CORE board loader unavailable.');
+        }
+        const entries = inStock.map(it => ({
+          code: it.code,
+          name: it.name || products[it.code]?.name || it.code,
+          size: '1/8',
+          copies: 1,
+          spOverride: it.newSp,
+          ...(it.mrp ? { mrpOverride: it.mrp } : {})
+        }));
+        res = await window.auremAddBulkCoreBoards(entries, { mode: 'merge' });
+      } else {
+        if (typeof window.auremAddBulkNonCoreBoards !== 'function') {
+          throw Error('NON-CORE board loader unavailable.');
+        }
+        const entries = inStock.map(it => {
+          const stk = products[it.code];
+          const mrpVal = it.mrp || stk?.mrp || '';
+          const hasMrp = mrpVal && Number(String(mrpVal).replace(/,/g, '')) >= Number(String(it.newSp).replace(/,/g, ''));
+          return {
+            isManual: false,
+            code: it.code,
+            name: it.name || stk?.name || it.code,
+            size: '1/8',
+            copies: 1,
+            kind: hasMrp ? 'save' : 'final',
+            sp: it.newSp,
+            ...(mrpVal ? { mrp: mrpVal } : {})
+          };
+        });
+        res = await window.auremAddBulkNonCoreBoards(entries, { mode: 'merge', rememberSettings: false });
+      }
+
+      transitionPrepareSig = sig;
+      transitionPrepareAt = Date.now();
+      const skipNote = missingStock ? ` · ${missingStock} missing in Stock` : '';
+      const totalDone = (res?.added || 0) + (res?.updated || 0);
+      if (totalDone === 0) {
+        notify(`0 boards added (verify items belong to ${grp.focusKind === 'CORE' ? 'CORE' : 'NON-CORE'}${skipNote}).`);
+      } else {
+        notify(`Prepared ${totalDone} ${grp.focusKind === 'CORE' ? 'CORE' : 'NON-CORE'} board(s): ${res.added || 0} added, ${res.updated || 0} updated${skipNote}.`);
+      }
+    } catch (err) {
+      notify(`Could not prepare boards: ${err?.message || 'Try again.'}`);
+    } finally {
+      transitionInFlight = false;
+    }
+  }
+
+  async function handleExportTransitionExcel() {
+    const grp = activeGroup();
+    const tr = grp?.transition;
+    if (!tr?.hasPrevious) return notify('No FOCUS transition report available yet.');
+    try {
+      const sheets = buildFocusTransitionWorkbookSheets(tr);
+      const bytes = buildXlsxBytes(sheets);
+      const fileName = `${sanitizeFileSlug(`${grp.focusKind}_FOCUS_${tr.prevPeriod || 'Prev'}_to_${tr.nextPeriod || 'New'}`)}.xlsx`;
+      if (window.AUREMNative?.saveFile) {
+        window.AUREMNative.saveFile(uint8ArrayToBase64(bytes), fileName, XLSX_MIME);
+        notify(`Saved ${fileName}`);
+      } else {
+        triggerBrowserDownload(bytes, fileName, XLSX_MIME);
+        notify(`Downloaded ${fileName}`);
+      }
+    } catch (err) {
+      notify(`Export failed: ${err?.message || 'Could not build Excel file.'}`);
+    }
+  }
+
+  async function handleShareTransitionReport() {
+    const grp = activeGroup();
+    const tr = grp?.transition;
+    if (!tr?.hasPrevious) return notify('No FOCUS transition report available yet.');
+    const text = buildFocusTransitionShareText(tr);
+    const fileName = `${sanitizeFileSlug(`${grp.focusKind}_FOCUS_${tr.prevPeriod || 'Prev'}_to_${tr.nextPeriod || 'New'}`)}.xlsx`;
+    try {
+      const sheets = buildFocusTransitionWorkbookSheets(tr);
+      const bytes = buildXlsxBytes(sheets);
+      if (window.AUREMNative?.shareMultipleFiles) {
+        const res = await shareReportsBundle([{
+          label: `${grp.focusKind} FOCUS Transition`,
+          fileName,
+          mimeType: XLSX_MIME,
+          bytes
+        }], text);
+        if (res?.method === 'android-native') {
+          notify('Opening share options for transition report…');
+          return;
+        }
+      }
+      if (navigator.share) {
+        try {
+          const f = new File([bytes], fileName, { type: XLSX_MIME });
+          if (navigator.canShare?.({ files: [f] })) {
+            await navigator.share({ title: `${grp.focusKind} FOCUS Transition`, text, files: [f] });
+            return;
+          }
+        } catch {}
+        await navigator.share({ title: `${grp.focusKind} FOCUS Transition`, text });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        notify('Transition summary copied to clipboard.');
+      } else {
+        triggerBrowserDownload(bytes, fileName, XLSX_MIME);
+        notify(`Downloaded ${fileName}`);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      notify(`Share failed: ${err?.message || 'Could not share report.'}`);
     }
   }
 
@@ -492,25 +689,44 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       return `<div class="om-empty">${searchQuery.trim() || belowCostOnly ? 'No matching products.' : (activeResultTab === 'updated' ? 'No matching prices yet.' : 'All matched offer prices match the Stock Report.')}</div>`;
     }
     const capped = rows.slice(0, 200);
-    const html = capped.map(r => {
+    const stockStamp = group.stockTimestamp ? formatDateTimeShort(group.stockTimestamp) : '';
+    const html = capped.map((r, idx) => {
+      const rowKey = `${activeResultTab}:${r.matchedCode || r.item?.code || idx}`;
+      const isExpanded = expandedCmpKey === rowKey;
       const nm = escapeHtml(r.item?.name || r.matchedCode || r.item?.code || 'Item');
       const code = escapeHtml(r.matchedCode || r.item?.code || '—');
-      const ruleTag = r.ruleLabel ? ` · ${escapeHtml(r.ruleLabel)}` : '';
-      const mrpLine = r.stockMrp ? `Stock MRP ₹${escapeHtml(r.stockMrp)}` : '';
-      const reqRange = (r.recurring && r.requiredMinSp && r.requiredMaxSp && r.requiredMinSp !== r.requiredMaxSp)
+      const ruleShort = r.ruleLabel ? `<span class="om-cmp-rule">${escapeHtml(r.ruleLabel)}</span>` : '';
+      const reqVal = (r.recurring && r.requiredMinSp && r.requiredMaxSp && r.requiredMinSp !== r.requiredMaxSp)
         ? `₹${escapeHtml(r.requiredMinSp)}`
         : `₹${escapeHtml(r.offerSp)}`;
-      const priceLine = activeResultTab === 'updated'
-        ? `Current SP ₹${escapeHtml(r.currentSp)} = Required SP ₹${escapeHtml(r.offerSp)}`
-        : `Current SP ₹${escapeHtml(r.currentSp)} → Required SP ${reqRange}`;
+      const priceText = activeResultTab === 'updated'
+        ? `₹${escapeHtml(r.currentSp)} = ${reqVal}`
+        : `₹${escapeHtml(r.currentSp)} → ${reqVal}`;
       const bcHtml = renderBelowCostPill(r.belowCost);
+      const costVal = r.belowCost?.costSp || '';
+      const offerFull = r.item?.offer || r.ruleLabel || '';
+
       return `
-        <div class="om-cmp-card ${activeResultTab === 'updated' ? 'is-updated' : 'is-pending'}">
-          <div class="om-cmp-title">${nm}</div>
-          <div class="om-cmp-meta">${code}${ruleTag}</div>
-          ${mrpLine ? `<div class="om-cmp-meta">${mrpLine}</div>` : ''}
-          <div class="om-cmp-price-line">${priceLine}</div>
-          ${bcHtml ? `<div class="om-cmp-bc-row">${bcHtml}</div>` : ''}
+        <div class="om-cmp-card ${activeResultTab === 'updated' ? 'is-updated' : 'is-pending'} ${isExpanded ? 'is-expanded' : ''}">
+          <button type="button" class="om-cmp-row-btn" data-om-expand-row="${escapeHtml(rowKey)}" aria-expanded="${isExpanded}">
+            <div class="om-cmp-row-top">
+              <span class="om-cmp-title">${nm}</span>
+              <span class="om-cmp-price-line">${priceText}</span>
+            </div>
+            <div class="om-cmp-row-sub">
+              <span class="om-cmp-meta">${code}</span>
+              ${ruleShort}
+              ${bcHtml}
+            </div>
+          </button>
+          ${isExpanded ? `
+            <div class="om-cmp-detail">
+              ${r.stockMrp ? `<div><span>Stock MRP</span><strong>₹${escapeHtml(r.stockMrp)}</strong></div>` : ''}
+              ${costVal ? `<div><span>Stock Cost</span><strong>₹${escapeHtml(costVal)}</strong></div>` : ''}
+              ${offerFull ? `<div><span>Offer</span><strong>${escapeHtml(offerFull)}</strong></div>` : ''}
+              <div><span>Current / Required</span><strong>₹${escapeHtml(r.currentSp)} / ${reqVal}</strong></div>
+              ${stockStamp ? `<div><span>Stock Report</span><strong>${escapeHtml(stockStamp)}</strong></div>` : ''}
+            </div>` : ''}
         </div>`;
     }).join('');
     return rows.length > 200
@@ -518,15 +734,57 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       : html;
   }
 
+  function bindExpandRows() {
+    mount.querySelectorAll('[data-om-expand-row]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.omExpandRow;
+        expandedCmpKey = expandedCmpKey === key ? '' : key;
+        updateListDom();
+      });
+    });
+  }
+
   function updateListDom() {
     const grp = activeGroup();
     const listEl = document.getElementById('omCompareRows');
-    if (listEl) listEl.innerHTML = buildComparisonListHtml(grp);
+    if (listEl) {
+      listEl.innerHTML = buildComparisonListHtml(grp);
+      bindExpandRows();
+    }
     mount.querySelectorAll('[data-om-res-tab]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.omResTab === activeResultTab);
     });
     const bcBtn = document.getElementById('omBelowCostFilterBtn');
     if (bcBtn) bcBtn.classList.toggle('active', belowCostOnly);
+  }
+
+  function renderGroupRowHtml(g) {
+    const metaParts = [`${g.total} item${g.total === 1 ? '' : 's'}`, `${g.updatedCount} upd`, `${g.notUpdatedCount} pend`];
+    const sourceNote = g.periodLabel || g.sourceFile || '';
+    const timeNote = g.importedAt ? formatDateTimeShort(g.importedAt) : '';
+    const subParts = [sourceNote, timeNote].filter(Boolean);
+    const badges = [];
+    if (g.isDraft) badges.push('<span class="om-grp-badge is-draft">Compare Only</span>');
+    if (g.isAutoFocus && g.transition?.hasPrevious) {
+      badges.push(`<span class="om-grp-badge is-tr">Transition: ${g.transition.counts?.prepare ?? 0}</span>`);
+    }
+    if (g.belowCostCount > 0) badges.push(`<span class="om-grp-badge is-bc">Below Cost ${g.belowCostCount}</span>`);
+    if (g.reviewCount > 0) badges.push(`<span class="om-grp-badge is-rev">Review ${g.reviewCount}</span>`);
+    const dateNote = g.endDate ? `End ${formatDisplayDate(g.endDate)}` : '';
+
+    return `
+      <div class="om-group-row-wrap">
+        <button type="button" class="om-group-card" data-om-open-group="${escapeHtml(g.id)}">
+          <div class="om-group-card-top">
+            <strong class="om-group-card-name">${escapeHtml(g.name)}</strong>
+            <span class="om-group-chevron" aria-hidden="true">›</span>
+          </div>
+          <div class="om-group-card-counts">${escapeHtml(metaParts.join(' · '))}${dateNote ? ` · ${escapeHtml(dateNote)}` : ''}</div>
+          ${subParts.length ? `<div class="om-group-card-source">${escapeHtml(subParts.join(' · '))}</div>` : ''}
+          ${badges.length ? `<div class="om-group-badges">${badges.join('')}</div>` : ''}
+        </button>
+        ${g.deletable ? `<button type="button" class="om-group-del-btn" data-om-delete-offer="${escapeHtml(g.campaignId)}" aria-label="Delete ${escapeHtml(g.name)}" title="Delete offer">${TRASH_ICON_SVG}</button>` : ''}
+      </div>`;
   }
 
   function renderGroupsViewHtml() {
@@ -536,34 +794,27 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       ? (ctx?.importedAt ? formatDateTimeShort(ctx.importedAt) : 'Imported')
       : 'Not loaded — import REG-STAT in Import tab';
 
-    const groupsHtml = offerGroups.length
-      ? offerGroups.map(g => {
-        const metaLine = `${g.total} product${g.total === 1 ? '' : 's'} · ${g.updatedCount} updated · ${g.notUpdatedCount} pending`;
-        const badges = [];
-        if (g.isDraft) badges.push('<span class="om-grp-badge is-draft">Compare Only</span>');
-        if (g.belowCostCount > 0) badges.push(`<span class="om-grp-badge is-bc">Below Cost ${g.belowCostCount}</span>`);
-        if (g.reviewCount > 0) badges.push(`<span class="om-grp-badge is-rev">Review ${g.reviewCount}</span>`);
-        const dateNote = g.endDate ? `End ${escapeHtml(formatDisplayDate(g.endDate))}` : '';
-        return `
-          <div class="om-group-card-wrap">
-            <button type="button" class="om-group-card" data-om-open-group="${escapeHtml(g.id)}">
-              <div class="om-group-card-top">
-                <strong class="om-group-card-name">${escapeHtml(g.name)}</strong>
-                <span class="om-group-chevron" aria-hidden="true">›</span>
-              </div>
-              <div class="om-group-card-counts">${escapeHtml(metaLine)}${dateNote ? ` · ${dateNote}` : ''}</div>
-              ${badges.length ? `<div class="om-group-badges">${badges.join('')}</div>` : ''}
-            </button>
-          </div>`;
-      }).join('')
-      : `<div class="om-empty">No offer groups yet. Import a Stock / FOCUS report or tap <strong>Import Offer</strong> above.</div>`;
+    const focusGroups = offerGroups.filter(g => g.section === 'focus');
+    const otherGroups = offerGroups.filter(g => g.section !== 'focus');
+
+    const focusHtml = focusGroups.length
+      ? focusGroups.map(renderGroupRowHtml).join('')
+      : `<div class="om-empty om-empty-tight">Import CORE or NON-CORE FOCUS in the Import tab to appear here automatically.</div>`;
+
+    const otherHtml = otherGroups.length
+      ? otherGroups.map(renderGroupRowHtml).join('')
+      : '';
 
     return `
       <section class="card om-compact-card">
         <div class="om-compare-meta">
           <div class="mini" id="omStockStamp">Stock Report: <strong>${escapeHtml(stockStamp)}</strong></div>
         </div>
-        <div class="om-groups-list" id="omGroupsList">${groupsHtml}</div>
+        <div class="om-section-label">FOCUS — AUTOMATIC</div>
+        <div class="om-groups-list" id="omFocusGroupsList">${focusHtml}</div>
+        ${otherHtml ? `
+          <div class="om-section-label">OTHER IMPORTED OFFERS</div>
+          <div class="om-groups-list" id="omOtherGroupsList">${otherHtml}</div>` : ''}
       </section>`;
   }
 
@@ -577,6 +828,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     const dateLine = (grp.startDate || grp.endDate)
       ? `${grp.startDate ? formatDisplayDate(grp.startDate) : '—'} → ${grp.endDate ? formatDisplayDate(grp.endDate) : '—'}`
       : '';
+    const sourceLine = grp.periodLabel || grp.sourceFile || '';
 
     return `
       <section class="card om-compact-card">
@@ -584,12 +836,13 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
           <button type="button" class="action ghost compact-action" id="omBackToGroupsBtn">← Groups</button>
           <div class="om-detail-title-wrap">
             <strong class="om-detail-title">${escapeHtml(grp.name)}</strong>
-            <span class="mini">${grp.total} product${grp.total === 1 ? '' : 's'} · ${grp.updatedCount} updated · ${grp.notUpdatedCount} pending</span>
+            <span class="mini">${grp.total} item${grp.total === 1 ? '' : 's'} · ${grp.updatedCount} upd · ${grp.notUpdatedCount} pend</span>
           </div>
+          ${grp.isAutoFocus ? '<button type="button" class="action ghost compact-action" id="omOpenTransitionBtn">Transition</button>' : ''}
           ${grp.isDraft ? '<button type="button" class="text-button" id="omClearDraftBtn">Clear</button>' : ''}
         </div>
         <div class="om-compare-meta">
-          <div class="mini" id="omStockStamp">Stock Report: <strong>${escapeHtml(stockStamp)}</strong>${dateLine ? ` · ${escapeHtml(dateLine)}` : ''}</div>
+          <div class="mini" id="omStockStamp">Stock Report: <strong>${escapeHtml(stockStamp)}</strong>${sourceLine ? ` · ${escapeHtml(sourceLine)}` : ''}${dateLine ? ` · ${escapeHtml(dateLine)}` : ''}</div>
         </div>
 
         <div class="om-subtabs om-two-tabs" role="tablist" aria-label="Price comparison results">
@@ -605,21 +858,174 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         ${warnRows.length ? `
           <div class="om-warn-collapse">
             <button type="button" class="om-warn-toggle" id="omToggleWarningsBtn" aria-expanded="${warningsOpen}">
-              <span>⚠ ${warnRows.length} item(s) need review / unmatched</span>
+              <span>⚠ Stock match unavailable / Review (${warnRows.length})</span>
               <span>${warningsOpen ? '▴' : '▾'}</span>
             </button>
             ${warningsOpen ? `
               <div class="om-warn-list">
-                ${warnRows.slice(0, 80).map(w => `
-                  <div class="om-warn-item">
-                    <strong>${escapeHtml(w.item?.name || w.item?.code || 'Item')}</strong>
-                    <span>${w.item?.code ? `${escapeHtml(w.item.code)} · ` : ''}${escapeHtml(w.detail || 'Check item')}</span>
-                  </div>`).join('')}
-                ${warnRows.length > 80 ? `<div class="mini">+${warnRows.length - 80} more item(s).</div>` : ''}
+                ${warnRows.slice(0, 100).map(w => {
+                  const reqText = w.requiredDisplay || w.detail || 'Price unavailable';
+                  return `
+                    <div class="om-warn-item">
+                      <strong>${escapeHtml(w.item?.name || w.item?.code || 'Item')}</strong>
+                      <span>${w.item?.code ? `${escapeHtml(w.item.code)} · ` : ''}${escapeHtml(reqText)}</span>
+                    </div>`;
+                }).join('')}
+                ${warnRows.length > 100 ? `<div class="mini">+${warnRows.length - 100} more item(s).</div>` : ''}
               </div>` : ''}
           </div>` : ''}
 
         <div id="omCompareRows" class="om-compact-list">${buildComparisonListHtml(grp)}</div>
+      </section>`;
+  }
+
+  function renderTransitionViewHtml() {
+    const grp = activeGroup();
+    if (!grp || !grp.isAutoFocus) return renderGroupsViewHtml();
+    const tr = grp.transition;
+    const title = grp.focusKind === 'CORE' ? 'CORE FOCUS TRANSITION' : 'NON-CORE FOCUS TRANSITION';
+    const pastList = (focusTransitions.history || []).filter(h => h && h.kind === grp.focusKind);
+
+    if (!tr || !tr.hasPrevious) {
+      return `
+        <section class="card om-compact-card">
+          <div class="om-detail-head">
+            <button type="button" class="action ghost compact-action" id="omBackToDetailBtn">← ${escapeHtml(grp.name)}</button>
+            <div class="om-detail-title-wrap">
+              <strong class="om-detail-title">${title}</strong>
+              <span class="mini">${escapeHtml(tr?.nextPeriod || grp.periodLabel || grp.sourceFile || '')}</span>
+            </div>
+          </div>
+          <div class="om-empty">No previous FOCUS report available for comparison.</div>
+          <div class="mini">Import the next ${grp.focusKind === 'CORE' ? 'CORE' : 'NON-CORE'} FOCUS file in the <strong>Import</strong> tab to automatically compare CODE and offer SP.</div>
+        </section>`;
+    }
+
+    ensureTransitionSelection(tr);
+    const c = tr.counts || {};
+    const listMap = {
+      prepare: tr.prepare || [],
+      keep: tr.keep || [],
+      remove: tr.remove || [],
+      price_changed: tr.priceChanged || []
+    };
+    const activeItems = listMap[transitionTab] || [];
+    const selectedCount = (tr.prepare || []).filter(it => transitionSelectedCodes.has(it.code)).length;
+    const periodLine = `${tr.prevPeriod || tr.prevFile || 'Previous'} → ${tr.nextPeriod || tr.nextFile || 'Incoming'}`;
+
+    const rowsHtml = activeItems.length
+      ? activeItems.slice(0, 250).map(it => {
+        if (transitionTab === 'prepare') {
+          const checked = transitionSelectedCodes.has(it.code);
+          const isRep = it.action === 'REPLACE';
+          const priceNote = isRep ? `₹${escapeHtml(it.prevSp)} → ₹${escapeHtml(it.newSp)}` : `₹${escapeHtml(it.newSp)}`;
+          return `
+            <label class="om-tr-row is-prepare">
+              <input type="checkbox" class="om-tr-check" data-om-tr-check="${escapeHtml(it.code)}" ${checked ? 'checked' : ''}>
+              <div class="om-tr-main">
+                <div class="om-tr-top">
+                  <span class="om-tr-name">${escapeHtml(it.name || it.code)}</span>
+                  <span class="om-tr-price">${priceNote}</span>
+                </div>
+                <div class="om-tr-sub">
+                  <span class="om-cmp-meta">${escapeHtml(it.code)}</span>
+                  <span class="om-grp-badge ${isRep ? 'is-rev' : 'is-draft'}">${isRep ? 'REPLACE' : 'NEW'}</span>
+                </div>
+              </div>
+            </label>`;
+        }
+        const priceNote = transitionTab === 'keep'
+          ? `₹${escapeHtml(it.sp)}`
+          : (transitionTab === 'remove' ? `Old ₹${escapeHtml(it.prevSp)}` : `₹${escapeHtml(it.prevSp)} → ₹${escapeHtml(it.newSp)}`);
+        return `
+          <div class="om-tr-row">
+            <div class="om-tr-main">
+              <div class="om-tr-top">
+                <span class="om-tr-name">${escapeHtml(it.name || it.code)}</span>
+                <span class="om-tr-price">${priceNote}</span>
+              </div>
+              <div class="om-tr-sub">
+                <span class="om-cmp-meta">${escapeHtml(it.code)}</span>
+              </div>
+            </div>
+          </div>`;
+      }).join('')
+      : `<div class="om-empty">No items in this list.</div>`;
+
+    return `
+      <section class="card om-compact-card">
+        <div class="om-detail-head">
+          <button type="button" class="action ghost compact-action" id="omBackToDetailBtn">← Compare</button>
+          <div class="om-detail-title-wrap">
+            <strong class="om-detail-title">${title}</strong>
+            <span class="mini">${escapeHtml(periodLine)}</span>
+          </div>
+        </div>
+
+        <div class="om-tr-counts" role="tablist" aria-label="FOCUS transition counts">
+          <button type="button" role="tab" class="om-tr-pill ${transitionTab === 'keep' ? 'active' : ''}" data-om-tr-tab="keep">
+            <b>${c.keep ?? 0}</b><span>KEEP</span>
+          </button>
+          <button type="button" role="tab" class="om-tr-pill is-prep ${transitionTab === 'prepare' ? 'active' : ''}" data-om-tr-tab="prepare">
+            <b>${c.prepare ?? 0}</b><span>PREPARE</span>
+          </button>
+          <button type="button" role="tab" class="om-tr-pill is-rem ${transitionTab === 'remove' ? 'active' : ''}" data-om-tr-tab="remove">
+            <b>${c.remove ?? 0}</b><span>REMOVE</span>
+          </button>
+          <button type="button" role="tab" class="om-tr-pill is-chg ${transitionTab === 'price_changed' ? 'active' : ''}" data-om-tr-tab="price_changed">
+            <b>${c.priceChanged ?? 0}</b><span>PRICE CHANGED</span>
+          </button>
+        </div>
+
+        ${(tr.review || []).length ? `
+          <div class="om-warn-collapse">
+            <button type="button" class="om-warn-toggle" id="omToggleTrReviewBtn" aria-expanded="${transitionReviewOpen}">
+              <span>⚠ Review (${tr.review.length})</span>
+              <span>${transitionReviewOpen ? '▴' : '▾'}</span>
+            </button>
+            ${transitionReviewOpen ? `
+              <div class="om-warn-list">
+                ${tr.review.slice(0, 60).map(r => `
+                  <div class="om-warn-item">
+                    <strong>${escapeHtml(r.name || r.code || 'Row')}</strong>
+                    <span>${r.code ? `${escapeHtml(r.code)} · ` : ''}${escapeHtml(r.reason || 'Check FOCUS row')}</span>
+                  </div>`).join('')}
+              </div>` : ''}
+          </div>` : ''}
+
+        ${transitionTab === 'prepare' && (tr.prepare || []).length ? `
+          <div class="om-tr-selbar">
+            <span class="mini">${selectedCount} of ${tr.prepare.length} selected (${c.newCount ?? 0} new, ${c.replace ?? 0} replace)</span>
+            <div class="om-tr-selinks">
+              <button type="button" class="text-button" id="omTrSelectAllBtn">All</button>
+              <button type="button" class="text-button" id="omTrSelectNoneBtn">None</button>
+            </div>
+          </div>` : ''}
+
+        <div class="om-tr-actions">
+          ${transitionTab === 'prepare' ? `<button type="button" class="action primary compact-action" id="omPrepareBoardsBtn" ${selectedCount ? '' : 'disabled'}>Prepare ${selectedCount} Boards</button>` : ''}
+          <button type="button" class="action ghost compact-action" id="omExportTransitionBtn">Export Excel</button>
+          <button type="button" class="action ghost compact-action" id="omShareTransitionBtn">Share Report</button>
+        </div>
+
+        <div class="om-compact-list">${rowsHtml}</div>
+        ${activeItems.length > 250 ? `<div class="mini">Showing first 250 of ${activeItems.length} rows. Export Excel for the complete list.</div>` : ''}
+
+        ${pastList.length ? `
+          <div class="om-warn-collapse om-tr-hist-box">
+            <button type="button" class="om-warn-toggle" id="omToggleTrHistoryBtn" aria-expanded="${transitionHistoryOpen}">
+              <span>Past transitions (${pastList.length})</span>
+              <span>${transitionHistoryOpen ? '▴' : '▾'}</span>
+            </button>
+            ${transitionHistoryOpen ? `
+              <div class="om-warn-list">
+                ${pastList.map(h => `
+                  <div class="om-warn-item">
+                    <strong>${escapeHtml(`${h.prevPeriod || 'Prev'} → ${h.nextPeriod || 'New'}`)}</strong>
+                    <span>KEEP ${h.counts?.keep ?? 0} · PREPARE ${h.counts?.prepare ?? 0} · REMOVE ${h.counts?.remove ?? 0}</span>
+                  </div>`).join('')}
+              </div>` : ''}
+          </div>` : ''}
       </section>`;
   }
 
@@ -643,7 +1049,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       <section class="card om-compact-card">
         <div class="section-title">
           <h2>Import Offer</h2>
-          <button type="button" class="action ghost compact-action" id="omBackToCompareBtn">← Results</button>
+          <button type="button" class="action ghost compact-action" id="omBackToCompareBtn">← Groups</button>
         </div>
         <div class="om-upload-row">
           <label class="action primary om-upload-btn">
@@ -719,7 +1125,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
                     <span class="om-row-name">${escapeHtml(c.name || 'Saved Offer')}</span>
                     <span class="om-row-code">${Array.isArray(c.items) ? c.items.length : (c.itemCount || 0)} item(s)${c.endDate ? ` · End ${escapeHtml(formatDisplayDate(c.endDate))}` : ''}</span>
                   </div>
-                  <button type="button" class="action ghost compact-action" data-om-delete-offer="${escapeHtml(c.id)}">Remove</button>
+                  <button type="button" class="om-group-del-btn" data-om-delete-offer="${escapeHtml(c.id)}" aria-label="Delete ${escapeHtml(c.name || 'offer')}">${TRASH_ICON_SVG}</button>
                 </div>`).join('')}
             </div>` : ''}
         </section>` : ''}
@@ -741,6 +1147,17 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       searchQuery = '';
       belowCostOnly = false;
       warningsOpen = false;
+      expandedCmpKey = '';
+      render();
+    });
+    document.getElementById('omOpenTransitionBtn')?.addEventListener('click', () => {
+      transitionTab = 'prepare';
+      transitionReviewOpen = false;
+      activeView = 'transition';
+      render();
+    });
+    document.getElementById('omBackToDetailBtn')?.addEventListener('click', () => {
+      activeView = 'detail';
       render();
     });
     document.getElementById('omViewResultsBtn')?.addEventListener('click', () => {
@@ -749,6 +1166,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       activeView = activeGroupId ? 'detail' : 'groups';
       activeResultTab = 'not_updated';
       belowCostOnly = false;
+      expandedCmpKey = '';
       render();
     });
     document.getElementById('omClearDraftBtn')?.addEventListener('click', () => {
@@ -772,6 +1190,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         belowCostOnly = false;
         searchQuery = '';
         warningsOpen = false;
+        expandedCmpKey = '';
         activeView = 'detail';
         render();
       });
@@ -780,9 +1199,12 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     mount.querySelectorAll('[data-om-res-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
         activeResultTab = btn.dataset.omResTab;
+        expandedCmpKey = '';
         updateListDom();
       });
     });
+
+    bindExpandRows();
 
     document.getElementById('omBelowCostFilterBtn')?.addEventListener('click', () => {
       belowCostOnly = !belowCostOnly;
@@ -805,6 +1227,43 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       savedListsOpen = !savedListsOpen;
       render();
     });
+
+    // FOCUS Transition events
+    mount.querySelectorAll('[data-om-tr-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        transitionTab = btn.dataset.omTrTab;
+        render();
+      });
+    });
+    mount.querySelectorAll('[data-om-tr-check]').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const code = chk.dataset.omTrCheck;
+        if (chk.checked) transitionSelectedCodes.add(code);
+        else transitionSelectedCodes.delete(code);
+        render();
+      });
+    });
+    document.getElementById('omTrSelectAllBtn')?.addEventListener('click', () => {
+      const tr = activeGroup()?.transition;
+      if (!tr) return;
+      transitionSelectedCodes = new Set((tr.prepare || []).map(it => it.code).filter(Boolean));
+      render();
+    });
+    document.getElementById('omTrSelectNoneBtn')?.addEventListener('click', () => {
+      transitionSelectedCodes.clear();
+      render();
+    });
+    document.getElementById('omToggleTrReviewBtn')?.addEventListener('click', () => {
+      transitionReviewOpen = !transitionReviewOpen;
+      render();
+    });
+    document.getElementById('omToggleTrHistoryBtn')?.addEventListener('click', () => {
+      transitionHistoryOpen = !transitionHistoryOpen;
+      render();
+    });
+    document.getElementById('omPrepareBoardsBtn')?.addEventListener('click', handlePrepareTransitionBoards);
+    document.getElementById('omExportTransitionBtn')?.addEventListener('click', handleExportTransitionExcel);
+    document.getElementById('omShareTransitionBtn')?.addEventListener('click', handleShareTransitionReport);
 
     document.getElementById('omOfferFile')?.addEventListener('change', e => handleFileSelected(e.target.files?.[0]));
     document.getElementById('omOfferCamera')?.addEventListener('change', e => handleFileSelected(e.target.files?.[0]));
@@ -831,22 +1290,32 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     document.getElementById('omSaveCampaignBtn')?.addEventListener('click', handleSaveOffer);
 
     mount.querySelectorAll('[data-om-delete-offer]').forEach(btn => {
-      btn.addEventListener('click', () => handleDeleteSavedOffer(btn.dataset.omDeleteOffer));
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        handleDeleteSavedOffer(btn.dataset.omDeleteOffer);
+      });
     });
   }
 
   function render() {
-    const bodyHtml = loadError
-      ? `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`
-      : (activeView === 'import'
-        ? renderImportViewHtml()
-        : (activeView === 'detail' && activeGroup() ? renderDetailViewHtml() : renderGroupsViewHtml()));
+    let bodyHtml = '';
+    if (loadError) {
+      bodyHtml = `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`;
+    } else if (activeView === 'import') {
+      bodyHtml = renderImportViewHtml();
+    } else if (activeView === 'transition' && activeGroup()?.isAutoFocus) {
+      bodyHtml = renderTransitionViewHtml();
+    } else if (activeView === 'detail' && activeGroup()) {
+      bodyHtml = renderDetailViewHtml();
+    } else {
+      bodyHtml = renderGroupsViewHtml();
+    }
 
     mount.innerHTML = `
       <div class="om-shell" id="offerManagerShell">
         <section class="card om-header-card">
           <h1>Offer Manager</h1>
-          <button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Groups' : 'Import Offer'}</button>
+          <button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Groups' : '+ Import'}</button>
         </section>
         ${bodyHtml}
       </div>
@@ -866,11 +1335,11 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     render();
   }
 
-  // Automatically recalculate price comparisons whenever a new Stock/FOCUS report is imported
+  // Automatically recalculate comparisons and reload FOCUS snapshots whenever reports change
   window.addEventListener('aurem-master-updated', () => {
-    if (!loaded) return;
-    recomputeComparisons();
-    if (!mount.classList.contains('hidden')) render();
+    ensureLoaded(true).then(() => {
+      if (!mount.classList.contains('hidden')) render();
+    }).catch(() => {});
   });
 
   window.auremRenderOfferManager = show;

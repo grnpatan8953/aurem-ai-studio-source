@@ -1498,9 +1498,27 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
   const prelim = [];
   const byMatchedCode = new Map();
 
+  // Helper for compact Review display on unmatched rows (never invents missing SP/MRP!)
+  const computeUnmatchedRequiredDisplay = item => {
+    const rawOffer = String(item?.offer ?? '').trim();
+    if (rawOffer) {
+      const parsed = parseOfferInstruction(rawOffer);
+      if (parsed.ok) {
+        if (parsed.kind === 'direct_sp') return `Required SP ₹${formatCentsCompact(parsed.spCents)}`;
+        return parsed.label;
+      }
+    }
+    const spCents = parseMoneyCents(item?.retail ?? item?.offerSp);
+    if (spCents !== null && spCents > 0) {
+      return `Required SP ₹${formatCentsCompact(spCents)}`;
+    }
+    return 'Price unavailable';
+  };
+
   for (const item of Array.isArray(items) ? items : []) {
     const rawCode = item?.code || item?.barcode || '';
     if (item?.needsReview) {
+      const reqDisplay = computeUnmatchedRequiredDisplay(item);
       prelim.push({
         kind: 'direct_result',
         result: {
@@ -1514,8 +1532,9 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
           currentSp: '',
           offerSp: item?.retail || '',
           ruleLabel: item?.offer || '',
+          requiredDisplay: reqDisplay,
           belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
-          detail: item?.reviewReason || 'Unclear extracted line — verify manually.'
+          detail: item?.reviewReason || reqDisplay
         }
       });
       continue;
@@ -1523,6 +1542,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
 
     const normCode = normalizeOfferCode(rawCode);
     if (!normCode) {
+      const reqDisplay = computeUnmatchedRequiredDisplay(item);
       prelim.push({
         kind: 'direct_result',
         result: {
@@ -1536,6 +1556,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
           currentSp: '',
           offerSp: item?.retail || '',
           ruleLabel: item?.offer || '',
+          requiredDisplay: reqDisplay,
           belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
           detail: 'Missing or invalid product CODE (product names are not used for matching).'
         }
@@ -1544,6 +1565,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
     }
 
     if (!master?.products) {
+      const reqDisplay = computeUnmatchedRequiredDisplay(item);
       prelim.push({
         kind: 'direct_result',
         result: {
@@ -1557,6 +1579,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
           currentSp: '',
           offerSp: item?.retail || '',
           ruleLabel: item?.offer || '',
+          requiredDisplay: reqDisplay,
           belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
           detail: 'Stock Report not loaded.'
         }
@@ -1566,6 +1589,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
 
     const match = matchOfferCodeOnly(rawCode, master, overrides);
     if (match.status === 'AMBIGUOUS') {
+      const reqDisplay = computeUnmatchedRequiredDisplay(item);
       prelim.push({
         kind: 'direct_result',
         result: {
@@ -1579,6 +1603,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
           currentSp: '',
           offerSp: item?.retail || '',
           ruleLabel: item?.offer || '',
+          requiredDisplay: reqDisplay,
           belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
           detail: `Multiple products match barcode ${normCode}.`
         }
@@ -1586,6 +1611,7 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
       continue;
     }
     if (match.status !== 'MATCH') {
+      const reqDisplay = computeUnmatchedRequiredDisplay(item);
       prelim.push({
         kind: 'direct_result',
         result: {
@@ -1599,8 +1625,9 @@ export function compareOfferItems(items = [], context = {}, { liveSnapshots = nu
           currentSp: '',
           offerSp: item?.retail || '',
           ruleLabel: item?.offer || '',
+          requiredDisplay: reqDisplay,
           belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
-          detail: `CODE ${normCode} not found in current Stock Report.`
+          detail: reqDisplay
         }
       });
       continue;
@@ -1877,9 +1904,39 @@ export function compareOfferSets(offerItems = [], context = {}, { liveSnapshots 
  *   3. Active unsaved Compare Only import (if loaded)
  *   4. Each saved offer campaign by name
  */
-export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = null, liveSnapshots = null } = {}) {
+export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = null, liveSnapshots = null, focusSnapshots = null, focusTransitions = null } = {}) {
   const groups = [];
   const focus = extractFocusItemsFromContext(context);
+
+  const snapshotToOfferItems = (snap, fallbackLabel) => {
+    if (!snap || !Array.isArray(snap.items) || !snap.items.length) return [];
+    const out = snap.items.map(it => ({
+      itemKey: makeItemKey({ code: it.code, name: it.name || it.code }),
+      code: it.code,
+      name: it.name || it.code,
+      category: fallbackLabel,
+      mrp: it.mrp || '',
+      retail: it.sp || '',
+      offer: it.offer || '',
+      sheetName: snap.sheetName || fallbackLabel
+    }));
+    // Surface conflicting/missing-SP FOCUS rows under Review (never silently drop them!)
+    for (const iss of Array.isArray(snap.issues) ? snap.issues : []) {
+      out.push({
+        itemKey: `REV:${iss.code || iss.rowNumber}`,
+        code: iss.code || '',
+        name: iss.name || iss.code || `Row ${iss.rowNumber}`,
+        category: fallbackLabel,
+        mrp: '',
+        retail: iss.sp || '',
+        offer: '',
+        needsReview: true,
+        reviewReason: iss.reason || 'Check FOCUS row',
+        sheetName: snap.sheetName || fallbackLabel
+      });
+    }
+    return out;
+  };
 
   const pushGroup = (meta, items) => {
     const cmp = compareOfferSets(items, context, { liveSnapshots });
@@ -1887,8 +1944,16 @@ export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = nu
       id: meta.id,
       name: meta.name,
       kind: meta.kind,
+      section: meta.section || 'other',
+      isAutoFocus: !!meta.isAutoFocus,
+      focusKind: meta.focusKind || '',
       isDraft: !!meta.isDraft,
+      deletable: !meta.isAutoFocus && !meta.isDraft && !!meta.campaignId,
       campaignId: meta.campaignId || '',
+      sourceFile: meta.sourceFile || '',
+      periodLabel: meta.periodLabel || '',
+      importedAt: meta.importedAt || '',
+      transition: meta.transition || null,
       startDate: meta.startDate || '',
       endDate: meta.endDate || '',
       reminderEnabled: !!meta.reminderEnabled,
@@ -1907,18 +1972,54 @@ export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = nu
     });
   };
 
-  if (focus.core.length) {
-    pushGroup({ id: 'focus_core', name: 'CORE FOCUS', kind: 'core_focus' }, focus.core);
+  // Automatic FOCUS groups: strictly one for CORE FOCUS and one for NON-CORE FOCUS.
+  // Prefer captured FOCUS snapshot items (carrying actual offer RETAIL SP) over bare code lists.
+  const coreSnap = focusSnapshots?.core?.items?.length ? focusSnapshots.core : null;
+  const coreItems = coreSnap && coreSnap.hasOfferSp
+    ? snapshotToOfferItems(coreSnap, 'CORE FOCUS')
+    : focus.core;
+  if (coreItems.length) {
+    pushGroup({
+      id: 'focus_core',
+      name: 'CORE FOCUS',
+      kind: 'core_focus',
+      section: 'focus',
+      isAutoFocus: true,
+      focusKind: 'CORE',
+      sourceFile: coreSnap?.fileName || context?.monthlyFile || '',
+      periodLabel: coreSnap?.periodLabel || '',
+      importedAt: coreSnap?.importedAt || (context?.monthlyAt ? new Date(context.monthlyAt).toISOString() : ''),
+      transition: focusTransitions?.core || null
+    }, coreItems);
   }
-  if (focus.noncore.length) {
-    pushGroup({ id: 'focus_noncore', name: 'NON-CORE FOCUS', kind: 'noncore_focus' }, focus.noncore);
+
+  const ncSnap = focusSnapshots?.noncore?.items?.length ? focusSnapshots.noncore : null;
+  const ncItems = ncSnap && ncSnap.hasOfferSp
+    ? snapshotToOfferItems(ncSnap, 'NON-CORE FOCUS')
+    : focus.noncore;
+  if (ncItems.length) {
+    pushGroup({
+      id: 'focus_noncore',
+      name: 'NON-CORE FOCUS',
+      kind: 'noncore_focus',
+      section: 'focus',
+      isAutoFocus: true,
+      focusKind: 'NONCORE',
+      sourceFile: ncSnap?.fileName || context?.nonCoreFocusFile || '',
+      periodLabel: ncSnap?.periodLabel || '',
+      importedAt: ncSnap?.importedAt || (context?.nonCoreFocusAt ? new Date(context.nonCoreFocusAt).toISOString() : ''),
+      transition: focusTransitions?.noncore || null
+    }, ncItems);
   }
+
   if (draftGroup && Array.isArray(draftGroup.items) && draftGroup.items.length) {
     pushGroup({
       id: 'draft_compare',
       name: draftGroup.name || draftGroup.sourceFile || 'Imported Offer',
       kind: 'draft',
-      isDraft: true
+      section: 'other',
+      isDraft: true,
+      sourceFile: draftGroup.sourceFile || ''
     }, draftGroup.items);
   }
 
@@ -1931,7 +2032,10 @@ export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = nu
       id: `camp:${camp.id}`,
       name: camp.name || 'Saved Offer',
       kind: camp.type || 'saved',
+      section: 'other',
       campaignId: camp.id,
+      sourceFile: camp.sourceFile || '',
+      importedAt: camp.updatedAt || camp.importedAt || '',
       startDate: camp.startDate || '',
       endDate: camp.endDate || '',
       reminderEnabled: !!camp.reminderEnabled,
