@@ -1352,9 +1352,47 @@ input::file-selector-button {
 }
 
 .board-quick h3 {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 13px;
   color: var(--accent);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.board-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.board-quick-head .item-ident {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.quick-del-btn {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad);
+  cursor: pointer;
+}
+
+.quick-del-btn:active {
+  transform: scale(0.96);
 }
 
 /* Preview Stage & Segmented Controls */

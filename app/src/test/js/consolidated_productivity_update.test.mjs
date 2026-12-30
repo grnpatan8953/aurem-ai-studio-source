@@ -162,7 +162,7 @@ test('Offer Manager optional dates, FOCUS extraction, compare engine, OCR & xls 
 
   const cmp = compareOfferItems([
     { code: '0001', name: 'SUGAR 1KG', retail: '35' },
-    { code: '0001', name: 'SUGAR 1KG', retail: '32' },
+    { code: '0002', name: 'AMBIGUOUS ITEM', retail: '85' },
     { code: '', name: 'AMBIGUOUS ITEM', retail: '90' },
     { code: '9999', name: 'UNKNOWN', retail: '20' }
   ], ctx);
@@ -170,7 +170,7 @@ test('Offer Manager optional dates, FOCUS extraction, compare engine, OCR & xls 
   assert.equal(cmp.counts.need_update, 1);
   assert.equal(cmp.counts.needs_review, 1);
   assert.equal(cmp.counts.not_found, 1);
-  assert.ok(cmp.results[1].detail.includes('Current ₹35 → Offer ₹32'));
+  assert.ok(cmp.results[1].detail.includes('Current ₹90 → Offer ₹85'));
 
   const ocr = parseOfferOcrText('0890123456789 MILK 500ML ₹30 ₹28\nPARTIAL ITEM ₹55');
   assert.equal(ocr.items.length, 2);

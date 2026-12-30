@@ -1,4 +1,4 @@
-/* Bulk Excel 2.0 -> CORE & NON-CORE A4 boards (legacy 4-col + extended 13-col, manual blank-CODE NON-CORE, validations & remember-settings). */
+/* FILE TO BOARDS -> CORE & NON-CORE A4 boards (XLSX, XLS, CSV, TSV, TXT, photo/OCR; manual blank-CODE NON-CORE; shared offer rule engine). */
 import {
   resolveCode,
   isNonCoreProduct,
@@ -22,6 +22,13 @@ import {
   loadCustomVolumeUnitsSync,
   loadCustomDoormatUnitsSync
 } from './noncore_helpers.js';
+import {
+  evaluateOfferForProduct,
+  parseOfferInstruction,
+  parseOfferOcrText,
+  isLegacyBinaryXls,
+  parseHtmlTableRows
+} from './offer_manager_helpers.js';
 
 export const CORE_BOARD_SIZES = ['1/20', '1/9', '1/8', '1/4', '1/3', '1/2', '1/1'];
 export const CORE_SELECTABLE_SIZES = ['1/20', '1/8', '1/4', '1/3', '1/2', '1/1'];
@@ -155,6 +162,8 @@ const SIZE_SYNONYMS = ['BOARD SIZE', 'SIZE', 'FORMAT', 'BOARD FORMAT', 'PAPER SI
 const EXPLICIT_COPIES_SYNONYMS = ['PHYSICAL COPIES', 'COPIES', 'NO OF COPIES', 'PRINT COPIES', 'BOARDS', 'NO OF BOARDS', 'NOS'];
 const FALLBACK_COPIES_SYNONYMS = ['QTY', 'QUANTITY'];
 const SP_SYNONYMS = ['SELLING PRICE', 'SP', 'RETAIL', 'RETAIL PRICE', 'OFFER PRICE', 'SALE PRICE'];
+const OFFER_SYNONYMS = ['OFFER', 'OFFER INSTRUCTION', 'OFFER RULE', 'OFFER DETAIL', 'OFFER DETAILS', 'SCHEME', 'PROMO', 'DISCOUNT', 'DISC'];
+const REVIEW_NOTE_SYNONYMS = ['REVIEW NOTE', 'OCR REVIEW'];
 const MRP_SYNONYMS = ['MRP', 'MAX RETAIL PRICE', 'M R P'];
 const PRICE_1_SYNONYMS = ['PRICE 1', 'PRICE1', 'RATE 1', 'P1', 'FIRST PRICE'];
 const PRICE_2_SYNONYMS = ['PRICE 2', 'PRICE2', 'RATE 2', 'P2', 'SECOND PRICE'];
@@ -169,8 +178,8 @@ const CORE_UNIT_SYNONYMS = ['UNIT', 'PACK UNIT', 'UOM'];
 
 const ALL_KNOWN_SYNONYMS = new Set([
   ...CODE_SYNONYMS, ...CORRECTED_NAME_SYNONYMS, ...NAME_SYNONYMS, ...SIZE_SYNONYMS,
-  ...EXPLICIT_COPIES_SYNONYMS, ...FALLBACK_COPIES_SYNONYMS, ...SP_SYNONYMS, ...MRP_SYNONYMS,
-  ...PRICE_1_SYNONYMS, ...PRICE_2_SYNONYMS,
+  ...EXPLICIT_COPIES_SYNONYMS, ...FALLBACK_COPIES_SYNONYMS, ...SP_SYNONYMS, ...OFFER_SYNONYMS,
+  ...REVIEW_NOTE_SYNONYMS, ...MRP_SYNONYMS, ...PRICE_1_SYNONYMS, ...PRICE_2_SYNONYMS,
   ...BOARD_TYPE_SYNONYMS, ...PCS_SYNONYMS, ...UNDER_SYNONYMS, ...DOORMAT_SYNONYMS,
   ...VOLUME_SYNONYMS, ...WARRANTY_SYNONYMS, ...CORE_QTY_SYNONYMS, ...CORE_UNIT_SYNONYMS
 ]);
@@ -178,7 +187,7 @@ const ALL_KNOWN_SYNONYMS = new Set([
 export function emptyMapping() {
   return {
     code: -1, correctedName: -1, name: -1, size: -1, copies: -1,
-    sp: -1, mrp: -1, price1: -1, price2: -1, boardType: -1, pcs: -1, underSize: -1,
+    sp: -1, offer: -1, reviewNote: -1, mrp: -1, price1: -1, price2: -1, boardType: -1, pcs: -1, underSize: -1,
     doormatSize: -1, volume: -1, warranty: -1, qty: -1, unit: -1
   };
 }
@@ -246,6 +255,8 @@ export function detectBulkColumns(rows) {
     qMatch = pickBest(FALLBACK_COPIES_SYNONYMS, false);
   }
   const spMatch = pickBest(SP_SYNONYMS, false);
+  const offerMatch = pickBest(OFFER_SYNONYMS, false);
+  const reviewNoteMatch = pickBest(REVIEW_NOTE_SYNONYMS, false);
   const mrpMatch = pickBest(MRP_SYNONYMS, false);
   const p1Match = pickBest(PRICE_1_SYNONYMS, false);
   const p2Match = pickBest(PRICE_2_SYNONYMS, false);
@@ -265,6 +276,8 @@ export function detectBulkColumns(rows) {
       size: sMatch.index,
       copies: pMatch.index,
       sp: spMatch.index,
+      offer: offerMatch.index,
+      reviewNote: reviewNoteMatch.index,
       mrp: mrpMatch.index,
       price1: p1Match.index,
       price2: p2Match.index,
@@ -313,6 +326,8 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
     const rawSize = cell(row, mapping.size);
     const rawCopies = cell(row, mapping.copies);
     const rawSp = cell(row, mapping.sp);
+    const rawOffer = cell(row, mapping.offer);
+    const rawReviewNote = cell(row, mapping.reviewNote);
     const rawMrp = cell(row, mapping.mrp);
     const rawPrice1 = cell(row, mapping.price1);
     const rawPrice2 = cell(row, mapping.price2);
@@ -351,6 +366,8 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
       rawSize,
       rawCopies,
       rawSp,
+      rawOffer,
+      rawReviewNote,
       rawMrp,
       rawPrice1,
       rawPrice2,
@@ -362,6 +379,8 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
       rawWarranty,
       rawQty,
       rawUnit,
+      ruleLabel: '',
+      belowCost: null,
       size: size || '1/8',
       copies: copyCheck.ok ? copyCheck.copies : 1,
       copiesDefaulted: copyCheck.ok ? copyCheck.defaulted : false,
@@ -384,6 +403,10 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
       volumeParsed,
       warrantyParsed
     };
+
+    if (rawReviewNote) {
+      item.issues.push(rawReviewNote);
+    }
 
     if (!parsedSize && rawSize !== '') {
       item.issues.push(`Invalid board size "${rawSize}"`);
@@ -410,6 +433,12 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
       item.section = 'NONCORE';
       if (!item.displayName) {
         item.issues.push('Missing board name for manual entry (blank CODE)');
+      }
+      if (rawOffer) {
+        const offerInstr = parseOfferInstruction(rawOffer);
+        if (!offerInstr.ok || offerInstr.kind !== 'direct_sp') {
+          item.issues.push('Offer instruction requires a product CODE with Stock Report MRP.');
+        }
       }
       let manualKind = 'final';
       if (typeParsed.ok && !typeParsed.empty) {
@@ -456,6 +485,28 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
         item.section = isNonCore ? 'NONCORE' : 'CORE';
         item.displayName = resolveNamePrecedence(correctedName, excelName, verifiedName(res.code, p.name));
 
+        // Reuse shared offer rule engine when OFFER column has an instruction (always uses Stock Report MRP!)
+        let offerSpOverride = '';
+        let offerLocksStockMrp = false;
+        if (rawOffer) {
+          const directSp = (!spParsed.empty && !spParsed.off && spParsed.ok) ? spParsed.value : '';
+          const evalRes = evaluateOfferForProduct({ offer: rawOffer, retail: directSp }, p);
+          item.ruleLabel = evalRes.ruleLabel || rawOffer;
+          item.belowCost = evalRes.belowCost || null;
+          const usable = evalRes.ok || (!!evalRes.requiredSp && evalRes.reason === 'Current SP unavailable in Stock Report.');
+          if (!usable) {
+            item.issues.push(evalRes.reason || `Unsupported offer "${rawOffer}"`);
+          } else {
+            offerSpOverride = evalRes.requiredSp;
+            item.sp = offerSpOverride;
+            offerLocksStockMrp = true;
+            if (evalRes.stockMrp) item.mrp = evalRes.stockMrp;
+            if (evalRes.belowCost?.status === 'definite' || evalRes.belowCost?.status === 'rounding_borderline') {
+              item.warnings.push(evalRes.belowCost.label);
+            }
+          }
+        }
+
         if (!item.displayName) item.issues.push('Board name cannot be blank');
         if (!isNonCore && !CORE_BOARD_SIZES.includes(item.size)) {
           item.issues.push(`Size ${item.size} is NON-CORE only`);
@@ -469,17 +520,18 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
           }
           const effProd = {
             ...p,
-            mrp: (!mrpParsed.empty && !mrpParsed.off && mrpParsed.ok) ? mrpParsed.value : p.mrp,
-            retail: (!spParsed.empty && !spParsed.off && spParsed.ok) ? spParsed.value : p.retail
+            mrp: offerLocksStockMrp ? p.mrp : ((!mrpParsed.empty && !mrpParsed.off && mrpParsed.ok) ? mrpParsed.value : p.mrp),
+            retail: offerSpOverride || ((!spParsed.empty && !spParsed.off && spParsed.ok) ? spParsed.value : p.retail)
           };
           const fmt = boardFormat(effProd, perms, focus);
           if (fmt.error) item.issues.push(`Pricing issue: ${fmt.detail || 'MRP/SP invalid'}`);
+          else item.detectedFormat = fmt.format;
           if (pcsParsed.enabled || underParsed.enabled || doormatParsed.enabled || (!volumeParsed.empty && !volumeParsed.off && !volumeParsed.invalid) || warrantyParsed.enabled) {
             item.warnings.push('NON-CORE-only columns (PCS/Size/Volume/Warranty) ignored on CORE product');
           }
         } else {
           const vc = verifiedChoice(res.code);
-          item.kind = (typeParsed.ok && !typeParsed.empty) ? typeParsed.kind : (hasDualCols && spParsed.empty ? 'dual' : (vc.noncoreKind || 'final'));
+          item.kind = (typeParsed.ok && !typeParsed.empty) ? typeParsed.kind : (hasDualCols && spParsed.empty && !offerSpOverride ? 'dual' : (vc.noncoreKind || 'final'));
           if (item.kind === 'dual') {
             if (!p1Parsed.ok || p1Parsed.empty || p1Parsed.off || !(p1Parsed.num > 0)) {
               item.issues.push('2 Price Board requires Price 1 > 0');
@@ -488,8 +540,8 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
               item.issues.push('2 Price Board requires Price 2 > 0');
             }
           } else {
-            const effSpVal = (!spParsed.empty && !spParsed.off && spParsed.ok) ? spParsed.value : String(p.retail || '');
-            const effMrpVal = (!mrpParsed.empty && !mrpParsed.off && mrpParsed.ok) ? mrpParsed.value : String(p.mrp || '');
+            const effSpVal = offerSpOverride || ((!spParsed.empty && !spParsed.off && spParsed.ok) ? spParsed.value : String(p.retail || ''));
+            const effMrpVal = offerLocksStockMrp ? String(p.mrp || '') : ((!mrpParsed.empty && !mrpParsed.off && mrpParsed.ok) ? mrpParsed.value : String(p.mrp || ''));
             const effSpNum = Number(String(effSpVal).replace(/,/g, ''));
             const effMrpNum = Number(String(effMrpVal).replace(/,/g, ''));
             if (!(effSpNum > 0)) item.issues.push('Invalid Selling Price');
@@ -521,6 +573,7 @@ export function revalidateBulkItem(item, context) {
   const perms = new Set(context?.permanent || []);
   const focus = new Set(context?.focus || []);
   const issues = [];
+  if (item.rawReviewNote) issues.push(item.rawReviewNote);
   let section = 'REVIEW';
 
   if (item.isManual) {
@@ -556,13 +609,26 @@ export function revalidateBulkItem(item, context) {
     } else {
       const isNonCore = isNonCoreProduct(p);
       section = isNonCore ? 'NONCORE' : 'CORE';
+      if (item.rawOffer) {
+        const evalRes = evaluateOfferForProduct({ offer: item.rawOffer, retail: item.sp || '' }, p);
+        item.ruleLabel = evalRes.ruleLabel || item.rawOffer;
+        item.belowCost = evalRes.belowCost || null;
+        const usable = evalRes.ok || (!!evalRes.requiredSp && evalRes.reason === 'Current SP unavailable in Stock Report.');
+        if (!usable) {
+          issues.push(evalRes.reason || `Unsupported offer "${item.rawOffer}"`);
+        } else {
+          item.sp = evalRes.requiredSp;
+          if (evalRes.stockMrp) item.mrp = evalRes.stockMrp;
+        }
+      }
       const allowed = isNonCore ? NONCORE_BOARD_SIZES : CORE_BOARD_SIZES;
       if (!allowed.includes(item.size)) issues.push(`Size ${item.size} invalid for ${section}`);
       if (!isNonCore) {
         if (item.kind === 'dual') issues.push('2 Price Board is NON-CORE only');
-        const effProd = { ...p, mrp: item.mrp || p.mrp, retail: item.sp || p.retail };
+        const effProd = { ...p, mrp: item.rawOffer ? p.mrp : (item.mrp || p.mrp), retail: item.sp || p.retail };
         const fmt = boardFormat(effProd, perms, focus);
         if (fmt.error) issues.push(`Pricing issue: ${fmt.detail || 'MRP/SP'}`);
+        else item.detectedFormat = fmt.format;
       } else if (item.kind === 'dual') {
         const p1Check = parseBulkPriceCell(item.price1, 'PRICE 1');
         const p2Check = parseBulkPriceCell(item.price2, 'PRICE 2');
@@ -570,7 +636,7 @@ export function revalidateBulkItem(item, context) {
         if (!p2Check.ok || p2Check.empty || p2Check.off || !(p2Check.num > 0)) issues.push('2 Price Board requires Price 2 > 0');
       } else {
         const effSp = Number(String(item.sp || p.retail || '').replace(/,/g, ''));
-        const effMrp = Number(String(item.mrp || p.mrp || '').replace(/,/g, ''));
+        const effMrp = Number(String(item.rawOffer ? (p.mrp || '') : (item.mrp || p.mrp || '')).replace(/,/g, ''));
         if (!(effSp > 0)) issues.push('Invalid Selling Price');
         if (item.kind === 'save' && (!Number.isFinite(effMrp) || effMrp < effSp)) {
           issues.push('MRP must be >= Selling Price');
@@ -653,15 +719,89 @@ export function buildBulkCorePayload(item) {
   };
 }
 
-async function readBulkFileSheets(file) {
-  const name = file.name || 'bulk.xlsx';
+function readFileAsRawBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result || '');
+      const idx = s.indexOf(',');
+      resolve(idx >= 0 ? s.slice(idx + 1) : s);
+    };
+    reader.onerror = () => reject(reader.error || Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function runBulkFileOcr(rawBase64) {
+  if (typeof window === 'undefined' || typeof window.AUREMNative?.recognizeFullText !== 'function') {
+    return Promise.reject(Error('Photo OCR requires the AUREM Android app (ML Kit text recognition).'));
+  }
+  const id = `ftb-ocr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (window._auremOcrPending?.id === id) window._auremOcrPending = null;
+      reject(Error('OCR timed out. Try a clearer, closer photo.'));
+    }, 18000);
+    window._auremOcrPending = {
+      id,
+      resolve: text => {
+        clearTimeout(timer);
+        resolve(String(text || ''));
+      }
+    };
+    try {
+      window.AUREMNative.recognizeFullText(rawBase64, id);
+    } catch (err) {
+      clearTimeout(timer);
+      if (window._auremOcrPending?.id === id) window._auremOcrPending = null;
+      reject(err);
+    }
+  });
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|heic|heif)$/i;
+
+export async function readBulkFileSheets(file) {
+  const name = file.name || 'file';
   const ext = (name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+  const mime = String(file.type || '').toLowerCase();
+  if (mime.startsWith('image/') || IMAGE_EXT_RE.test(name)) {
+    const b64 = await readFileAsRawBase64(file);
+    const ocrText = await runBulkFileOcr(b64);
+    const parsed = parseOfferOcrText(ocrText);
+    if (!parsed.items.length) {
+      throw Error('No readable product/offer lines found in this photo. Try a clearer image.');
+    }
+    const rows = [
+      ['CODE', 'ITEM NAME', 'OFFER', 'SELLING PRICE', 'REVIEW NOTE'],
+      ...parsed.items.map(it => [
+        it.code || '',
+        it.name || '',
+        it.offer || '',
+        it.retail || '',
+        it.needsReview ? (it.reviewReason || 'Uncertain OCR line — verify manually.') : ''
+      ])
+    ];
+    return [{ name: `OCR: ${name}`, rows }];
+  }
   if (ext === '.xlsx') {
     const rawSheets = await parseXlsxAll(file);
     return rawSheets.filter(s => Array.isArray(s.rows) && s.rows.some(r => r.some(c => String(c ?? '').trim() !== '')));
   }
-  if (ext === '.xls') throw Error('Legacy .xls cannot be read offline. Save as .xlsx or .csv first.');
   const buf = new Uint8Array(await file.arrayBuffer());
+  if (ext === '.xls') {
+    if (isLegacyBinaryXls(buf)) {
+      throw Error('Legacy binary .xls cannot be read offline. Save as .xlsx or .csv first.');
+    }
+    const enc = detectTextEncoding(buf.subarray(0, 65536));
+    const text = new TextDecoder(enc).decode(buf);
+    if (/<(?:table|tr)\b/i.test(text.slice(0, 20000))) {
+      const htmlRows = parseHtmlTableRows(text);
+      if (htmlRows.length) return [{ name, rows: htmlRows }];
+    }
+    const delim = (text.slice(0, 4000).match(/\t/g)?.length || 0) > (text.slice(0, 4000).match(/,/g)?.length || 0) ? '\t' : ',';
+    return [{ name, rows: parseDelimited(text, delim) }];
+  }
   const enc = detectTextEncoding(buf.subarray(0, 65536));
   const text = new TextDecoder(enc).decode(buf);
   const delim = ext === '.tsv' || (text.slice(0, 4000).match(/\t/g)?.length || 0) > (text.slice(0, 4000).match(/,/g)?.length || 0) ? '\t' : ',';
@@ -685,8 +825,16 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
   let lastPushAt = 0;
 
   root.innerHTML = `<section class="card bulk-excel-card">
-    <div class="section-title"><h2>Excel -> Boards 2.0</h2><span class="tag">Batch &amp; Manual</span></div>
-    <label class="upload">IMPORT EXCEL / BULK BOARDS <span>XLSX, CSV, TSV · supports blank CODE (Manual NON-CORE) &amp; extended fields</span><input id="bulkExcelFile" type="file" accept=".xlsx,.csv,.tsv,.txt"><span id="bulkExcelFileName" class="file-name">No bulk sheet selected</span></label>
+    <div class="section-title"><h2>FILE TO BOARDS</h2><span class="tag">Files &amp; Photos</span></div>
+    <label class="upload">IMPORT FILE / BOARDS <span>XLSX, XLS, CSV, TSV, TXT, photo/screenshot · blank CODE = Manual NON-CORE</span><input id="bulkExcelFile" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt,image/*"><span id="bulkExcelFileName" class="file-name">No file or photo selected</span></label>
+    <div class="action-grid" style="margin-top:6px">
+      <label class="action ghost" style="text-align:center;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px">
+        Camera Photo / OCR<input id="bulkExcelCamera" type="file" accept="image/*" capture="environment" class="hidden">
+      </label>
+      <label class="action ghost" style="text-align:center;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px">
+        Pick Screenshot / Photo<input id="bulkExcelPhoto" type="file" accept="image/*" class="hidden">
+      </label>
+    </div>
     <div id="bulkSheetBar" class="hidden">
       <div class="input-grid">
         <label class="field">Worksheet<select id="bulkSheetSelect"></select></label>
@@ -701,6 +849,7 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
           <label class="field">BOARD SIZE<select id="bulkMapSize"></select></label>
           <label class="field">PHYSICAL COPIES<select id="bulkMapCopies"></select></label>
           <label class="field">SELLING PRICE<select id="bulkMapSp"></select></label>
+          <label class="field">OFFER / RULE<select id="bulkMapOffer"></select></label>
           <label class="field">MRP<select id="bulkMapMrp"></select></label>
           <label class="field">PRICE 1<select id="bulkMapPrice1"></select></label>
           <label class="field">PRICE 2<select id="bulkMapPrice2"></select></label>
@@ -717,7 +866,7 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
       </details>
       <label class="field checkbox-label" style="margin-top:8px"><span><input id="bulkRememberSettings" type="checkbox"> Remember settings permanently for coded products (only applies when checked)</span></label>
     </div>
-    <div id="bulkSummaryNotice" class="notice">Ready (blank CODE creates code-free Manual NON-CORE boards even without REG-STAT)</div>
+    <div id="bulkSummaryNotice" class="notice">Ready (accepts XLSX, XLS, CSV, TSV, TXT, photos &amp; camera OCR; blank CODE creates Manual NON-CORE boards)</div>
     <div id="bulkReviewPanel" class="hidden">
       <div class="counters bulk-counters">
         <div><b id="bulkCountCore">0</b><span>CORE valid</span></div>
@@ -758,6 +907,7 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
     bindSel('bulkMapSize', mapping.size);
     bindSel('bulkMapCopies', mapping.copies, copiesOpts);
     bindSel('bulkMapSp', mapping.sp);
+    bindSel('bulkMapOffer', mapping.offer);
     bindSel('bulkMapMrp', mapping.mrp);
     bindSel('bulkMapPrice1', mapping.price1);
     bindSel('bulkMapPrice2', mapping.price2);
@@ -856,9 +1006,11 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
         ? `<label class="field">Select matching REG-STAT product<select data-bulk-cand="${esc(it.id)}"><option value="">Choose match…</option>${it.candidates.map(c => `<option value="${esc(c)}">${esc(c)} — ${esc(getContext()?.master?.products?.[c]?.name || '')}</option>`).join('')}</select></label>`
         : '';
       const extras = [
+        it.ruleLabel ? `Rule: ${it.ruleLabel}` : '',
         it.kind === 'dual'
           ? [it.price1 ? `P1 ₹${it.price1}` : '', it.price2 ? `P2 ₹${it.price2}` : '', '2 PRICE'].filter(Boolean).join(' · ')
           : [it.sp ? `SP ₹${it.sp}` : '', it.mrp ? `MRP ₹${it.mrp}` : (it.isManual ? 'FINAL ONLY' : '')].filter(Boolean).join(' · '),
+        it.detectedFormat ? `Format: ${it.detectedFormat}` : '',
         it.pcsParsed?.enabled ? `${it.pcsParsed.value} PCS SET` : '',
         it.underParsed?.enabled ? `SIZE ${it.underParsed.value}` : '',
         it.doormatParsed?.enabled ? `SIZE ${it.doormatParsed.formatted}` : '',
@@ -887,13 +1039,18 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
     }).join('') + (shown.length > maxRender ? `<p class="mini">Showing first ${maxRender} of ${shown.length} rows in preview; all valid rows will be prepared.</p>` : '');
   }
 
-  $('bulkExcelFile')?.addEventListener('change', async e => {
+  async function handleBulkFileInput(e) {
     const file = e.target.files?.[0];
     if (!file) return;
     $('bulkExcelFileName').textContent = file.name;
+    const isImg = String(file.type || '').toLowerCase().startsWith('image/') || IMAGE_EXT_RE.test(file.name || '');
+    if (isImg) {
+      $('bulkSummaryNotice').className = 'notice';
+      $('bulkSummaryNotice').textContent = 'Scanning photo with on-device OCR…';
+    }
     try {
       sheets = await readBulkFileSheets(file);
-      if (!sheets.length) throw Error('No non-empty rows found in workbook.');
+      if (!sheets.length) throw Error('No non-empty rows found in file.');
       const shSel = $('bulkSheetSelect');
       shSel.innerHTML = sheets.map((s, i) => `<option value="${i}">${esc(s.name)} (${Math.max(0, s.rows.length - 1)} rows)</option>`).join('') + (sheets.length > 1 ? '<option value="-1">All worksheets combined</option>' : '');
       selectedSheetIdx = 0;
@@ -906,14 +1063,18 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
       renderMappingControls();
       runEvaluation();
     } catch (err) {
-      $('bulkSummaryNotice').textContent = 'Bulk Excel read failed: ' + err.message;
+      $('bulkSummaryNotice').textContent = 'FILE TO BOARDS read failed: ' + err.message;
       $('bulkSummaryNotice').className = 'notice error';
       $('bulkReviewPanel').classList.add('hidden');
-      toast('Bulk Excel failed: ' + err.message);
+      toast('FILE TO BOARDS failed: ' + err.message);
     } finally {
       e.target.value = '';
     }
-  });
+  }
+
+  $('bulkExcelFile')?.addEventListener('change', handleBulkFileInput);
+  $('bulkExcelCamera')?.addEventListener('change', handleBulkFileInput);
+  $('bulkExcelPhoto')?.addEventListener('change', handleBulkFileInput);
 
   $('bulkSheetSelect')?.addEventListener('change', e => {
     selectedSheetIdx = Number(e.target.value);
@@ -934,6 +1095,8 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
       size: Number($('bulkMapSize').value),
       copies: Number($('bulkMapCopies').value),
       sp: Number($('bulkMapSp').value),
+      offer: Number($('bulkMapOffer').value),
+      reviewNote: mapping.reviewNote ?? -1,
       mrp: Number($('bulkMapMrp').value),
       price1: Number($('bulkMapPrice1').value),
       price2: Number($('bulkMapPrice2').value),
@@ -962,6 +1125,7 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
     if (t.dataset.bulkCand) {
       it.resolvedCode = t.value;
       it.isManual = false;
+      it.rawReviewNote = '';
       const p = getContext()?.master?.products?.[it.resolvedCode];
       if (p && !it.displayName) it.displayName = verifiedName(it.resolvedCode, p.name);
     } else if (t.dataset.bulkName) {
@@ -972,6 +1136,7 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
       it.copies = t.value;
     } else if (t.dataset.bulkSp !== undefined) {
       it.sp = String(t.value || '').trim();
+      it.rawReviewNote = '';
     } else if (t.dataset.bulkMrp !== undefined) {
       it.mrp = String(t.value || '').trim();
       if (it.kind !== 'dual') it.kind = it.mrp ? 'save' : 'final';

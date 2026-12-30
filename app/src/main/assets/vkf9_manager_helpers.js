@@ -326,6 +326,30 @@ export function updateVkf9RecordReminder(records = [], id, patch = {}) {
 }
 
 /**
+ * Append-only soft deletion: preserves the original record fields intact for
+ * audit integrity, sets deleted/deletedAt, and appends a SOFT_DELETE event.
+ */
+export function softDeleteVkf9Record(records = [], id, deletedAtIso = new Date().toISOString()) {
+  const ts = deletedAtIso ? String(deletedAtIso) : new Date().toISOString();
+  return (Array.isArray(records) ? records : []).map(rec => {
+    if (!rec || rec.id !== id) return rec;
+    if (rec.deleted) return rec;
+    const prevEvents = Array.isArray(rec.auditEvents) ? rec.auditEvents : [];
+    const auditEvents = [...prevEvents, Object.freeze({ type: 'SOFT_DELETE', at: ts })];
+    return Object.freeze({
+      ...rec,
+      deleted: true,
+      deletedAt: ts,
+      auditEvents: Object.freeze(auditEvents)
+    });
+  });
+}
+
+export function countActiveVkf9Records(records = []) {
+  return (Array.isArray(records) ? records : []).filter(rec => rec && rec.id && !rec.deleted).length;
+}
+
+/**
  * Append-only insertion: returns a NEW array with the record prepended
  * (reverse chronological order). Existing records are never mutated or removed.
  */
@@ -355,7 +379,7 @@ export function filterVkf9Records(records = [], { search = '', reason = 'all', d
   const dFilter = String(dateIso ?? '').trim();
 
   return (Array.isArray(records) ? records : [])
-    .filter(rec => rec && rec.id)
+    .filter(rec => rec && rec.id && !rec.deleted)
     .filter(rec => {
       if (rFilter && rFilter !== 'all') {
         const matchesCat = rec.reasonCategory === rFilter;
@@ -397,9 +421,28 @@ export function mergeVkf9Records(existingList = [], incomingList = []) {
   for (const inc of Array.isArray(incomingList) ? incomingList : []) {
     if (!inc || !inc.id) continue;
     const key = String(inc.id);
-    // Append-only audit rule: never overwrite an already-saved historical record
+    // Append-only audit rule: never overwrite original price/reason fields,
+    // and never resurrect a soft-deleted record during backup merge.
     if (!byId.has(key)) {
       byId.set(key, inc);
+    } else {
+      const existing = byId.get(key);
+      if (!existing.deleted && inc.deleted) {
+        const prevEvents = Array.isArray(existing.auditEvents) ? existing.auditEvents : [];
+        const incEvents = Array.isArray(inc.auditEvents) ? inc.auditEvents : [];
+        const mergedEvents = [...prevEvents];
+        for (const ev of incEvents) {
+          if (ev && !mergedEvents.some(e => e.type === ev.type && e.at === ev.at)) {
+            mergedEvents.push(ev);
+          }
+        }
+        byId.set(key, Object.freeze({
+          ...existing,
+          deleted: true,
+          deletedAt: String(inc.deletedAt || new Date().toISOString()),
+          auditEvents: Object.freeze(mergedEvents)
+        }));
+      }
     }
   }
   return Array.from(byId.values()).sort((a, b) =>

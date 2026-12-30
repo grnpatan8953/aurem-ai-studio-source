@@ -22,8 +22,7 @@ import {
   deduplicateImportedItems,
   buildCampaignAndTasks,
   replaceCampaignTasks,
-  compareOfferSets,
-  collectOfferItemsForComparison,
+  buildOfferGroups,
   parseOfferOcrText,
   isLegacyBinaryXls,
   parseHtmlTableRows
@@ -152,8 +151,10 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   const mount = document.getElementById('offerManagerMount');
   if (!mount) return null;
 
-  let activeView = 'compare'; // 'compare' | 'import'
+  let activeView = 'groups'; // 'groups' | 'detail' | 'import'
+  let activeGroupId = '';
   let activeResultTab = 'not_updated'; // 'not_updated' | 'updated'
+  let belowCostOnly = false;
   let searchQuery = '';
   let warningsOpen = false;
   let savedListsOpen = false;
@@ -188,7 +189,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     errorMsg: ''
   });
   let draft = createEmptyDraft();
-  let comparison = { notUpdated: [], updated: [], warnings: [], hasStock: false, stockTimestamp: '', total: 0 };
+  let offerGroups = [];
 
   function notify(msg) {
     if (typeof toast === 'function') toast(msg);
@@ -198,18 +199,22 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     try { return getContext() || {}; } catch { return {}; }
   }
 
-  function activeOfferSourceLabel() {
-    if (draft.parsedItems.length) return draft.sourceFile || 'Imported Offer (Compare Only)';
-    if (campaigns.length) return `${campaigns.length} saved offer list(s)`;
-    return '';
+  function activeGroup() {
+    if (!offerGroups.length) return null;
+    const hit = offerGroups.find(g => g.id === activeGroupId);
+    return hit || null;
   }
 
   function recomputeComparisons() {
     const ctx = safeContext();
-    const offerItems = draft.parsedItems.length
-      ? draft.parsedItems
-      : collectOfferItemsForComparison(campaigns, ctx);
-    comparison = compareOfferSets(offerItems, ctx);
+    const draftGroup = draft.parsedItems.length
+      ? { name: draft.offerName || draft.sourceFile || 'Imported Offer', sourceFile: draft.sourceFile, items: draft.parsedItems }
+      : null;
+    offerGroups = buildOfferGroups(campaigns, ctx, { draftGroup });
+    if (activeGroupId && !offerGroups.some(g => g.id === activeGroupId)) {
+      activeGroupId = '';
+      if (activeView === 'detail') activeView = 'groups';
+    }
   }
 
   async function ensureLoaded(force = false) {
@@ -241,7 +246,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       warnings.push(...(analysis.parsed?.warnings || []));
       if (analysis.parsed?.hasHeader) collected.push(...(analysis.parsed?.items || []));
     }
-    const dedup = deduplicateImportedItems(collected);
+    const dedup = deduplicateImportedItems(collected, { preserveConflicts: true });
     draft.parsedItems = dedup.items;
     draft.parseWarnings = warnings;
     recomputeComparisons();
@@ -274,8 +279,10 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         draft.parseWarnings = ['OCR rows extracted — unclear prices/codes are flagged under warnings and never marked Updated.'];
         draft.statusMsg = `Loaded ${parsedOcr.items.length} line(s) for Compare Only.`;
         recomputeComparisons();
+        activeGroupId = 'draft_compare';
         activeResultTab = 'not_updated';
-        activeView = 'compare';
+        belowCostOnly = false;
+        activeView = 'detail';
         render();
         return;
       }
@@ -327,9 +334,11 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       recomputeDraftItems();
       if (draft.parsedItems.length) {
         draft.statusMsg = `Loaded ${draft.parsedItems.length} item(s) — Compare Only (not saved yet).`;
+        activeGroupId = 'draft_compare';
         activeResultTab = 'not_updated';
+        belowCostOnly = false;
         if (draft.sheetAnalyses.length <= 1 && !draft.combinedWarnings.length) {
-          activeView = 'compare';
+          activeView = 'detail';
         }
       } else {
         draft.statusMsg = 'No valid offer rows detected in selected sheet(s).';
@@ -414,8 +423,10 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       importHistory = nextImports;
       draft = createEmptyDraft();
       recomputeComparisons();
-      activeView = 'compare';
+      activeGroupId = `camp:${built.campaign.id}`;
+      activeView = 'detail';
       activeResultTab = 'not_updated';
+      belowCostOnly = false;
       notify(`Saved "${built.campaign.name}" (${built.campaign.itemCount} item(s)).`);
       render();
     } catch (err) {
@@ -445,39 +456,61 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
   function filteredRows(list) {
     const q = searchQuery.trim().toUpperCase();
-    if (!q) return list;
     return list.filter(r => {
-      const hay = `${r.item?.name || ''} ${r.matchedCode || ''} ${r.item?.code || ''}`.toUpperCase();
+      if (belowCostOnly) {
+        const bc = r.belowCost?.status;
+        if (bc !== 'definite' && bc !== 'rounding_borderline') return false;
+      }
+      if (!q) return true;
+      const hay = `${r.item?.name || ''} ${r.matchedCode || ''} ${r.item?.code || ''} ${r.ruleLabel || ''}`.toUpperCase();
       return hay.includes(q);
     });
   }
 
-  function buildComparisonListHtml() {
-    if (!comparison.hasStock) {
+  function renderBelowCostPill(bc) {
+    if (!bc) return '';
+    if (bc.status === 'definite') {
+      return `<span class="om-below-cost-pill is-definite">${escapeHtml(bc.label)}</span>`;
+    }
+    if (bc.status === 'rounding_borderline') {
+      return `<span class="om-below-cost-pill is-borderline">${escapeHtml(bc.label)}</span>`;
+    }
+    return '';
+  }
+
+  function buildComparisonListHtml(group) {
+    if (!group) return `<div class="om-empty">Select an offer group to compare prices.</div>`;
+    if (!group.hasStock) {
       return `<div class="om-empty">No Stock Report loaded. Import REG-STAT in the <strong>Import</strong> tab to compare prices.</div>`;
     }
-    if (comparison.total === 0) {
-      return `<div class="om-empty">No offer prices loaded yet. Tap <strong>Import Offer</strong> above to compare.</div>`;
+    if (group.total === 0) {
+      return `<div class="om-empty">No items in this offer group.</div>`;
     }
-    const sourceList = activeResultTab === 'updated' ? comparison.updated : comparison.notUpdated;
+    const sourceList = activeResultTab === 'updated' ? group.updated : group.notUpdated;
     const rows = filteredRows(sourceList);
     if (!rows.length) {
-      return `<div class="om-empty">${searchQuery.trim() ? 'No matching products.' : (activeResultTab === 'updated' ? 'No matching prices yet.' : 'All matched offer prices match the Stock Report.')}</div>`;
+      return `<div class="om-empty">${searchQuery.trim() || belowCostOnly ? 'No matching products.' : (activeResultTab === 'updated' ? 'No matching prices yet.' : 'All matched offer prices match the Stock Report.')}</div>`;
     }
     const capped = rows.slice(0, 200);
     const html = capped.map(r => {
       const nm = escapeHtml(r.item?.name || r.matchedCode || r.item?.code || 'Item');
       const code = escapeHtml(r.matchedCode || r.item?.code || '—');
+      const ruleTag = r.ruleLabel ? ` · ${escapeHtml(r.ruleLabel)}` : '';
+      const mrpLine = r.stockMrp ? `Stock MRP ₹${escapeHtml(r.stockMrp)}` : '';
+      const reqRange = (r.recurring && r.requiredMinSp && r.requiredMaxSp && r.requiredMinSp !== r.requiredMaxSp)
+        ? `₹${escapeHtml(r.requiredMinSp)}`
+        : `₹${escapeHtml(r.offerSp)}`;
       const priceLine = activeResultTab === 'updated'
-        ? `Stock ₹${escapeHtml(r.currentSp)} = Offer ₹${escapeHtml(r.offerSp)}`
-        : `Stock ₹${escapeHtml(r.currentSp)} → Offer ₹${escapeHtml(r.offerSp)}`;
+        ? `Current SP ₹${escapeHtml(r.currentSp)} = Required SP ₹${escapeHtml(r.offerSp)}`
+        : `Current SP ₹${escapeHtml(r.currentSp)} → Required SP ${reqRange}`;
+      const bcHtml = renderBelowCostPill(r.belowCost);
       return `
-        <div class="om-compact-row om-cmp-row ${activeResultTab === 'updated' ? 'is-updated' : 'is-pending'}">
-          <div class="om-row-main">
-            <span class="om-row-name">${nm}</span>
-            <span class="om-row-code">${code}</span>
-          </div>
-          <span class="om-row-price">${priceLine}</span>
+        <div class="om-cmp-card ${activeResultTab === 'updated' ? 'is-updated' : 'is-pending'}">
+          <div class="om-cmp-title">${nm}</div>
+          <div class="om-cmp-meta">${code}${ruleTag}</div>
+          ${mrpLine ? `<div class="om-cmp-meta">${mrpLine}</div>` : ''}
+          <div class="om-cmp-price-line">${priceLine}</div>
+          ${bcHtml ? `<div class="om-cmp-bc-row">${bcHtml}</div>` : ''}
         </div>`;
     }).join('');
     return rows.length > 200
@@ -486,33 +519,88 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   }
 
   function updateListDom() {
+    const grp = activeGroup();
     const listEl = document.getElementById('omCompareRows');
-    if (listEl) listEl.innerHTML = buildComparisonListHtml();
+    if (listEl) listEl.innerHTML = buildComparisonListHtml(grp);
     mount.querySelectorAll('[data-om-res-tab]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.omResTab === activeResultTab);
     });
+    const bcBtn = document.getElementById('omBelowCostFilterBtn');
+    if (bcBtn) bcBtn.classList.toggle('active', belowCostOnly);
   }
 
-  function renderCompareViewHtml() {
-    const stockStamp = comparison.hasStock
-      ? (comparison.stockTimestamp ? formatDateTimeShort(comparison.stockTimestamp) : 'Imported')
+  function renderGroupsViewHtml() {
+    const ctx = safeContext();
+    const hasStock = !!(ctx?.master?.products && Object.keys(ctx.master.products).length);
+    const stockStamp = hasStock
+      ? (ctx?.importedAt ? formatDateTimeShort(ctx.importedAt) : 'Imported')
       : 'Not loaded — import REG-STAT in Import tab';
-    const srcLbl = activeOfferSourceLabel();
-    const warnRows = comparison.warnings;
+
+    const groupsHtml = offerGroups.length
+      ? offerGroups.map(g => {
+        const metaLine = `${g.total} product${g.total === 1 ? '' : 's'} · ${g.updatedCount} updated · ${g.notUpdatedCount} pending`;
+        const badges = [];
+        if (g.isDraft) badges.push('<span class="om-grp-badge is-draft">Compare Only</span>');
+        if (g.belowCostCount > 0) badges.push(`<span class="om-grp-badge is-bc">Below Cost ${g.belowCostCount}</span>`);
+        if (g.reviewCount > 0) badges.push(`<span class="om-grp-badge is-rev">Review ${g.reviewCount}</span>`);
+        const dateNote = g.endDate ? `End ${escapeHtml(formatDisplayDate(g.endDate))}` : '';
+        return `
+          <div class="om-group-card-wrap">
+            <button type="button" class="om-group-card" data-om-open-group="${escapeHtml(g.id)}">
+              <div class="om-group-card-top">
+                <strong class="om-group-card-name">${escapeHtml(g.name)}</strong>
+                <span class="om-group-chevron" aria-hidden="true">›</span>
+              </div>
+              <div class="om-group-card-counts">${escapeHtml(metaLine)}${dateNote ? ` · ${dateNote}` : ''}</div>
+              ${badges.length ? `<div class="om-group-badges">${badges.join('')}</div>` : ''}
+            </button>
+          </div>`;
+      }).join('')
+      : `<div class="om-empty">No offer groups yet. Import a Stock / FOCUS report or tap <strong>Import Offer</strong> above.</div>`;
 
     return `
       <section class="card om-compact-card">
         <div class="om-compare-meta">
           <div class="mini" id="omStockStamp">Stock Report: <strong>${escapeHtml(stockStamp)}</strong></div>
-          ${srcLbl ? `<div class="mini om-source-line"><span>Offer: <strong>${escapeHtml(srcLbl)}</strong></span>${draft.parsedItems.length ? '<button type="button" class="text-button" id="omClearDraftBtn">Clear</button>' : ''}</div>` : ''}
+        </div>
+        <div class="om-groups-list" id="omGroupsList">${groupsHtml}</div>
+      </section>`;
+  }
+
+  function renderDetailViewHtml() {
+    const grp = activeGroup();
+    if (!grp) return renderGroupsViewHtml();
+    const stockStamp = grp.hasStock
+      ? (grp.stockTimestamp ? formatDateTimeShort(grp.stockTimestamp) : 'Imported')
+      : 'Not loaded — import REG-STAT in Import tab';
+    const warnRows = grp.warnings;
+    const dateLine = (grp.startDate || grp.endDate)
+      ? `${grp.startDate ? formatDisplayDate(grp.startDate) : '—'} → ${grp.endDate ? formatDisplayDate(grp.endDate) : '—'}`
+      : '';
+
+    return `
+      <section class="card om-compact-card">
+        <div class="om-detail-head">
+          <button type="button" class="action ghost compact-action" id="omBackToGroupsBtn">← Groups</button>
+          <div class="om-detail-title-wrap">
+            <strong class="om-detail-title">${escapeHtml(grp.name)}</strong>
+            <span class="mini">${grp.total} product${grp.total === 1 ? '' : 's'} · ${grp.updatedCount} updated · ${grp.notUpdatedCount} pending</span>
+          </div>
+          ${grp.isDraft ? '<button type="button" class="text-button" id="omClearDraftBtn">Clear</button>' : ''}
+        </div>
+        <div class="om-compare-meta">
+          <div class="mini" id="omStockStamp">Stock Report: <strong>${escapeHtml(stockStamp)}</strong>${dateLine ? ` · ${escapeHtml(dateLine)}` : ''}</div>
         </div>
 
         <div class="om-subtabs om-two-tabs" role="tablist" aria-label="Price comparison results">
-          <button type="button" role="tab" id="omTabNotUpdated" class="om-subtab-btn ${activeResultTab === 'not_updated' ? 'active' : ''}" aria-selected="${activeResultTab === 'not_updated'}" data-om-res-tab="not_updated">Not Updated (${comparison.notUpdated.length})</button>
-          <button type="button" role="tab" id="omTabUpdated" class="om-subtab-btn ${activeResultTab === 'updated' ? 'active' : ''}" aria-selected="${activeResultTab === 'updated'}" data-om-res-tab="updated">Updated (${comparison.updated.length})</button>
+          <button type="button" role="tab" id="omTabNotUpdated" class="om-subtab-btn ${activeResultTab === 'not_updated' ? 'active' : ''}" aria-selected="${activeResultTab === 'not_updated'}" data-om-res-tab="not_updated">Not Updated (${grp.notUpdatedCount})</button>
+          <button type="button" role="tab" id="omTabUpdated" class="om-subtab-btn ${activeResultTab === 'updated' ? 'active' : ''}" aria-selected="${activeResultTab === 'updated'}" data-om-res-tab="updated">Updated (${grp.updatedCount})</button>
         </div>
 
-        <input id="omSearchInput" class="om-compact-search" type="search" value="${escapeHtml(searchQuery)}" placeholder="Search product or code" autocomplete="off">
+        <div class="om-search-filter-row">
+          <input id="omSearchInput" class="om-compact-search" type="search" value="${escapeHtml(searchQuery)}" placeholder="Search product, code or offer" autocomplete="off">
+          ${grp.belowCostCount > 0 ? `<button type="button" id="omBelowCostFilterBtn" class="om-bc-filter-pill ${belowCostOnly ? 'active' : ''}" aria-pressed="${belowCostOnly}">Below Cost (${grp.belowCostCount})</button>` : ''}
+        </div>
 
         ${warnRows.length ? `
           <div class="om-warn-collapse">
@@ -531,7 +619,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
               </div>` : ''}
           </div>` : ''}
 
-        <div id="omCompareRows" class="om-compact-list">${buildComparisonListHtml()}</div>
+        <div id="omCompareRows" class="om-compact-list">${buildComparisonListHtml(grp)}</div>
       </section>`;
   }
 
@@ -640,27 +728,53 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
 
   function bindEvents() {
     document.getElementById('omImportToggleBtn')?.addEventListener('click', () => {
-      activeView = activeView === 'import' ? 'compare' : 'import';
+      activeView = activeView === 'import' ? (activeGroupId ? 'detail' : 'groups') : 'import';
       render();
     });
     document.getElementById('omBackToCompareBtn')?.addEventListener('click', () => {
-      activeView = 'compare';
+      activeView = activeGroupId ? 'detail' : 'groups';
+      render();
+    });
+    document.getElementById('omBackToGroupsBtn')?.addEventListener('click', () => {
+      activeView = 'groups';
+      activeGroupId = '';
+      searchQuery = '';
+      belowCostOnly = false;
+      warningsOpen = false;
       render();
     });
     document.getElementById('omViewResultsBtn')?.addEventListener('click', () => {
-      activeView = 'compare';
       recomputeComparisons();
+      activeGroupId = draft.parsedItems.length ? 'draft_compare' : activeGroupId;
+      activeView = activeGroupId ? 'detail' : 'groups';
+      activeResultTab = 'not_updated';
+      belowCostOnly = false;
       render();
     });
     document.getElementById('omClearDraftBtn')?.addEventListener('click', () => {
       draft = createEmptyDraft();
       recomputeComparisons();
+      activeGroupId = '';
+      activeView = 'groups';
       render();
     });
     document.getElementById('omResetDraftBtn')?.addEventListener('click', () => {
       draft = createEmptyDraft();
       recomputeComparisons();
+      activeGroupId = '';
       render();
+    });
+
+    mount.querySelectorAll('[data-om-open-group]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeGroupId = btn.dataset.omOpenGroup;
+        activeResultTab = 'not_updated';
+        belowCostOnly = false;
+        searchQuery = '';
+        warningsOpen = false;
+        activeView = 'detail';
+        render();
+      });
     });
 
     mount.querySelectorAll('[data-om-res-tab]').forEach(btn => {
@@ -668,6 +782,13 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         activeResultTab = btn.dataset.omResTab;
         updateListDom();
       });
+    });
+
+    document.getElementById('omBelowCostFilterBtn')?.addEventListener('click', () => {
+      belowCostOnly = !belowCostOnly;
+      const bcBtn = document.getElementById('omBelowCostFilterBtn');
+      if (bcBtn) bcBtn.setAttribute('aria-pressed', String(belowCostOnly));
+      updateListDom();
     });
 
     // Update list in place so Android IME keyboard never closes while typing
@@ -717,13 +838,15 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   function render() {
     const bodyHtml = loadError
       ? `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`
-      : (activeView === 'import' ? renderImportViewHtml() : renderCompareViewHtml());
+      : (activeView === 'import'
+        ? renderImportViewHtml()
+        : (activeView === 'detail' && activeGroup() ? renderDetailViewHtml() : renderGroupsViewHtml()));
 
     mount.innerHTML = `
       <div class="om-shell" id="offerManagerShell">
         <section class="card om-header-card">
           <h1>Offer Manager</h1>
-          <button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Comparison' : 'Import Offer'}</button>
+          <button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Groups' : 'Import Offer'}</button>
         </section>
         ${bodyHtml}
       </div>
@@ -753,7 +876,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   window.auremRenderOfferManager = show;
   window.auremOfferManagerRefresh = refresh;
   window.auremSetOfferSubTab = tab => {
-    activeView = tab === 'import' ? 'import' : 'compare';
+    activeView = tab === 'import' ? 'import' : (activeGroupId ? 'detail' : 'groups');
     show();
   };
 

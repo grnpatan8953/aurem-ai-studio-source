@@ -294,7 +294,9 @@ test('VKF9 Manager is properly wired into index.html, app.js, backup.js, sw.js w
   assert.ok(vkf9Js.includes('window.auremOpenScanner'));
   assert.ok(vkf9Js.includes('AUREM_Offline_Data'));
   assert.ok(vkf9Js.includes('escapeHtml('));
-  // No edit/delete controls in append-only UI
-  assert.ok(!vkf9Js.includes('data-vkf9-delete'));
+  // Confirmed soft-delete button present; no in-place edit controls
+  assert.ok(vkf9Js.includes('data-vkf9-delete'));
+  assert.ok(vkf9Js.includes('softDeleteVkf9Record'));
+  assert.ok(vkf9Js.includes('cancelSharedReminder'));
   assert.ok(!vkf9Js.includes('data-vkf9-edit'));
 });

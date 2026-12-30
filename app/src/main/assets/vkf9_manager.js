@@ -19,6 +19,8 @@ import {
   appendVkf9Record,
   updateVkf9RecordCompletion,
   updateVkf9RecordReminder,
+  softDeleteVkf9Record,
+  countActiveVkf9Records,
   getRecordDisplayTitle,
   filterVkf9Records
 } from './vkf9_manager_helpers.js';
@@ -37,6 +39,7 @@ const SEARCH_ICON_SVG = '<svg viewBox="0 0 24 24" width="19" height="19" fill="n
 const SCAN_ICON_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/></svg>';
 const FILTER_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>';
 const DOUBLE_TICK_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12.5 5.5 16.5 14 7"/><path d="M8 12.5 12 16.5 22.5 6"/></svg>';
+const TRASH_ICON_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
 
 function openVkf9Db() {
   return new Promise((resolve, reject) => {
@@ -411,6 +414,33 @@ export function mountVkf9Manager({
     }
   }
 
+  async function handleDeleteRecord(id) {
+    const rec = records.find(r => r && r.id === id && !r.deleted);
+    if (!rec) return;
+    const title = getRecordDisplayTitle(rec);
+    if (!confirm(`Delete this VKF9 record?\n\n${title}`)) return;
+    if (rec.reminderId) {
+      try { cancelSharedReminder(rec.reminderId); } catch {}
+    }
+    const nextRecords = softDeleteVkf9Record(records, id, new Date().toISOString());
+    try {
+      await queueSave(nextRecords);
+      records = nextRecords;
+      if (activeDetailId === id) activeDetailId = null;
+      const activeCount = countActiveVkf9Records(records);
+      const tabBtn = document.getElementById('vkf9TabHistory');
+      if (tabBtn) tabBtn.textContent = `History (${activeCount})`;
+      notify(`Deleted "${title}" from VKF9 History.`);
+      if (activeView === 'history' && !document.getElementById('vkf9RecordDetail')) {
+        updateHistoryListDom();
+      } else {
+        render();
+      }
+    } catch (err) {
+      notify(`Could not delete record: ${err?.message || 'Storage error'}`);
+    }
+  }
+
   function renderNewFormHtml() {
     const { master } = currentMasterState();
     const hasMaster = !!(master && master.products && Object.keys(master.products).length);
@@ -620,10 +650,13 @@ export function mountVkf9Manager({
               </span>
               <span class="vkf9-row-sub">${escapeHtml(rec.reason || '')}${metaParts ? ` · ${metaParts}` : ''}</span>
             </button>
-            <button type="button" class="vkf9-tick-btn ${isDone ? 'is-done' : ''}" data-vkf9-toggle-done="${escapeHtml(rec.id)}" data-vkf9-kind="${toggleKind}" aria-label="${toggleKind === 'closing' ? 'Confirm closing' : 'Confirm R-SOFT entered'}" title="${toggleKind === 'closing' ? 'Closing confirmation' : 'R-SOFT entered'}">${DOUBLE_TICK_SVG}</button>
+            <div class="vkf9-row-actions">
+              <button type="button" class="vkf9-tick-btn ${isDone ? 'is-done' : ''}" data-vkf9-toggle-done="${escapeHtml(rec.id)}" data-vkf9-kind="${toggleKind}" aria-label="${toggleKind === 'closing' ? 'Confirm closing' : 'Confirm R-SOFT entered'}" title="${toggleKind === 'closing' ? 'Closing confirmation' : 'R-SOFT entered'}">${DOUBLE_TICK_SVG}</button>
+              <button type="button" class="vkf9-del-btn" data-vkf9-delete="${escapeHtml(rec.id)}" aria-label="Delete VKF9 record" title="Delete record">${TRASH_ICON_SVG}</button>
+            </div>
           </div>`;
       }).join('')
-      : `<div class="vkf9-empty">${records.length ? 'No matching VKF9 records.' : 'No VKF9 records yet.'}</div>`;
+      : `<div class="vkf9-empty">${countActiveVkf9Records(records) ? 'No matching VKF9 records.' : 'No VKF9 records yet.'}</div>`;
     return { filteredCount: filtered.length, html: listHtml };
   }
 
@@ -635,8 +668,11 @@ export function mountVkf9Manager({
     const { filteredCount, html } = buildHistoryListHtml();
     listEl.innerHTML = html;
 
+    const totalActive = countActiveVkf9Records(records);
     const countEl = document.getElementById('vkf9HistoryCount');
-    if (countEl) countEl.textContent = `${filteredCount}/${records.length}`;
+    if (countEl) countEl.textContent = `${filteredCount}/${totalActive}`;
+    const tabBtn = document.getElementById('vkf9TabHistory');
+    if (tabBtn) tabBtn.textContent = `History (${totalActive})`;
 
     const clearWrap = document.getElementById('vkf9ClearFiltersWrap');
     if (clearWrap) {
@@ -666,23 +702,29 @@ export function mountVkf9Manager({
         handleToggleCompletion(btn.dataset.vkf9ToggleDone, btn.dataset.vkf9Kind);
       });
     });
+    listEl.querySelectorAll('[data-vkf9-delete]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        handleDeleteRecord(btn.dataset.vkf9Delete);
+      });
+    });
   }
 
   function renderHistoryHtml() {
     if (activeDetailId) {
-      const rec = records.find(r => r.id === activeDetailId);
+      const rec = records.find(r => r && r.id === activeDetailId && !r.deleted);
       if (rec) return renderRecordDetailHtml(rec);
       activeDetailId = null;
     }
 
     const { filteredCount, html } = buildHistoryListHtml();
+    const totalActive = countActiveVkf9Records(records);
     const hasFilter = !!(historySearch || historyDate);
 
     return `
       <section class="card vkf9-compact-card">
         <div class="section-title">
           <h2>History</h2>
-          <span class="tag" id="vkf9HistoryCount">${filteredCount}/${records.length}</span>
+          <span class="tag" id="vkf9HistoryCount">${filteredCount}/${totalActive}</span>
         </div>
         <div class="vkf9-top-search-row">
           <input id="vkf9HistorySearch" type="search" value="${escapeHtml(historySearch)}" placeholder="Name / Barcode / CODE / Reason" autocomplete="off">
@@ -771,6 +813,9 @@ export function mountVkf9Manager({
     mount.querySelectorAll('[data-vkf9-toggle-done]').forEach(btn => {
       btn.addEventListener('click', () => handleToggleCompletion(btn.dataset.vkf9ToggleDone, btn.dataset.vkf9Kind));
     });
+    mount.querySelectorAll('[data-vkf9-delete]').forEach(btn => {
+      btn.addEventListener('click', () => handleDeleteRecord(btn.dataset.vkf9Delete));
+    });
     document.getElementById('vkf9BackToHistoryBtn')?.addEventListener('click', () => { activeDetailId = null; render(); });
     document.getElementById('vkf9SaveRemBtn')?.addEventListener('click', () => activeDetailId && handleUpdateReminder(activeDetailId));
     document.getElementById('vkf9CancelRemBtn')?.addEventListener('click', () => activeDetailId && handleCancelReminder(activeDetailId));
@@ -795,7 +840,7 @@ export function mountVkf9Manager({
 
         <nav class="vkf9-subtabs" aria-label="VKF9 Manager sections">
           <button type="button" id="vkf9TabNew" class="vkf9-subtab-btn ${activeView === 'new' ? 'active' : ''}" data-vkf9-view="new">New Record</button>
-          <button type="button" id="vkf9TabHistory" class="vkf9-subtab-btn ${activeView === 'history' ? 'active' : ''}" data-vkf9-view="history">History (${records.length})</button>
+          <button type="button" id="vkf9TabHistory" class="vkf9-subtab-btn ${activeView === 'history' ? 'active' : ''}" data-vkf9-view="history">History (${countActiveVkf9Records(records)})</button>
         </nav>
 
         ${bodyHtml}

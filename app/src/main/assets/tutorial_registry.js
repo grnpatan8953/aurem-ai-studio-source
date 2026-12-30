@@ -1178,7 +1178,7 @@ export const TUTORIAL_REGISTRY = [
   },
 
   /* -------------------------------------------------------------------------
-   * 14. IMPORT: Bulk Excel -> Boards 2.0
+   * 14. IMPORT: FILE TO BOARDS
    * ------------------------------------------------------------------------- */
   {
     tutorialId: 'bulk_excel_import',
@@ -1187,12 +1187,12 @@ export const TUTORIAL_REGISTRY = [
     supportsPracticeSample: false,
     estimatedMinutes: 2,
     title: {
-      en: 'Excel -> Boards 2.0 (Batch & Manual Upload)',
-      gu: 'એક્સેલમાંથી એકસાથે બોર્ડ્સ 2.0 (બલ્ક અપલોડ)'
+      en: 'FILE TO BOARDS (Spreadsheets & Photos)',
+      gu: 'FILE TO BOARDS (ફાઇલ અને ફોટામાંથી બોર્ડ્સ)'
     },
     summary: {
-      en: 'Upload XLSX/CSV spreadsheets to auto-create dozens of CORE or NON-CORE boards at once.',
-      gu: 'XLSX/CSV શીટ અપલોડ કરીને એકસાથે અનેક CORE અથવા NON-CORE બોર્ડ્સ તૈયાર કરો.'
+      en: 'Upload XLSX, XLS, CSV, TSV, TXT sheets or photos/screenshots to prepare CORE or NON-CORE boards.',
+      gu: 'XLSX, XLS, CSV, TSV, TXT શીટ અથવા ફોટા/સ્ક્રીનશોટથી એકસાથે CORE અથવા NON-CORE બોર્ડ્સ તૈયાર કરો.'
     },
     steps: [
       {
@@ -1203,11 +1203,11 @@ export const TUTORIAL_REGISTRY = [
         actionType: 'action-or-continue',
         allowContinue: true,
         title: {
-          en: 'Upload Excel / CSV / TSV Sheet',
-          gu: 'Excel / CSV / TSV ફાઇલ પસંદ કરો'
+          en: 'Upload File or Photo / OCR',
+          gu: 'ફાઇલ અથવા ફોટો / OCR પસંદ કરો'
         },
-        en: 'Scroll to "Excel -> Boards 2.0" and choose your spreadsheet. Rows with blank CODE become code-free Manual NON-CORE boards.',
-        gu: '"Excel -> Boards 2.0" માં જઈ ફાઇલ પસંદ કરો. ખાલી CODE વાળી લાઇન આપમેળે મેન્યુઅલ NON-CORE બોર્ડ બની જશે.'
+        en: 'Scroll to "FILE TO BOARDS" and choose a spreadsheet or offer photo. Rows with blank CODE become code-free Manual NON-CORE boards.',
+        gu: '"FILE TO BOARDS" માં જઈ ફાઇલ અથવા ફોટો પસંદ કરો. ખાલી CODE વાળી લાઇન આપમેળે મેન્યુઅલ NON-CORE બોર્ડ બની જશે.'
       },
       {
         stepId: 'bulk_remember_chk',

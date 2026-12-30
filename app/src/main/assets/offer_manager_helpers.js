@@ -7,7 +7,7 @@
  * and backup merge compatibility.
  * ============================================================================ */
 
-import { parseMoneyCents, money, resolveCode } from './core.js';
+import { parseMoneyCents, money, resolveCode, normalizeBansal } from './core.js';
 
 export const OFFER_STORAGE_KEYS = {
   campaigns: 'auremOfferCampaignsV1',
@@ -495,16 +495,24 @@ export function detectCombinedSummarySheets(sheets = []) {
   };
 }
 
-export function deduplicateImportedItems(items = []) {
+export function deduplicateImportedItems(items = [], { preserveConflicts = false } = {}) {
   const seen = new Map();
   const unique = [];
   let duplicateCount = 0;
   for (const it of items) {
     const key = it.itemKey || makeItemKey(it);
     if (seen.has(key)) {
+      const kept = seen.get(key);
+      if (preserveConflicts) {
+        const sameSp = String(kept.retail ?? '').trim() === String(it.retail ?? '').trim();
+        const sameOffer = String(kept.offer ?? '').trim().toUpperCase() === String(it.offer ?? '').trim().toUpperCase();
+        if (!sameSp || !sameOffer) {
+          unique.push({ ...it, itemKey: key });
+          continue;
+        }
+      }
       duplicateCount++;
       // Backfill empty fields on the kept item if the duplicate row provides them
-      const kept = seen.get(key);
       if (!kept.mrp && it.mrp) kept.mrp = it.mrp;
       if (!kept.retail && it.retail) kept.retail = it.retail;
       if (!kept.category && it.category) kept.category = it.category;
@@ -1002,6 +1010,446 @@ export function mergeOfferImportHistory(existingList = [], incomingList = []) {
  * - Compact status grouping ('to_start' | 'running' | 'to_close' | 'all')
  * ---------------------------------------------------------------------------- */
 
+const NON_RULE_LABELS = new Set(['CORE FOCUS', 'NON-CORE FOCUS', 'FOCUS', 'OCR IMPORT', 'OFFER LIST', '']);
+const UNSUPPORTED_OFFER_RE = /\b(MIX|MIXED|ASSORTED|ANY\s+\d+|COMBO|WITH|FREE\s+GIFT|GIFT|COUPON|CASHBACK|ON\s+PURCHASE|PURCHASE\s+OF|WORTH|ABOVE|BELOW|MIN(?:IMUM)?|MAX(?:IMUM)?|UP\s*TO|UPTO|2ND|SECOND|3RD|THIRD|SELECT|SELECTED|OTHER|DIFF(?:ERENT)?|CLUB|AT\s*₹|AT\s*RS|EXTRA\s+FREE|CONDITION|T&C|OR\s+MORE|CHECK)\b/i;
+
+/**
+ * Canonical product CODE / barcode normalization for strict code-only matching.
+ * Preserves leading zeros, handles numeric spreadsheet cells (".0"), and
+ * strictly rejects product names or alphabetic text.
+ */
+export function normalizeOfferCode(raw) {
+  let s = cleanProductCode(raw);
+  if (!s) return '';
+  s = s.replace(/\s+/g, '');
+  if (!/^\d+$/.test(s)) return '';
+  if (s.length <= 9) return normalizeBansal(s);
+  if (s.length <= 18) return s;
+  return '';
+}
+
+function parseDecimalRatio(rawStr) {
+  const s = String(rawStr ?? '').trim();
+  if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
+  const parts = s.split('.');
+  if (parts.length === 1) return { num: BigInt(parts[0]), den: 1n };
+  const frac = parts[1];
+  return { num: BigInt(parts[0] + frac), den: 10n ** BigInt(frac.length) };
+}
+
+function formatCentsCompact(cents) {
+  if (!Number.isFinite(cents)) return '';
+  return money(cents);
+}
+
+/**
+ * Parses a single offer instruction string into a structured rule.
+ * Supported:
+ *   - Direct SP: "SP ₹50", "₹49.50", "50", "Offer ₹35", "ONLY 99"
+ *   - Rupee OFF on MRP: "₹45 OFF", "₹45 OFF on MRP", "RS 45 OFF", "Flat ₹45 OFF"
+ *   - Percent OFF on MRP: "18% OFF", "Flat 25% OFF", "12.5% OFF on MRP"
+ *   - Buy X Get Y Free (same product): "B1G1", "B1G2", "B2G2", "BUY 2 GET 1 FREE", etc.
+ * Rejects mixed-product, conditional, incomplete, or ambiguous instructions.
+ */
+export function parseOfferInstruction(rawText) {
+  const raw = String(rawText ?? '').trim().replace(/\s+/g, ' ');
+  if (!raw || raw === '-' || raw === '—' || /^N\/?A$/i.test(raw)) {
+    return { ok: false, kind: 'empty', raw: '', label: '', reason: 'No offer SP or instruction.' };
+  }
+  const upper = raw.toUpperCase();
+  if (NON_RULE_LABELS.has(upper)) {
+    return { ok: false, kind: 'empty', raw, label: '', reason: 'No offer SP or instruction.' };
+  }
+
+  // Handle "S: ... | B: ..." from split S/B spreadsheet columns
+  if (/^S:\s*/i.test(raw) || /\|\s*B:\s*/i.test(raw)) {
+    const parts = raw.split('|').map(p => p.replace(/^[SB]:\s*/i, '').trim()).filter(Boolean);
+    if (parts.length === 1) return parseOfferInstruction(parts[0]);
+    const parsedParts = parts.map(parseOfferInstruction);
+    if (parsedParts.every(p => p.ok) && parsedParts.every(p => p.label === parsedParts[0].label)) {
+      return parsedParts[0];
+    }
+    return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Conflicting or unclear S/B offer columns: "${raw}"` };
+  }
+
+  // Reject conditional / mixed-product / promo-gift schemes immediately
+  if (UNSUPPORTED_OFFER_RE.test(raw)) {
+    return { ok: false, kind: 'unsupported', raw, label: raw, reason: `Needs review — conditional or mixed-product offer: "${raw}"` };
+  }
+
+  // 1. BUY X GET Y FREE (same product)
+  const bgShort = raw.match(/^B\s*(\d{1,3})\s*G\s*(\d{1,3})(?:\s*FREE)?$/i);
+  const bgLong = !bgShort ? raw.match(/^BUY\s+(\d{1,3})\s+GET\s+(\d{1,3})(?:\s+(?:FREE|PCS?\s*FREE|UNITS?\s*FREE))?$/i) : null;
+  const bgMatch = bgShort || bgLong;
+  if (bgMatch) {
+    const buy = Number(bgMatch[1]);
+    const get = Number(bgMatch[2]);
+    if (!Number.isInteger(buy) || !Number.isInteger(get) || buy < 1 || get < 1 || buy > 100 || get > 100) {
+      return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Invalid Buy/Get quantities in "${raw}"` };
+    }
+    const label = (buy === 1 && get === 1) ? 'B1G1'
+      : (buy === 1 && get === 2) ? 'B1G2'
+        : (buy === 2 && get === 2) ? 'B2G2'
+          : `BUY ${buy} GET ${get} FREE`;
+    return { ok: true, kind: 'buy_get', buy, get, raw, label };
+  }
+
+  // 2. Percent OFF (e.g. "18% OFF", "Flat 25% OFF", "12.5% discount on MRP")
+  const pctMatch = raw.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,4})?)\s*%\s*(?:OFF|DISC(?:OUNT)?)?(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
+  if (pctMatch) {
+    const pctNumFloat = Number(pctMatch[1]);
+    const ratio = parseDecimalRatio(pctMatch[1]);
+    if (!ratio || !Number.isFinite(pctNumFloat) || pctNumFloat <= 0 || pctNumFloat >= 100) {
+      return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Invalid percentage in "${raw}"` };
+    }
+    const pctClean = pctMatch[1].replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    return { ok: true, kind: 'percent_off', pctText: pctClean, pctNum: ratio.num, pctDen: ratio.den, raw, label: `${pctClean}% OFF` };
+  }
+
+  // 3. Rupee OFF on MRP (requires explicit OFF/DISC/DISCOUNT keyword)
+  const rsOffMatch = raw.match(/^(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i)
+    || raw.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:₹|RS\.?|INR)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
+  if (rsOffMatch) {
+    const offCents = parseMoneyCents(rsOffMatch[1]);
+    if (offCents === null || offCents <= 0) {
+      return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Invalid rupee-off amount in "${raw}"` };
+    }
+    return { ok: true, kind: 'rupee_off', offCents, raw, label: `₹${formatCentsCompact(offCents)} OFF` };
+  }
+
+  // 4. Direct SP (e.g. "SP ₹50", "Offer ₹35", "₹49.50", "50", "ONLY 99")
+  const spMatch = raw.match(/^(?:(?:OFFER|NET|SPECIAL|NEW|FINAL)\s+)?(?:(?:SP|S\.?\s*P\.?|RETAIL(?:\s+PRICE)?|SALE\s+PRICE|PRICE|ONLY)\s*:?\s*)?(?:₹|RS\.?\s*|INR\s*)?(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-|ONLY)?$/i);
+  if (spMatch) {
+    const cleaned = spMatch[1].replace(/,/g, '');
+    const spCents = parseMoneyCents(cleaned);
+    if (spCents === null || spCents <= 0) {
+      return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Invalid selling price in "${raw}"` };
+    }
+    return { ok: true, kind: 'direct_sp', spCents, raw, label: `SP ₹${formatCentsCompact(spCents)}` };
+  }
+
+  return { ok: false, kind: 'unsupported', raw, label: raw, reason: `Unsupported offer instruction: "${raw}"` };
+}
+
+/**
+ * Exact integer-paise calculation of expected unit selling price from an offer
+ * instruction and CURRENT Stock Report MRP (never imported offer file MRP).
+ */
+export function calculateExpectedPriceRange(instruction, stockMrpCents) {
+  if (!instruction || !instruction.ok) {
+    return { ok: false, error: instruction?.reason || 'Invalid offer instruction.' };
+  }
+  if (instruction.kind === 'direct_sp') {
+    const sp = instruction.spCents;
+    return {
+      ok: true,
+      minCents: sp,
+      maxCents: sp,
+      displayCents: sp,
+      recurring: false,
+      label: instruction.label
+    };
+  }
+  if (stockMrpCents === null || stockMrpCents === undefined || stockMrpCents <= 0) {
+    return { ok: false, error: 'Stock Report MRP required to calculate this offer.' };
+  }
+  const mrp = BigInt(stockMrpCents);
+
+  if (instruction.kind === 'rupee_off') {
+    const off = BigInt(instruction.offCents);
+    if (off >= mrp) {
+      return { ok: false, error: `Offer discount ₹${formatCentsCompact(instruction.offCents)} >= Stock MRP ₹${formatCentsCompact(stockMrpCents)}.` };
+    }
+    const exp = Number(mrp - off);
+    return { ok: true, minCents: exp, maxCents: exp, displayCents: exp, recurring: false, label: instruction.label };
+  }
+
+  if (instruction.kind === 'percent_off') {
+    const totalDen = 100n * instruction.pctDen;
+    const keepNum = totalDen - instruction.pctNum;
+    if (keepNum <= 0n) {
+      return { ok: false, error: `Percentage ${instruction.pctText}% leaves no positive selling price.` };
+    }
+    const num = mrp * keepNum;
+    const floorCents = num / totalDen;
+    const ceilCents = (num + totalDen - 1n) / totalDen;
+    const min = Number(floorCents);
+    const max = Number(ceilCents);
+    return {
+      ok: true,
+      minCents: min,
+      maxCents: max,
+      displayCents: min,
+      recurring: min !== max,
+      label: instruction.label
+    };
+  }
+
+  if (instruction.kind === 'buy_get') {
+    const buy = BigInt(instruction.buy);
+    const total = BigInt(instruction.buy + instruction.get);
+    const num = mrp * buy;
+    const floorCents = num / total;
+    const ceilCents = (num + total - 1n) / total;
+    const min = Number(floorCents);
+    const max = Number(ceilCents);
+    return {
+      ok: true,
+      minCents: min,
+      maxCents: max,
+      displayCents: min,
+      recurring: min !== max,
+      label: instruction.label
+    };
+  }
+
+  return { ok: false, error: 'Unsupported offer rule.' };
+}
+
+function formatCostUnitSuffix(stockUnit = '') {
+  const u = String(stockUnit ?? '').trim().toUpperCase();
+  if (!u || /^(PC|PCS|PIECE|PIECES|NO|NOS|UNIT|UNITS|EA|EACH|PKT|PACK)$/.test(u)) return '/pc';
+  if (/^(KG|KGS|KILO)$/.test(u)) return '/kg';
+  if (/^(G|GM|GMS|GRAM|GRAMS)$/.test(u)) return '/g';
+  if (/^(L|LT|LTR|LTS|LITRE|LITRES)$/.test(u)) return '/ltr';
+  if (/^(ML)$/.test(u)) return '/ml';
+  return `/${u.toLowerCase()}`;
+}
+
+/**
+ * Evaluates expected offer SP against Stock Report COST price (never offer file cost/MRP).
+ * Handles missing/invalid/incomparable cost safely and avoids falsely claiming definite loss
+ * when recurring paise rounding straddles the cost price.
+ */
+export function evaluateBelowCost(expRange, stockProduct = null, offerRow = null) {
+  if (!expRange?.ok || !stockProduct) {
+    return { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' };
+  }
+  const rawCost = stockProduct.cost;
+  const costCents = parseMoneyCents(rawCost);
+  if (costCents === null || costCents <= 0) {
+    return { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' };
+  }
+  // Never compare if explicitly marked incomparable tax or unit basis
+  if (offerRow?.taxBasis && stockProduct?.taxBasis && String(offerRow.taxBasis).trim().toUpperCase() !== String(stockProduct.taxBasis).trim().toUpperCase()) {
+    return { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' };
+  }
+  if (offerRow?.costUnit && stockProduct?.stockUnit && String(offerRow.costUnit).trim().toUpperCase() !== String(stockProduct.stockUnit).trim().toUpperCase()) {
+    return { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' };
+  }
+
+  const suffix = formatCostUnitSuffix(stockProduct.stockUnit);
+  const costSp = formatCentsCompact(costCents);
+  if (expRange.maxCents < costCents) {
+    const lossMinCents = costCents - expRange.maxCents;
+    const lossMaxCents = costCents - expRange.minCents;
+    const displayLoss = costCents - expRange.displayCents;
+    return {
+      status: 'definite',
+      label: `Below cost by ₹${formatCentsCompact(displayLoss)}${suffix}`,
+      lossMinCents,
+      lossMaxCents,
+      costSp
+    };
+  }
+  if (expRange.minCents < costCents && expRange.maxCents >= costCents) {
+    return {
+      status: 'rounding_borderline',
+      label: `Near cost (₹${costSp}${suffix}) — check rounding`,
+      lossMinCents: 0,
+      lossMaxCents: costCents - expRange.minCents,
+      costSp
+    };
+  }
+  return { status: 'none', label: '', lossMinCents: 0, lossMaxCents: 0, costSp };
+}
+
+/**
+ * Shared offer evaluation function reused across Offer Manager (Excel/CSV/OCR)
+ * and File to Boards. ALWAYS computes rules using Stock Report MRP.
+ */
+export function evaluateOfferForProduct(offerRow = {}, stockProduct = null, { liveSnapshot = null } = {}) {
+  if (!stockProduct) {
+    return {
+      ok: false,
+      status: 'not_found',
+      reason: 'Not found in current Stock Report.',
+      belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' }
+    };
+  }
+
+  const stockMrpCents = parseMoneyCents(stockProduct.mrp);
+  const currentRaw = liveSnapshot?.verified
+    ? (liveSnapshot.effectiveSellingPrice || liveSnapshot.sellingPrice)
+    : stockProduct.retail;
+  const currentCents = parseMoneyCents(currentRaw);
+  const stockMrp = stockMrpCents !== null ? formatCentsCompact(stockMrpCents) : '';
+  const currentSp = currentCents !== null ? formatCentsCompact(currentCents) : '';
+
+  const rawOfferInstr = String(offerRow?.offer ?? '').trim();
+  const parsedInstr = parseOfferInstruction(rawOfferInstr);
+
+  const rawDirectSp = offerRow?.retail ?? offerRow?.offerSp ?? '';
+  const directSpCents = parseMoneyCents(rawDirectSp);
+  const hasDirectSp = directSpCents !== null && directSpCents > 0;
+  const hasInvalidDirectSp = String(rawDirectSp ?? '').trim() !== '' && !hasDirectSp;
+
+  let effectiveInstr = null;
+  let expRange = null;
+
+  if (parsedInstr.kind !== 'empty' && !parsedInstr.ok) {
+    return {
+      ok: false,
+      status: 'needs_review',
+      conflict: false,
+      reason: parsedInstr.reason,
+      ruleLabel: rawOfferInstr,
+      stockMrp,
+      currentSp,
+      requiredSp: hasDirectSp ? formatCentsCompact(directSpCents) : '',
+      belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' }
+    };
+  }
+
+  if (parsedInstr.ok && hasDirectSp) {
+    const ruleRange = calculateExpectedPriceRange(parsedInstr, stockMrpCents);
+    if (!ruleRange.ok) {
+      return {
+        ok: false,
+        status: 'needs_review',
+        conflict: true,
+        reason: ruleRange.error,
+        ruleLabel: parsedInstr.label,
+        stockMrp,
+        currentSp,
+        requiredSp: formatCentsCompact(directSpCents),
+        belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' }
+      };
+    }
+    if (directSpCents < ruleRange.minCents || directSpCents > ruleRange.maxCents) {
+      const ruleTxt = ruleRange.recurring
+        ? `₹${formatCentsCompact(ruleRange.minCents)}/₹${formatCentsCompact(ruleRange.maxCents)}`
+        : `₹${formatCentsCompact(ruleRange.displayCents)}`;
+      return {
+        ok: false,
+        status: 'needs_review',
+        conflict: true,
+        reason: `Conflict: file SP ₹${formatCentsCompact(directSpCents)} vs ${parsedInstr.label} = ${ruleTxt} on Stock MRP ₹${stockMrp}.`,
+        ruleLabel: parsedInstr.label,
+        stockMrp,
+        currentSp,
+        requiredSp: formatCentsCompact(ruleRange.displayCents),
+        belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' }
+      };
+    }
+    effectiveInstr = parsedInstr;
+    expRange = ruleRange;
+  } else if (parsedInstr.ok) {
+    const ruleRange = calculateExpectedPriceRange(parsedInstr, stockMrpCents);
+    if (!ruleRange.ok) {
+      return {
+        ok: false,
+        status: 'needs_review',
+        conflict: false,
+        reason: ruleRange.error,
+        ruleLabel: parsedInstr.label,
+        stockMrp,
+        currentSp,
+        requiredSp: '',
+        belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' }
+      };
+    }
+    effectiveInstr = parsedInstr;
+    expRange = ruleRange;
+  } else if (hasDirectSp) {
+    effectiveInstr = { ok: true, kind: 'direct_sp', spCents: directSpCents, label: `SP ₹${formatCentsCompact(directSpCents)}` };
+    expRange = calculateExpectedPriceRange(effectiveInstr, stockMrpCents);
+  } else {
+    return {
+      ok: false,
+      status: 'needs_review',
+      conflict: false,
+      reason: hasInvalidDirectSp ? `Invalid offer price "${rawDirectSp}".` : 'No numeric offer SP or supported offer instruction found.',
+      ruleLabel: rawOfferInstr,
+      stockMrp,
+      currentSp,
+      requiredSp: '',
+      belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' }
+    };
+  }
+
+  const belowCost = evaluateBelowCost(expRange, stockProduct, offerRow);
+  const requiredSp = formatCentsCompact(expRange.displayCents);
+  const requiredMinSp = formatCentsCompact(expRange.minCents);
+  const requiredMaxSp = formatCentsCompact(expRange.maxCents);
+
+  if (currentCents === null) {
+    return {
+      ok: false,
+      status: 'needs_review',
+      conflict: false,
+      reason: 'Current SP unavailable in Stock Report.',
+      ruleLabel: effectiveInstr.label,
+      stockMrp,
+      currentSp: '',
+      requiredSp,
+      requiredMinSp,
+      requiredMaxSp,
+      recurring: expRange.recurring,
+      expectedRange: expRange,
+      belowCost
+    };
+  }
+
+  const isMatched = currentCents >= expRange.minCents && currentCents <= expRange.maxCents;
+  const source = liveSnapshot?.verified ? 'live' : 'snapshot';
+  const reqDisplay = isMatched ? currentSp : requiredSp;
+
+  return {
+    ok: true,
+    status: isMatched ? 'matched' : 'need_update',
+    source,
+    ruleLabel: effectiveInstr.label,
+    ruleKind: effectiveInstr.kind,
+    stockMrp,
+    currentSp,
+    requiredSp: reqDisplay,
+    requiredMinSp,
+    requiredMaxSp,
+    recurring: expRange.recurring,
+    expectedRange: expRange,
+    belowCost,
+    detail: isMatched
+      ? `Current ₹${currentSp} matched (${source === 'live' ? 'R-SOFT LIVE' : 'Snapshot'})`
+      : `Current ₹${currentSp} → Offer ₹${requiredSp}`
+  };
+}
+
+/**
+ * Strict code-only lookup against current Stock Report.
+ * NEVER matches by product name or fuzzy text.
+ */
+export function matchOfferCodeOnly(rawCode, master, overrides = {}) {
+  const rawClean = cleanProductCode(rawCode).replace(/\s+/g, '');
+  const norm = normalizeOfferCode(rawCode);
+  if (!norm) return { status: 'NO_CODE', code: '', product: null };
+  const products = master?.products || {};
+  if (rawClean && products[rawClean]) {
+    return { status: 'MATCH', code: rawClean, matchReason: 'code', product: products[rawClean] };
+  }
+  if (products[norm]) {
+    return { status: 'MATCH', code: norm, matchReason: 'code', product: products[norm] };
+  }
+  const resolved = resolveCode(norm, master, overrides);
+  if (resolved.status === 'MATCH' && resolved.code && products[resolved.code]) {
+    return { status: 'MATCH', code: resolved.code, matchReason: 'barcode', product: products[resolved.code] };
+  }
+  if (resolved.status === 'AMBIGUOUS') {
+    return { status: 'AMBIGUOUS', code: norm, candidates: resolved.candidates || [], product: null };
+  }
+  return { status: 'NOT_FOUND', code: norm, product: null };
+}
+
 export function extractFocusItemsFromContext(context = {}) {
   const master = context?.master;
   const products = master?.products || {};
@@ -1009,8 +1457,11 @@ export function extractFocusItemsFromContext(context = {}) {
     const seen = new Set();
     const out = [];
     for (const raw of Array.isArray(codes) ? codes : []) {
-      const code = cleanProductCode(raw);
-      if (!code || seen.has(code)) continue;
+      const rawClean = cleanProductCode(raw).replace(/\s+/g, '');
+      const norm = normalizeOfferCode(raw);
+      if (!norm) continue;
+      const code = (rawClean && products[rawClean]) ? rawClean : norm;
+      if (seen.has(code)) continue;
       seen.add(code);
       const p = products[code];
       out.push({
@@ -1020,7 +1471,7 @@ export function extractFocusItemsFromContext(context = {}) {
         category: groupName,
         mrp: cleanOptionalPrice(p?.mrp),
         retail: cleanOptionalPrice(p?.retail),
-        offer: groupName,
+        offer: '',
         sheetName: groupName
       });
     }
@@ -1032,169 +1483,240 @@ export function extractFocusItemsFromContext(context = {}) {
   };
 }
 
+/**
+ * Code-only comparison engine with shared offer instruction calculation,
+ * duplicate conflict detection, and Stock Report below-cost warnings.
+ * Imported product names NEVER affect matching or Updated/Not Updated status.
+ */
 export function compareOfferItems(items = [], context = {}, { liveSnapshots = null } = {}) {
   const master = context?.master || null;
   const products = master?.products || {};
   const overrides = context?.overrides || {};
   const snapshotAt = context?.importedAt || '';
-  const nameIndex = new Map();
-  for (const [code, p] of Object.entries(products)) {
-    const nm = cleanOptionalText(p?.name).toUpperCase();
-    if (!nm) continue;
-    if (!nameIndex.has(nm)) nameIndex.set(nm, []);
-    nameIndex.get(nm).push(code);
+
+  // First pass: resolve every row strictly by CODE and evaluate against Stock Report
+  const prelim = [];
+  const byMatchedCode = new Map();
+
+  for (const item of Array.isArray(items) ? items : []) {
+    const rawCode = item?.code || item?.barcode || '';
+    if (item?.needsReview) {
+      prelim.push({
+        kind: 'direct_result',
+        result: {
+          item,
+          status: 'needs_review',
+          statusLabel: 'Needs Review',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          stockMrp: '',
+          currentSp: '',
+          offerSp: item?.retail || '',
+          ruleLabel: item?.offer || '',
+          belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+          detail: item?.reviewReason || 'Unclear extracted line — verify manually.'
+        }
+      });
+      continue;
+    }
+
+    const normCode = normalizeOfferCode(rawCode);
+    if (!normCode) {
+      prelim.push({
+        kind: 'direct_result',
+        result: {
+          item,
+          status: 'needs_review',
+          statusLabel: 'Needs Review',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          stockMrp: '',
+          currentSp: '',
+          offerSp: item?.retail || '',
+          ruleLabel: item?.offer || '',
+          belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+          detail: 'Missing or invalid product CODE (product names are not used for matching).'
+        }
+      });
+      continue;
+    }
+
+    if (!master?.products) {
+      prelim.push({
+        kind: 'direct_result',
+        result: {
+          item,
+          status: 'not_found',
+          statusLabel: 'Not Found',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          stockMrp: '',
+          currentSp: '',
+          offerSp: item?.retail || '',
+          ruleLabel: item?.offer || '',
+          belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+          detail: 'Stock Report not loaded.'
+        }
+      });
+      continue;
+    }
+
+    const match = matchOfferCodeOnly(rawCode, master, overrides);
+    if (match.status === 'AMBIGUOUS') {
+      prelim.push({
+        kind: 'direct_result',
+        result: {
+          item,
+          status: 'needs_review',
+          statusLabel: 'Needs Review',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          stockMrp: '',
+          currentSp: '',
+          offerSp: item?.retail || '',
+          ruleLabel: item?.offer || '',
+          belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+          detail: `Multiple products match barcode ${normCode}.`
+        }
+      });
+      continue;
+    }
+    if (match.status !== 'MATCH') {
+      prelim.push({
+        kind: 'direct_result',
+        result: {
+          item,
+          status: 'not_found',
+          statusLabel: 'Not Found',
+          matchedCode: '',
+          source: 'snapshot',
+          snapshotAt,
+          stockMrp: '',
+          currentSp: '',
+          offerSp: item?.retail || '',
+          ruleLabel: item?.offer || '',
+          belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+          detail: `CODE ${normCode} not found in current Stock Report.`
+        }
+      });
+      continue;
+    }
+
+    const live = liveSnapshots && liveSnapshots[match.code]?.verified ? liveSnapshots[match.code] : null;
+    const evalRes = evaluateOfferForProduct(item, match.product, { liveSnapshot: live });
+    const entry = { kind: 'matched', item, match, live, evalRes };
+    prelim.push(entry);
+    if (!byMatchedCode.has(match.code)) byMatchedCode.set(match.code, []);
+    byMatchedCode.get(match.code).push(entry);
+  }
+
+  // Detect conflicting duplicate offer rows for the same canonical CODE
+  const conflictingCodes = new Set();
+  for (const [code, entries] of byMatchedCode.entries()) {
+    if (entries.length < 2) continue;
+    const sigs = new Set(entries.map(e => {
+      if (e.evalRes.expectedRange) {
+        return `${e.evalRes.expectedRange.minCents}-${e.evalRes.expectedRange.maxCents}`;
+      }
+      return `ERR:${e.evalRes.reason || e.item?.offer || e.item?.retail || ''}`;
+    }));
+    if (sigs.size > 1) conflictingCodes.add(code);
   }
 
   const results = [];
-  const counts = { matched: 0, need_update: 0, not_found: 0, needs_review: 0 };
+  const counts = { matched: 0, need_update: 0, not_found: 0, needs_review: 0, below_cost: 0 };
 
-  for (const item of Array.isArray(items) ? items : []) {
-    const code = cleanProductCode(item?.code || item?.barcode || '');
-    const rawName = cleanOptionalText(item?.name || '').toUpperCase();
-    const offerCents = parseMoneyCents(item?.retail ?? item?.offerSp ?? '');
-    let matchedCode = '';
-    let matchReason = '';
+  for (const entry of prelim) {
+    if (entry.kind === 'direct_result') {
+      const st = entry.result.status;
+      counts[st] = (counts[st] || 0) + 1;
+      results.push(entry.result);
+      continue;
+    }
 
-    if (item?.needsReview) {
+    const { item, match, live, evalRes } = entry;
+    const stockName = cleanOptionalText(match.product?.name) || match.code;
+    const stamp = live ? (live.checkedAtIso || '') : snapshotAt;
+
+    if (conflictingCodes.has(match.code)) {
       counts.needs_review++;
       results.push({
-        item,
+        item: { ...item, name: stockName },
         status: 'needs_review',
         statusLabel: 'Needs Review',
-        matchedCode: '',
-        source: 'snapshot',
-        snapshotAt,
-        currentSp: '',
-        offerSp: item?.retail || '',
-        detail: item?.reviewReason || 'Unclear extracted line — verify manually.'
+        matchedCode: match.code,
+        matchReason: match.matchReason,
+        source: live ? 'live' : 'snapshot',
+        snapshotAt: stamp,
+        stockMrp: evalRes.stockMrp || '',
+        currentSp: evalRes.currentSp || '',
+        offerSp: evalRes.requiredSp || '',
+        ruleLabel: evalRes.ruleLabel || item?.offer || '',
+        belowCost: { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+        detail: `Conflicting offer rows found for CODE ${match.code} — verify manually.`
       });
       continue;
     }
 
-    if (code && products[code]) {
-      matchedCode = code;
-      matchReason = 'code';
-    } else if (code && master) {
-      const resolved = resolveCode(code, master, overrides);
-      if (resolved.status === 'MATCH' && resolved.code && products[resolved.code]) {
-        matchedCode = resolved.code;
-        matchReason = 'barcode';
-      } else if (resolved.status === 'AMBIGUOUS') {
-        counts.needs_review++;
-        results.push({
-          item,
-          status: 'needs_review',
-          statusLabel: 'Needs Review',
-          matchedCode: '',
-          source: 'snapshot',
-          snapshotAt,
-          currentSp: '',
-          offerSp: item?.retail || '',
-          detail: 'Multiple products match this barcode.'
-        });
-        continue;
-      }
+    if (evalRes.belowCost?.status === 'definite' || evalRes.belowCost?.status === 'rounding_borderline') {
+      counts.below_cost++;
     }
 
-    if (!matchedCode && rawName) {
-      const nameHits = nameIndex.get(rawName) || [];
-      if (nameHits.length === 1) {
-        matchedCode = nameHits[0];
-        matchReason = 'exact_name';
-      } else if (nameHits.length > 1) {
-        counts.needs_review++;
-        results.push({
-          item,
-          status: 'needs_review',
-          statusLabel: 'Needs Review',
-          matchedCode: '',
-          source: 'snapshot',
-          snapshotAt,
-          currentSp: '',
-          offerSp: item?.retail || '',
-          detail: `Ambiguous name (${nameHits.length} products share this name).`
-        });
-        continue;
-      }
-    }
-
-    if (!matchedCode) {
-      counts.not_found++;
-      results.push({
-        item,
-        status: 'not_found',
-        statusLabel: 'Not Found',
-        matchedCode: '',
-        source: 'snapshot',
-        snapshotAt,
-        currentSp: '',
-        offerSp: item?.retail || '',
-        detail: 'Not found in current REG-STAT snapshot.'
-      });
-      continue;
-    }
-
-    const live = liveSnapshots && matchedCode && liveSnapshots[matchedCode]?.verified
-      ? liveSnapshots[matchedCode]
-      : null;
-    const prod = products[matchedCode];
-    const currentRaw = live ? (live.effectiveSellingPrice || live.sellingPrice) : prod?.retail;
-    const currentCents = parseMoneyCents(currentRaw);
-    const source = live ? 'live' : 'snapshot';
-    const currentFormatted = currentCents !== null ? money(currentCents) : '';
-    const offerFormatted = offerCents !== null ? money(offerCents) : '';
-
-    if (offerCents === null || offerCents <= 0 || currentCents === null) {
+    if (!evalRes.ok) {
       counts.needs_review++;
       results.push({
-        item,
+        item: { ...item, name: stockName },
         status: 'needs_review',
         statusLabel: 'Needs Review',
-        matchedCode,
-        matchReason,
-        source,
-        snapshotAt: live ? (live.checkedAtIso || '') : snapshotAt,
-        currentSp: currentFormatted,
-        offerSp: offerFormatted,
-        detail: offerCents === null ? 'No numeric offer SP found.' : 'Current SP unavailable in snapshot.'
+        matchedCode: match.code,
+        matchReason: match.matchReason,
+        source: live ? 'live' : 'snapshot',
+        snapshotAt: stamp,
+        stockMrp: evalRes.stockMrp || '',
+        currentSp: evalRes.currentSp || '',
+        offerSp: evalRes.requiredSp || '',
+        ruleLabel: evalRes.ruleLabel || item?.offer || '',
+        belowCost: evalRes.belowCost || { status: 'unavailable', label: '', lossMinCents: 0, lossMaxCents: 0, costSp: '' },
+        detail: evalRes.reason || 'Needs manual review.'
       });
       continue;
     }
 
-    if (offerCents === currentCents) {
-      counts.matched++;
-      results.push({
-        item,
-        status: 'matched',
-        statusLabel: 'Price Matched / Running',
-        matchedCode,
-        matchReason,
-        source,
-        snapshotAt: live ? (live.checkedAtIso || '') : snapshotAt,
-        currentSp: currentFormatted,
-        offerSp: offerFormatted,
-        detail: `₹${currentFormatted} matched (${source === 'live' ? 'R-SOFT LIVE' : 'Snapshot'})`
-      });
-    } else {
-      counts.need_update++;
-      results.push({
-        item,
-        status: 'need_update',
-        statusLabel: 'Need Update',
-        matchedCode,
-        matchReason,
-        source,
-        snapshotAt: live ? (live.checkedAtIso || '') : snapshotAt,
-        currentSp: currentFormatted,
-        offerSp: offerFormatted,
-        detail: `Current ₹${currentFormatted} → Offer ₹${offerFormatted}`
-      });
-    }
+    const statusLabel = evalRes.status === 'matched' ? 'Price Matched / Running' : 'Need Update';
+    counts[evalRes.status]++;
+    results.push({
+      item: { ...item, name: stockName },
+      status: evalRes.status,
+      statusLabel,
+      matchedCode: match.code,
+      matchReason: match.matchReason,
+      source: evalRes.source,
+      snapshotAt: stamp,
+      stockMrp: evalRes.stockMrp,
+      currentSp: evalRes.currentSp,
+      offerSp: evalRes.requiredSp,
+      requiredMinSp: evalRes.requiredMinSp,
+      requiredMaxSp: evalRes.requiredMaxSp,
+      recurring: !!evalRes.recurring,
+      ruleLabel: evalRes.ruleLabel,
+      ruleKind: evalRes.ruleKind,
+      belowCost: evalRes.belowCost,
+      detail: evalRes.detail
+    });
   }
 
   return { results, counts, total: results.length, snapshotAt };
 }
 
+/**
+ * OCR parser focused strictly on extracting product CODE + offer instruction/SP
+ * per line while keeping row association. Ignores imported product descriptions &
+ * MRP for rule evaluation; flags uncertain lines as needsReview (never guessed).
+ */
 export function parseOfferOcrText(rawText = '') {
   const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const items = [];
@@ -1213,37 +1735,56 @@ export function parseOfferOcrText(rawText = '') {
     // Skip pure header/banner lines
     if (/^(?:SR\.?\s*NO|ITEM\s+NAME|PRODUCT|MRP|OFFER|TOTAL|PAGE|DATE)\b/i.test(line) && !/\d{6,}/.test(line)) continue;
 
-    const codeMatch = line.match(/\b(\d{8,14})\b/);
-    const priceMatches = [...line.matchAll(/(?:₹|RS\.?\s*)?(\d+(?:\.\d{1,2})?)/gi)]
+    // Extract code (preserve leading zeros)
+    const codeMatch = line.match(/\b(\d{5,14})\b/);
+    const rawCodeStr = codeMatch ? cleanProductCode(codeMatch[1]) : '';
+    const code = rawCodeStr ? rawCodeStr : '';
+    const withoutCode = codeMatch ? (line.slice(0, codeMatch.index) + ' ' + line.slice(codeMatch.index + codeMatch[0].length)) : line;
+
+    // Extract offer rule FIRST (Buy X Get Y, % OFF, ₹ OFF)
+    const ruleHit = withoutCode.match(/\b(BUY\s+\d{1,3}\s+GET\s+\d{1,3}(?:\s+FREE)?|B\s*\d{1,3}\s*G\s*\d{1,3}|(?:FLAT\s+)?\d+(?:\.\d{1,4})?\s*%\s*(?:OFF|DISC(?:OUNT)?)?(?:\s+ON\s+MRP)?|(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+MRP)?)/i);
+    let offer = '';
+    let mrp = '';
+    let retail = '';
+
+    if (ruleHit) {
+      offer = ruleHit[1].trim().replace(/\s+/g, ' ');
+    }
+
+    const priceMatches = [...withoutCode.matchAll(/(?:₹|RS\.?\s*)?(\d+(?:\.\d{1,2})?)/gi)]
       .map(m => m[1])
       .filter(p => p.length <= 6 && !/^\d{8,}$/.test(p) && Number(p) > 0 && Number(p) < 100000);
 
-    const code = codeMatch ? cleanProductCode(codeMatch[1]) : '';
-    const cleanedName = line
-      .replace(/\b\d{8,14}\b/g, ' ')
+    if (!ruleHit) {
+      if (priceMatches.length >= 2) {
+        const a = Number(priceMatches[priceMatches.length - 2]);
+        const b = Number(priceMatches[priceMatches.length - 1]);
+        mrp = String(Math.max(a, b));
+        retail = String(Math.min(a, b));
+        offer = retail ? `Offer ₹${retail}` : '';
+      } else if (priceMatches.length === 1) {
+        retail = priceMatches[0];
+        offer = `Offer ₹${retail}`;
+      }
+    }
+
+    const cleanedName = withoutCode
+      .replace(/(?:BUY\s+\d{1,3}\s+GET\s+\d{1,3}(?:\s+FREE)?|B\s*\d{1,3}\s*G\s*\d{1,3})/gi, ' ')
       .replace(/(?:₹|RS\.?)\s*\d+(?:\.\d{1,2})?/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
-    if (!code && (!cleanedName || priceMatches.length === 0)) continue;
+    if (!code && !offer && !retail) continue;
 
-    let mrp = '';
-    let retail = '';
-    if (priceMatches.length >= 2) {
-      const a = Number(priceMatches[priceMatches.length - 2]);
-      const b = Number(priceMatches[priceMatches.length - 1]);
-      mrp = String(Math.max(a, b));
-      retail = String(Math.min(a, b));
-    } else if (priceMatches.length === 1) {
-      retail = priceMatches[0];
-    }
-
-    const needsReview = !code || !retail || cleanedName.length < 2;
+    // Check uncertain OCR: missing code, missing rule/SP, or invalid rule
+    const parsedOffer = offer ? parseOfferInstruction(offer) : { ok: false };
+    const hasValidOffer = (ruleHit && parsedOffer.ok) || !!retail;
+    const needsReview = !code || !hasValidOffer || (ruleHit && !parsedOffer.ok);
     const reviewReason = !code
-      ? 'No code/barcode detected in OCR line.'
-      : !retail
-        ? 'No clear offer price detected.'
-        : (cleanedName.length < 2 ? 'Unclear product name.' : '');
+      ? 'No product CODE detected in OCR line.'
+      : !hasValidOffer
+        ? (ruleHit ? parsedOffer.reason : 'No clear offer instruction or SP detected.')
+        : '';
 
     items.push({
       itemKey: makeItemKey({ code, name: cleanedName || code || `OCR_${i + 1}` }),
@@ -1252,7 +1793,7 @@ export function parseOfferOcrText(rawText = '') {
       category: 'OCR IMPORT',
       mrp,
       retail,
-      offer: retail ? `Offer ₹${retail}` : '',
+      offer,
       sheetName: 'OCR Capture',
       rowNumber: i + 1,
       needsReview,
@@ -1309,7 +1850,11 @@ export function compareOfferSets(offerItems = [], context = {}, { liveSnapshots 
   const notUpdated = [];
   const updated = [];
   const warnings = [];
+  let belowCostCount = 0;
   for (const r of cmp.results) {
+    if (r.belowCost?.status === 'definite' || r.belowCost?.status === 'rounding_borderline') {
+      belowCostCount++;
+    }
     if (r.status === 'matched') updated.push(r);
     else if (r.status === 'need_update') notUpdated.push(r);
     else warnings.push(r);
@@ -1318,6 +1863,7 @@ export function compareOfferSets(offerItems = [], context = {}, { liveSnapshots 
     notUpdated,
     updated,
     warnings,
+    belowCostCount,
     hasStock,
     stockTimestamp: cmp.snapshotAt || '',
     total: cmp.total
@@ -1325,8 +1871,80 @@ export function compareOfferSets(offerItems = [], context = {}, { liveSnapshots 
 }
 
 /**
- * Combines saved offer lists (newest first, deduped by itemKey) and any
- * existing CORE/NON-CORE FOCUS imports that carry an explicit offer SP.
+ * Builds separate, independent offer groups (never mixing unrelated offers together):
+ *   1. CORE FOCUS (auto-reused from existing imports)
+ *   2. NON-CORE FOCUS (auto-reused from existing imports)
+ *   3. Active unsaved Compare Only import (if loaded)
+ *   4. Each saved offer campaign by name
+ */
+export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = null, liveSnapshots = null } = {}) {
+  const groups = [];
+  const focus = extractFocusItemsFromContext(context);
+
+  const pushGroup = (meta, items) => {
+    const cmp = compareOfferSets(items, context, { liveSnapshots });
+    groups.push({
+      id: meta.id,
+      name: meta.name,
+      kind: meta.kind,
+      isDraft: !!meta.isDraft,
+      campaignId: meta.campaignId || '',
+      startDate: meta.startDate || '',
+      endDate: meta.endDate || '',
+      reminderEnabled: !!meta.reminderEnabled,
+      reminderDate: meta.reminderDate || '',
+      reminderTime: meta.reminderTime || '',
+      total: cmp.total,
+      updatedCount: cmp.updated.length,
+      notUpdatedCount: cmp.notUpdated.length,
+      reviewCount: cmp.warnings.length,
+      belowCostCount: cmp.belowCostCount,
+      updated: cmp.updated,
+      notUpdated: cmp.notUpdated,
+      warnings: cmp.warnings,
+      hasStock: cmp.hasStock,
+      stockTimestamp: cmp.stockTimestamp
+    });
+  };
+
+  if (focus.core.length) {
+    pushGroup({ id: 'focus_core', name: 'CORE FOCUS', kind: 'core_focus' }, focus.core);
+  }
+  if (focus.noncore.length) {
+    pushGroup({ id: 'focus_noncore', name: 'NON-CORE FOCUS', kind: 'noncore_focus' }, focus.noncore);
+  }
+  if (draftGroup && Array.isArray(draftGroup.items) && draftGroup.items.length) {
+    pushGroup({
+      id: 'draft_compare',
+      name: draftGroup.name || draftGroup.sourceFile || 'Imported Offer',
+      kind: 'draft',
+      isDraft: true
+    }, draftGroup.items);
+  }
+
+  const ordered = [...(Array.isArray(campaigns) ? campaigns : [])].sort((a, b) =>
+    String(b?.updatedAt || b?.importedAt || '').localeCompare(String(a?.updatedAt || a?.importedAt || ''))
+  );
+  for (const camp of ordered) {
+    if (!camp || !camp.id) continue;
+    pushGroup({
+      id: `camp:${camp.id}`,
+      name: camp.name || 'Saved Offer',
+      kind: camp.type || 'saved',
+      campaignId: camp.id,
+      startDate: camp.startDate || '',
+      endDate: camp.endDate || '',
+      reminderEnabled: !!camp.reminderEnabled,
+      reminderDate: camp.reminderDate || '',
+      reminderTime: camp.reminderTime || ''
+    }, Array.isArray(camp.items) ? camp.items : []);
+  }
+
+  return groups;
+}
+
+/**
+ * Legacy helper kept for backward-compatible callers/tests.
  */
 export function collectOfferItemsForComparison(campaigns = [], context = {}) {
   const seen = new Set();
@@ -1342,7 +1960,6 @@ export function collectOfferItemsForComparison(campaigns = [], context = {}) {
       combined.push({ ...it, itemKey: key, sourceLabel: camp?.name || 'Saved Offer' });
     }
   }
-  // Automatically reuse imported FOCUS lists that already contain valid numeric SP
   const focus = extractFocusItemsFromContext(context);
   for (const it of [...focus.core, ...focus.noncore]) {
     const spCents = parseMoneyCents(it?.retail);
