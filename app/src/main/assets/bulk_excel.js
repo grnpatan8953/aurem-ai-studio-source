@@ -41,12 +41,45 @@ function normHeader(raw) {
   return String(raw ?? '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const SUPPORTED_SIZE_DENOMS = new Set(['20', '9', '8', '6', '5', '4', '3', '2', '1']);
+const EXACT_DECIMAL_SIZES = [
+  [1 / 20, '1/20'],
+  [1 / 8, '1/8'],
+  [1 / 5, '1/5'],
+  [1 / 4, '1/4'],
+  [1 / 2, '1/2'],
+  [1, '1/1']
+];
+
 export function normalizeBulkBoardSize(raw) {
-  const s = String(raw ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  let s = String(raw ?? '')
+    .trim()
+    .replace(/^['\u2018\u2019\u02BC]+/, '')
+    .replace(/[\u2044\u2215]/g, '/')
+    .toUpperCase()
+    .replace(/\s+/g, '');
   if (!s) return '';
   if (s === 'A4' || s === 'FULL' || s === 'FULLA4' || s === '1/1') return '1/1';
-  const m = s.match(/^1\/(20|9|8|6|5|4|3|2|1)$/);
-  return m ? `1/${m[1]}` : '';
+  // Text or apostrophe-prefixed fractions (e.g. 1/9, '1/9, 1/8, 1/4, 1/2, 1/20)
+  const frac = s.match(/^1\/(20|9|8|6|5|4|3|2|1)$/);
+  if (frac) return `1/${frac[1]}`;
+  // Simple whole numbers (including Excel float formatting like 9.0 -> 1/9)
+  const intMatch = s.match(/^(\d+)(?:\.0+)?$/);
+  if (intMatch && SUPPORTED_SIZE_DENOMS.has(intMatch[1])) {
+    return `1/${intMatch[1]}`;
+  }
+  // Excel numerical decimal fractions (e.g. 0.111111111 -> 1/9, 0.125 -> 1/8, 0.25 -> 1/4, 0.5 -> 1/2)
+  if (/^(?:0?\.\d+|1\.0+)$/.test(s)) {
+    const num = Number(s);
+    if (!Number.isFinite(num) || num <= 0 || num > 1) return '';
+    for (const [target, label] of EXACT_DECIMAL_SIZES) {
+      if (Math.abs(num - target) <= 1e-6) return label;
+    }
+    if (Math.abs(num - 1 / 9) <= 1e-3 || /^0?\.11+$/.test(s)) return '1/9';
+    if (Math.abs(num - 1 / 6) <= 1e-3 || s === '0.17' || s === '.17') return '1/6';
+    if (Math.abs(num - 1 / 3) <= 1e-3 || /^0?\.33+$/.test(s)) return '1/3';
+  }
+  return '';
 }
 
 export function parseBulkCopiesCell(raw) {
@@ -381,8 +414,9 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
       rawUnit,
       ruleLabel: '',
       belowCost: null,
-      size: size || '1/8',
-      copies: copyCheck.ok ? copyCheck.copies : 1,
+      size: size,
+      sizeDefaulted,
+      copies: copyCheck.ok ? copyCheck.copies : rawCopies,
       copiesDefaulted: copyCheck.ok ? copyCheck.defaulted : false,
       resolvedCode: '',
       isManual: !codeText,
@@ -470,7 +504,7 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
         }
       }
       item.kind = manualKind;
-      if (!NONCORE_BOARD_SIZES.includes(item.size)) {
+      if (item.size && !NONCORE_BOARD_SIZES.includes(item.size)) {
         item.issues.push(`Unsupported NON-CORE size ${item.size}`);
       }
     } else if (!master?.products) {
@@ -508,9 +542,9 @@ export function evaluateBulkRows(rows, headerRowIndex, rawMapping, context) {
         }
 
         if (!item.displayName) item.issues.push('Board name cannot be blank');
-        if (!isNonCore && !CORE_BOARD_SIZES.includes(item.size)) {
+        if (item.size && !isNonCore && !CORE_BOARD_SIZES.includes(item.size)) {
           item.issues.push(`Size ${item.size} is NON-CORE only`);
-        } else if (isNonCore && !NONCORE_BOARD_SIZES.includes(item.size)) {
+        } else if (item.size && isNonCore && !NONCORE_BOARD_SIZES.includes(item.size)) {
           item.issues.push(`Unsupported size ${item.size}`);
         }
 
@@ -596,7 +630,11 @@ export function revalidateBulkItem(item, context) {
         else if (spCheck.ok && !spCheck.empty && mrpCheck.num < spCheck.num) issues.push('MRP must be >= Selling Price');
       }
     }
-    if (!NONCORE_BOARD_SIZES.includes(item.size)) issues.push(`Size ${item.size} invalid for NON-CORE`);
+    if (!item.size) {
+      issues.push(item.rawSize ? `Invalid board size "${item.rawSize}"` : 'Board size is required');
+    } else if (!NONCORE_BOARD_SIZES.includes(item.size)) {
+      issues.push(`Size ${item.size} invalid for NON-CORE`);
+    }
   } else {
     let resolvedCode = item.resolvedCode;
     if (!resolvedCode && item.rawCode && master?.products) {
@@ -622,7 +660,11 @@ export function revalidateBulkItem(item, context) {
         }
       }
       const allowed = isNonCore ? NONCORE_BOARD_SIZES : CORE_BOARD_SIZES;
-      if (!allowed.includes(item.size)) issues.push(`Size ${item.size} invalid for ${section}`);
+      if (!item.size) {
+        issues.push(item.rawSize ? `Invalid board size "${item.rawSize}"` : 'Board size is required');
+      } else if (!allowed.includes(item.size)) {
+        issues.push(`Size ${item.size} invalid for ${section}`);
+      }
       if (!isNonCore) {
         if (item.kind === 'dual') issues.push('2 Price Board is NON-CORE only');
         const effProd = { ...p, mrp: item.rawOffer ? p.mrp : (item.mrp || p.mrp), retail: item.sp || p.retail };
@@ -647,7 +689,12 @@ export function revalidateBulkItem(item, context) {
   }
 
   const copyCheck = parseBulkCopiesCell(String(item.copies ?? ''));
-  if (!copyCheck.ok) issues.push(copyCheck.reason);
+  if (!copyCheck.ok) {
+    issues.push(copyCheck.reason);
+  } else {
+    item.copies = copyCheck.copies;
+    item.copiesDefaulted = copyCheck.defaulted;
+  }
   if (!String(item.displayName || '').trim() && !issues.some(x => x.includes('name'))) {
     issues.push('Board name cannot be blank');
   }
@@ -663,7 +710,7 @@ export function buildBulkNonCorePayload(item) {
     code: item.isManual ? '' : item.resolvedCode,
     name: item.displayName,
     size: item.size,
-    copies: Number(item.copies) || 1,
+    copies: Number(item.copies),
     kind: item.kind === 'dual' ? 'dual' : (item.kind === 'save' ? 'save' : 'final')
   };
   if (item.sp !== '' && item.sp !== undefined) payload.sp = item.sp;
@@ -711,7 +758,7 @@ export function buildBulkCorePayload(item) {
     code: item.resolvedCode,
     name: item.displayName,
     size: item.size,
-    copies: Number(item.copies) || 1,
+    copies: Number(item.copies),
     qty: item.rawQty && !isExplicitOffValue(item.rawQty) ? item.rawQty : (isExplicitOffValue(item.rawQty) ? '' : undefined),
     unit: item.rawUnit && !isExplicitOffValue(item.rawUnit) ? item.rawUnit : (isExplicitOffValue(item.rawUnit) ? '' : undefined),
     mrpOverride: item.mrp || undefined,
@@ -999,8 +1046,8 @@ export function mountBulkExcel({ getContext, toast, setAppMode, selectTab, addBu
         ${candHtml}
         <div class="input-grid">
           <label class="field">Board name<input type="text" data-bulk-name="${esc(it.id)}" value="${esc(it.displayName)}"></label>
-          <label class="field">Board size<select data-bulk-size="${esc(it.id)}">${sizeList.map(sz => `<option value="${sz}"${sz === it.size ? ' selected' : ''}>${it.section === 'CORE' ? (sz === '1/9' ? '1/9 (Legacy)' : coreSizeLabel(sz)) : sz}</option>`).join('')}</select></label>
-          <label class="field">Copies<input type="number" min="1" max="300" step="1" data-bulk-copies="${esc(it.id)}" value="${esc(String(it.copies))}"></label>
+          <label class="field">Board size<select data-bulk-size="${esc(it.id)}">${!it.size ? `<option value="" selected>Invalid (${esc(it.rawSize || 'blank')})</option>` : ''}${sizeList.map(sz => `<option value="${sz}"${sz === it.size ? ' selected' : ''}>${it.section === 'CORE' ? (sz === '1/9' ? '1/9 (Legacy)' : coreSizeLabel(sz)) : sz}</option>`).join('')}</select></label>
+          <label class="field">Copies<input type="number" min="1" max="300" step="1" data-bulk-copies="${esc(it.id)}" value="${esc(String(it.copies ?? ''))}"></label>
           ${priceInputsHtml}
         </div>
       </div>`;

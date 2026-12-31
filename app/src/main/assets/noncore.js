@@ -1482,8 +1482,11 @@ function scanN(raw,camera=false){
   let added=0,updated=0;
   for(const entry of entries){
    const isManualEntry=!!entry.isManual;
-   const size=nSizes[entry.size]?entry.size:'1/8';
-   const copies=Math.max(1,Math.min(300,Number(entry.copies)||1));
+   if(!nSizes[entry.size])throw Error(`Unsupported NON-CORE board size "${entry.size}"`);
+   const size=entry.size;
+   const rawCopies=Number(entry.copies);
+   if(!Number.isInteger(rawCopies)||rawCopies<1||rawCopies>300)throw Error(`Invalid copies "${entry.copies}"`);
+   const copies=rawCopies;
    let code='';
    let baseChoice=null;
    let existed=false;

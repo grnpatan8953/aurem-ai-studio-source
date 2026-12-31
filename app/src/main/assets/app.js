@@ -2414,8 +2414,11 @@ window.auremAddBulkCoreBoards=async(entries,{mode='merge'}={})=>{
   const code=normalizeBansal(entry.code);
   const p=state.master?.products?.[code];
   if(!p||isNonCoreProduct(p))continue;
-  const size=allowed.has(entry.size)?entry.size:'1/8';
-  const copies=Math.max(1,Math.min(300,Number(entry.copies)||1));
+  if(!allowed.has(entry.size))throw Error(`Unsupported CORE board size "${entry.size}" for ${code}`);
+  const size=entry.size;
+  const rawCopies=Number(entry.copies);
+  if(!Number.isInteger(rawCopies)||rawCopies<1||rawCopies>300)throw Error(`Invalid copies "${entry.copies}" for ${code}`);
+  const copies=rawCopies;
   const existed=!!state.selected[code];
   const baseChoice=existed?state.selected[code]:initialChoice(code);
   state.selected[code]={
