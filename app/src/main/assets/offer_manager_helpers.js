@@ -1108,7 +1108,7 @@ export function parseOfferInstruction(rawText) {
 
   // 3. Rupee OFF on MRP (requires explicit OFF/DISC/DISCOUNT keyword)
   const rsOffMatch = raw.match(/^(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i)
-    || raw.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:₹|RS\.?|INR)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
+    || raw.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:(?:₹|RS\.?|INR)\s*)?(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
   if (rsOffMatch) {
     const offCents = parseMoneyCents(rsOffMatch[1]);
     if (offCents === null || offCents <= 0) {
@@ -1972,13 +1972,39 @@ export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = nu
     });
   };
 
+  const bareFocusToReviewItems = (list = [], fallbackLabel) => list.map(it => ({
+    itemKey: it.itemKey || makeItemKey({ code: it.code, name: it.name || it.code }),
+    code: it.code,
+    name: it.name || it.code,
+    category: fallbackLabel,
+    mrp: '',
+    retail: '',
+    offer: '',
+    needsReview: true,
+    reviewReason: 'Offer SP / rule missing — re-import FOCUS workbook.',
+    sheetName: fallbackLabel
+  }));
+
+  const snapHasOfferData = snap => !!(
+    snap && Array.isArray(snap.items) && snap.items.length && (
+      snap.hasOfferSp ||
+      snap.hasOfferRule ||
+      snap.hasOfferData ||
+      snap.items.some(it => String(it?.sp || '').trim() !== '' || String(it?.offer || '').trim() !== '')
+    )
+  );
+
   // Automatic FOCUS groups: strictly one for CORE FOCUS and one for NON-CORE FOCUS.
-  // Prefer captured FOCUS snapshot items (carrying actual offer RETAIL SP) over bare code lists.
+  // Prefer captured FOCUS snapshot items (carrying actual offer RETAIL SP or OFFER rule).
+  // NEVER substitute current Stock Report SP for missing expected offer SP!
   const coreSnap = focusSnapshots?.core?.items?.length ? focusSnapshots.core : null;
-  const coreItems = coreSnap && coreSnap.hasOfferSp
+  const coreItems = snapHasOfferData(coreSnap)
     ? snapshotToOfferItems(coreSnap, 'CORE FOCUS')
-    : focus.core;
-  if (coreItems.length) {
+    : (coreSnap
+      ? bareFocusToReviewItems(coreSnap.items, 'CORE FOCUS')
+      : bareFocusToReviewItems(focus.core, 'CORE FOCUS'));
+  if (coreItems.length || (coreSnap?.issues?.length > 0)) {
+    const allCoreItems = coreItems.length ? coreItems : snapshotToOfferItems(coreSnap, 'CORE FOCUS');
     pushGroup({
       id: 'focus_core',
       name: 'CORE FOCUS',
@@ -1990,14 +2016,17 @@ export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = nu
       periodLabel: coreSnap?.periodLabel || '',
       importedAt: coreSnap?.importedAt || (context?.monthlyAt ? new Date(context.monthlyAt).toISOString() : ''),
       transition: focusTransitions?.core || null
-    }, coreItems);
+    }, allCoreItems);
   }
 
   const ncSnap = focusSnapshots?.noncore?.items?.length ? focusSnapshots.noncore : null;
-  const ncItems = ncSnap && ncSnap.hasOfferSp
+  const ncItems = snapHasOfferData(ncSnap)
     ? snapshotToOfferItems(ncSnap, 'NON-CORE FOCUS')
-    : focus.noncore;
-  if (ncItems.length) {
+    : (ncSnap
+      ? bareFocusToReviewItems(ncSnap.items, 'NON-CORE FOCUS')
+      : bareFocusToReviewItems(focus.noncore, 'NON-CORE FOCUS'));
+  if (ncItems.length || (ncSnap?.issues?.length > 0)) {
+    const allNcItems = ncItems.length ? ncItems : snapshotToOfferItems(ncSnap, 'NON-CORE FOCUS');
     pushGroup({
       id: 'focus_noncore',
       name: 'NON-CORE FOCUS',
@@ -2009,7 +2038,7 @@ export function buildOfferGroups(campaigns = [], context = {}, { draftGroup = nu
       periodLabel: ncSnap?.periodLabel || '',
       importedAt: ncSnap?.importedAt || (context?.nonCoreFocusAt ? new Date(context.nonCoreFocusAt).toISOString() : ''),
       transition: focusTransitions?.noncore || null
-    }, ncItems);
+    }, allNcItems);
   }
 
   if (draftGroup && Array.isArray(draftGroup.items) && draftGroup.items.length) {

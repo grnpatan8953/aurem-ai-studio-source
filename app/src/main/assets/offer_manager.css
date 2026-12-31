@@ -1425,4 +1425,41 @@
   background: var(--input);
 }
 
+.om-tr-picker-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--line);
+  background: var(--input);
+}
 
+.om-tr-kind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.om-file-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.om-perm-card {
+  padding: 8px 10px;
+  gap: 3px;
+}
+
+.om-perm-short {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  border-radius: 999px;
+  padding: 1px 6px;
+}

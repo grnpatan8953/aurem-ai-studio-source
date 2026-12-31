@@ -31,9 +31,16 @@ import {
 import { runTableOcr, parseOcrTablePayload } from './ocr_table_parser.js';
 import {
   FOCUS_STORAGE_KEYS,
+  extractFocusOfferEntriesFromSheets,
+  compareFocusTransitions,
   buildFocusTransitionWorkbookSheets,
   buildFocusTransitionShareText
 } from './focus_transition.js';
+import {
+  PERMANENT_STORAGE_KEY,
+  extractPermanentEntriesFromSheets,
+  comparePermanentOffers
+} from './permanent_offers.js';
 import { shareReportsBundle } from './report_share.js';
 import { uint8ArrayToBase64 } from './backup.js';
 import {
@@ -72,13 +79,15 @@ async function readOfferDataFromDb() {
         tasks: [],
         imports: [],
         focusSnapshots: { core: null, noncore: null },
-        focusTransitions: { core: null, noncore: null, history: [] }
+        focusTransitions: { core: null, noncore: null, history: [] },
+        permanentSnapshot: null
       };
       const r1 = store.get(OFFER_STORAGE_KEYS.campaigns);
       const r2 = store.get(OFFER_STORAGE_KEYS.tasks);
       const r3 = store.get(OFFER_STORAGE_KEYS.imports);
       const r4 = store.get(FOCUS_STORAGE_KEYS.snapshots);
       const r5 = store.get(FOCUS_STORAGE_KEYS.transitions);
+      const r6 = store.get(PERMANENT_STORAGE_KEY);
       r1.onsuccess = () => { out.campaigns = Array.isArray(r1.result) ? r1.result : []; };
       r2.onsuccess = () => { out.tasks = Array.isArray(r2.result) ? r2.result : []; };
       r3.onsuccess = () => { out.imports = Array.isArray(r3.result) ? r3.result : []; };
@@ -96,6 +105,7 @@ async function readOfferDataFromDb() {
           };
         }
       };
+      r6.onsuccess = () => { out.permanentSnapshot = r6.result || null; };
       tx.oncomplete = () => resolve(out);
       tx.onerror = () => reject(tx.error || Error('Failed to read Offer Manager data.'));
       tx.onabort = () => reject(tx.error || Error('Offer Manager read transaction aborted.'));
@@ -173,7 +183,8 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   const mount = document.getElementById('offerManagerMount');
   if (!mount) return null;
 
-  let activeView = 'groups'; // 'groups' | 'detail' | 'transition' | 'import'
+  let activeSection = 'focus'; // 'focus' | 'permanent' | 'transition'
+  let activeView = 'groups'; // 'groups' | 'detail' | 'import'
   let activeGroupId = '';
   let activeResultTab = 'not_updated'; // 'not_updated' | 'updated'
   let belowCostOnly = false;
@@ -182,8 +193,18 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   let savedListsOpen = false;
   let expandedCmpKey = '';
 
-  // FOCUS Transition view state
+  // PERMANENT sub-tab state
+  let permResultTab = 'not_updated'; // 'not_updated' | 'updated'
+  let permBelowCostOnly = false;
+  let permSearch = '';
+  let permWarningsOpen = false;
+  let permSnapshot = null;
+  let permEval = null;
+
+  // Standalone FOCUS Transition sub-tab state
+  let transitionKind = 'NONCORE'; // 'CORE' | 'NONCORE'
   let transitionTab = 'prepare'; // 'prepare' | 'keep' | 'remove' | 'price_changed'
+  let transitionSearch = '';
   let transitionReviewOpen = false;
   let transitionHistoryOpen = false;
   let transitionSelectedCodes = new Set();
@@ -191,6 +212,11 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   let transitionPrepareSig = '';
   let transitionPrepareAt = 0;
   let transitionInFlight = false;
+  let manualPrevFile = null;
+  let manualNextFile = null;
+  let manualTransition = null;
+  let manualTransitionError = '';
+  let manualComparing = false;
 
   let campaigns = [];
   let tasks = [];
@@ -246,15 +272,21 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     transitionSelectedCodes = new Set((tr.prepare || []).map(it => it.code).filter(Boolean));
   }
 
+  function activeTransitionObject() {
+    if (manualTransition && manualTransition.kind === transitionKind) return manualTransition;
+    return transitionKind === 'CORE' ? (focusTransitions?.core || null) : (focusTransitions?.noncore || null);
+  }
+
   function recomputeComparisons() {
     const ctx = safeContext();
     const draftGroup = draft.parsedItems.length
       ? { name: draft.offerName || draft.sourceFile || 'Imported Offer', sourceFile: draft.sourceFile, items: draft.parsedItems }
       : null;
     offerGroups = buildOfferGroups(campaigns, ctx, { draftGroup, focusSnapshots, focusTransitions });
+    permEval = comparePermanentOffers(permSnapshot, ctx);
     if (activeGroupId && !offerGroups.some(g => g.id === activeGroupId)) {
       activeGroupId = '';
-      if (activeView === 'detail' || activeView === 'transition') activeView = 'groups';
+      if (activeView === 'detail') activeView = 'groups';
     }
   }
 
@@ -267,6 +299,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       importHistory = data.imports;
       focusSnapshots = data.focusSnapshots || { core: null, noncore: null };
       focusTransitions = data.focusTransitions || { core: null, noncore: null, history: [] };
+      permSnapshot = data.permanentSnapshot || null;
       loaded = true;
       loadError = '';
       recomputeComparisons();
@@ -504,11 +537,88 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     }
   }
 
+  async function readExcelSheetsReadOnly(file) {
+    const lower = String(file?.name || '').toLowerCase();
+    if (lower.endsWith('.xlsx')) {
+      const parsed = await parseXlsxAll(file);
+      return (parsed || []).map((s, idx) => ({ name: s.name || `Sheet ${idx + 1}`, rows: Array.isArray(s.rows) ? s.rows : [] }));
+    }
+    if (lower.endsWith('.xls')) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isLegacyBinaryXls(bytes)) {
+        throw Error('Legacy binary .xls cannot be parsed offline. Save as .xlsx or .csv.');
+      }
+      const text = new TextDecoder(detectTextEncoding(bytes)).decode(bytes);
+      const rows = /<tr[\s>]/i.test(text)
+        ? parseHtmlTableRows(text)
+        : parseDelimited(text, text.split(/\r?\n/, 3)[0]?.includes('\t') ? '\t' : ',');
+      return [{ name: file.name || 'Sheet 1', rows }];
+    }
+    if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const text = new TextDecoder(detectTextEncoding(bytes)).decode(bytes);
+      const firstLine = text.split(/\r?\n/, 3)[0] || '';
+      const delim = lower.endsWith('.tsv') ? '\t' : (firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',');
+      return [{ name: file.name || 'Sheet 1', rows: parseDelimited(text, delim) }];
+    }
+    throw Error('Unsupported format. Select .xlsx, .csv, .tsv, or .txt.');
+  }
+
+  async function handleManualTransitionCompare() {
+    if (!manualPrevFile || !manualNextFile) {
+      manualTransitionError = 'Select both Previous Excel and New Excel files to compare.';
+      render();
+      return;
+    }
+    manualComparing = true;
+    manualTransitionError = '';
+    render();
+    try {
+      const nowIso = new Date().toISOString();
+      const prevSheets = await readExcelSheetsReadOnly(manualPrevFile);
+      const nextSheets = await readExcelSheetsReadOnly(manualNextFile);
+      const prevSnap = extractFocusOfferEntriesFromSheets(prevSheets, {
+        fileName: manualPrevFile.name || 'Previous FOCUS',
+        nowIso,
+        sourceType: transitionKind
+      });
+      const nextSnap = extractFocusOfferEntriesFromSheets(nextSheets, {
+        fileName: manualNextFile.name || 'New FOCUS',
+        nowIso,
+        sourceType: transitionKind
+      });
+      if (!prevSnap.items.length && !prevSnap.issues.length) {
+        throw Error(`No readable FOCUS rows found in "${manualPrevFile.name}".`);
+      }
+      if (!nextSnap.items.length && !nextSnap.issues.length) {
+        throw Error(`No readable FOCUS rows found in "${manualNextFile.name}".`);
+      }
+      const ctx = safeContext();
+      // Strictly read-only: NEVER mutates active FOCUS snapshots or Stock Report!
+      const tr = compareFocusTransitions(prevSnap, nextSnap, {
+        kind: transitionKind,
+        nowIso,
+        stockMaster: transitionKind === 'CORE' ? (ctx?.master || null) : null
+      });
+      tr.isManual = true;
+      manualTransition = tr;
+      transitionTab = 'prepare';
+      transitionSearch = '';
+      transitionSelectionForId = '';
+      ensureTransitionSelection(tr);
+    } catch (err) {
+      manualTransitionError = err?.message || 'Could not compare selected files.';
+    } finally {
+      manualComparing = false;
+      render();
+    }
+  }
+
   async function handlePrepareTransitionBoards() {
     if (transitionInFlight) return notify('Board preparation already in progress…');
-    const grp = activeGroup();
-    const tr = grp?.transition;
-    if (!grp || !grp.isAutoFocus || !tr?.hasPrevious) return;
+    const tr = activeTransitionObject();
+    if (!tr?.hasPrevious) return;
+    const kind = tr.kind || transitionKind;
 
     const selected = (tr.prepare || []).filter(it => transitionSelectedCodes.has(it.code));
     if (!selected.length) return notify('Select at least one board to prepare.');
@@ -535,7 +645,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         return notify(`Selected product(s) not found in Stock Report (${missingStock} skipped).`);
       }
 
-      if (grp.focusKind === 'CORE') {
+      if (kind === 'CORE') {
         if (typeof window.auremAddBulkCoreBoards !== 'function') {
           throw Error('CORE board loader unavailable.');
         }
@@ -575,9 +685,9 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       const skipNote = missingStock ? ` · ${missingStock} missing in Stock` : '';
       const totalDone = (res?.added || 0) + (res?.updated || 0);
       if (totalDone === 0) {
-        notify(`0 boards added (verify items belong to ${grp.focusKind === 'CORE' ? 'CORE' : 'NON-CORE'}${skipNote}).`);
+        notify(`0 boards added (verify items belong to ${kind === 'CORE' ? 'CORE' : 'NON-CORE'}${skipNote}).`);
       } else {
-        notify(`Prepared ${totalDone} ${grp.focusKind === 'CORE' ? 'CORE' : 'NON-CORE'} board(s): ${res.added || 0} added, ${res.updated || 0} updated${skipNote}.`);
+        notify(`Prepared ${totalDone} ${kind === 'CORE' ? 'CORE' : 'NON-CORE'} board(s): ${res.added || 0} added, ${res.updated || 0} updated${skipNote}.`);
       }
     } catch (err) {
       notify(`Could not prepare boards: ${err?.message || 'Try again.'}`);
@@ -587,13 +697,13 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   }
 
   async function handleExportTransitionExcel() {
-    const grp = activeGroup();
-    const tr = grp?.transition;
+    const tr = activeTransitionObject();
     if (!tr?.hasPrevious) return notify('No FOCUS transition report available yet.');
+    const kind = tr.kind || transitionKind;
     try {
       const sheets = buildFocusTransitionWorkbookSheets(tr);
       const bytes = buildXlsxBytes(sheets);
-      const fileName = `${sanitizeFileSlug(`${grp.focusKind}_FOCUS_${tr.prevPeriod || 'Prev'}_to_${tr.nextPeriod || 'New'}`)}.xlsx`;
+      const fileName = `${sanitizeFileSlug(`${kind}_FOCUS_${tr.prevPeriod || 'Prev'}_to_${tr.nextPeriod || 'New'}`)}.xlsx`;
       if (window.AUREMNative?.saveFile) {
         window.AUREMNative.saveFile(uint8ArrayToBase64(bytes), fileName, XLSX_MIME);
         notify(`Saved ${fileName}`);
@@ -607,17 +717,17 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   }
 
   async function handleShareTransitionReport() {
-    const grp = activeGroup();
-    const tr = grp?.transition;
+    const tr = activeTransitionObject();
     if (!tr?.hasPrevious) return notify('No FOCUS transition report available yet.');
+    const kind = tr.kind || transitionKind;
     const text = buildFocusTransitionShareText(tr);
-    const fileName = `${sanitizeFileSlug(`${grp.focusKind}_FOCUS_${tr.prevPeriod || 'Prev'}_to_${tr.nextPeriod || 'New'}`)}.xlsx`;
+    const fileName = `${sanitizeFileSlug(`${kind}_FOCUS_${tr.prevPeriod || 'Prev'}_to_${tr.nextPeriod || 'New'}`)}.xlsx`;
     try {
       const sheets = buildFocusTransitionWorkbookSheets(tr);
       const bytes = buildXlsxBytes(sheets);
       if (window.AUREMNative?.shareMultipleFiles) {
         const res = await shareReportsBundle([{
-          label: `${grp.focusKind} FOCUS Transition`,
+          label: `${kind} FOCUS Transition`,
           fileName,
           mimeType: XLSX_MIME,
           bytes
@@ -631,11 +741,11 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         try {
           const f = new File([bytes], fileName, { type: XLSX_MIME });
           if (navigator.canShare?.({ files: [f] })) {
-            await navigator.share({ title: `${grp.focusKind} FOCUS Transition`, text, files: [f] });
+            await navigator.share({ title: `${kind} FOCUS Transition`, text, files: [f] });
             return;
           }
         } catch {}
-        await navigator.share({ title: `${grp.focusKind} FOCUS Transition`, text });
+        await navigator.share({ title: `${kind} FOCUS Transition`, text });
         return;
       }
       if (navigator.clipboard?.writeText) {
@@ -838,7 +948,6 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
             <strong class="om-detail-title">${escapeHtml(grp.name)}</strong>
             <span class="mini">${grp.total} item${grp.total === 1 ? '' : 's'} · ${grp.updatedCount} upd · ${grp.notUpdatedCount} pend</span>
           </div>
-          ${grp.isAutoFocus ? '<button type="button" class="action ghost compact-action" id="omOpenTransitionBtn">Transition</button>' : ''}
           ${grp.isDraft ? '<button type="button" class="text-button" id="omClearDraftBtn">Clear</button>' : ''}
         </div>
         <div class="om-compare-meta">
@@ -879,66 +988,110 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       </section>`;
   }
 
-  function renderTransitionViewHtml() {
-    const grp = activeGroup();
-    if (!grp || !grp.isAutoFocus) return renderGroupsViewHtml();
-    const tr = grp.transition;
-    const title = grp.focusKind === 'CORE' ? 'CORE FOCUS TRANSITION' : 'NON-CORE FOCUS TRANSITION';
-    const pastList = (focusTransitions.history || []).filter(h => h && h.kind === grp.focusKind);
-
-    if (!tr || !tr.hasPrevious) {
-      return `
-        <section class="card om-compact-card">
-          <div class="om-detail-head">
-            <button type="button" class="action ghost compact-action" id="omBackToDetailBtn">← ${escapeHtml(grp.name)}</button>
-            <div class="om-detail-title-wrap">
-              <strong class="om-detail-title">${title}</strong>
-              <span class="mini">${escapeHtml(tr?.nextPeriod || grp.periodLabel || grp.sourceFile || '')}</span>
-            </div>
-          </div>
-          <div class="om-empty">No previous FOCUS report available for comparison.</div>
-          <div class="mini">Import the next ${grp.focusKind === 'CORE' ? 'CORE' : 'NON-CORE'} FOCUS file in the <strong>Import</strong> tab to automatically compare CODE and offer SP.</div>
-        </section>`;
+  function buildPermanentRowsHtml() {
+    if (!permEval?.hasData) {
+      return `<div class="om-empty">No PERMANENT offers loaded yet. Import the CORE FOCUS monthly workbook (containing a <strong>PERMANENT</strong> sheet) in the <strong>Import</strong> tab.</div>`;
     }
+    if (!permEval.hasStock) {
+      return `<div class="om-empty">Import REG-STAT Stock Report in the <strong>Import</strong> tab to check permanent discount rules.</div>`;
+    }
+    const source = permResultTab === 'updated' ? permEval.updated : permEval.notUpdated;
+    const q = permSearch.trim().toUpperCase();
+    const rows = source.filter(r => {
+      if (permBelowCostOnly) {
+        const bc = r.belowCost?.status;
+        if (bc !== 'definite' && bc !== 'rounding_borderline') return false;
+      }
+      if (!q) return true;
+      return `${r.name} ${r.code}`.toUpperCase().includes(q);
+    });
+    if (!rows.length) {
+      return `<div class="om-empty">${q || permBelowCostOnly ? 'No matching products.' : (permResultTab === 'updated' ? 'No items meeting minimum discount yet.' : 'All PERMANENT items meet their minimum discount.')}</div>`;
+    }
+    const html = rows.slice(0, 200).map(r => `
+      <div class="om-cmp-card ${r.passed ? 'is-updated' : 'is-pending'} om-perm-card">
+        <div class="om-cmp-row-top">
+          <span class="om-cmp-title">${escapeHtml(r.name)}</span>
+          <span class="om-cmp-price-line">${r.passed ? `${escapeHtml(r.actualPctDisplay)}% ≥ ${escapeHtml(r.requiredPctText)}%` : `${escapeHtml(r.actualPctDisplay)}% < ${escapeHtml(r.requiredPctText)}%`}</span>
+        </div>
+        <div class="om-cmp-row-sub">
+          <span class="om-cmp-meta">${escapeHtml(r.code)}</span>
+          <span class="om-cmp-rule">Req ${escapeHtml(r.requiredPctText)}%</span>
+          ${!r.passed ? `<span class="om-perm-short">-${escapeHtml(r.shortfallPtsDisplay)} pts</span>` : ''}
+          <span class="om-cmp-meta">SP ₹${escapeHtml(r.currentSp)} · Max ₹${escapeHtml(r.maxAcceptableSp)}</span>
+          ${renderBelowCostPill(r.belowCost)}
+        </div>
+      </div>`).join('');
+    return rows.length > 200 ? `${html}<div class="mini">Showing first 200 of ${rows.length} rows. Search to narrow down.</div>` : html;
+  }
 
-    ensureTransitionSelection(tr);
-    const c = tr.counts || {};
+  function updatePermanentListDom() {
+    const el = document.getElementById('omPermList');
+    if (el) el.innerHTML = buildPermanentRowsHtml();
+    mount.querySelectorAll('[data-om-perm-tab]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.omPermTab === permResultTab);
+    });
+    const bcBtn = document.getElementById('omPermBcBtn');
+    if (bcBtn) bcBtn.classList.toggle('active', permBelowCostOnly);
+  }
+
+  function renderPermanentViewHtml() {
+    const ev = permEval || { hasData: false, hasStock: false, notUpdated: [], updated: [], warnings: [], belowCostCount: 0, stockTimestamp: '', fileName: '', importedAt: '' };
+    const stockStamp = ev.hasStock ? (ev.stockTimestamp ? formatDateTimeShort(ev.stockTimestamp) : 'Imported') : 'Not loaded';
+    const srcStamp = ev.fileName ? `${ev.fileName}${ev.importedAt ? ` · ${formatDateTimeShort(ev.importedAt)}` : ''}` : '';
+    return `
+      <section class="card om-compact-card" id="omPermanentSection">
+        <div class="om-compare-meta">
+          <div class="mini"><strong>PERMANENT OFFERS</strong> — Minimum discount % check (exact)</div>
+          <div class="mini">Stock Report: <strong>${escapeHtml(stockStamp)}</strong>${srcStamp ? ` · ${escapeHtml(srcStamp)}` : ''}</div>
+        </div>
+        <div class="om-subtabs om-two-tabs" role="tablist" aria-label="Permanent offer results">
+          <button type="button" role="tab" id="omPermTabNotUpdated" class="om-subtab-btn ${permResultTab === 'not_updated' ? 'active' : ''}" data-om-perm-tab="not_updated">Not Updated (${ev.notUpdated.length})</button>
+          <button type="button" role="tab" id="omPermTabUpdated" class="om-subtab-btn ${permResultTab === 'updated' ? 'active' : ''}" data-om-perm-tab="updated">Updated (${ev.updated.length})</button>
+        </div>
+        <div class="om-search-filter-row">
+          <input id="omPermSearch" class="om-compact-search" type="search" value="${escapeHtml(permSearch)}" placeholder="Search product or code" autocomplete="off">
+          ${ev.belowCostCount > 0 ? `<button type="button" id="omPermBcBtn" class="om-bc-filter-pill ${permBelowCostOnly ? 'active' : ''}">Below Cost (${ev.belowCostCount})</button>` : ''}
+        </div>
+        ${ev.warnings.length ? `
+          <div class="om-warn-collapse">
+            <button type="button" class="om-warn-toggle" id="omPermWarnToggle" aria-expanded="${permWarningsOpen}">
+              <span>⚠ Unmatched / Review (${ev.warnings.length})</span>
+              <span>${permWarningsOpen ? '▴' : '▾'}</span>
+            </button>
+            ${permWarningsOpen ? `
+              <div class="om-warn-list">
+                ${ev.warnings.slice(0, 100).map(w => `
+                  <div class="om-warn-item">
+                    <strong>${escapeHtml(w.name || w.code || 'Row')}</strong>
+                    <span>${w.code ? `${escapeHtml(w.code)} · ` : ''}${w.pctText ? `${escapeHtml(w.pctText)} · ` : ''}${escapeHtml(w.reason || 'Review')}</span>
+                  </div>`).join('')}
+              </div>` : ''}
+          </div>` : ''}
+        <div id="omPermList" class="om-compact-list">${buildPermanentRowsHtml()}</div>
+      </section>`;
+  }
+
+  function buildTransitionRowsHtml(tr) {
     const listMap = {
       prepare: tr.prepare || [],
       keep: tr.keep || [],
       remove: tr.remove || [],
       price_changed: tr.priceChanged || []
     };
-    const activeItems = listMap[transitionTab] || [];
-    const selectedCount = (tr.prepare || []).filter(it => transitionSelectedCodes.has(it.code)).length;
-    const periodLine = `${tr.prevPeriod || tr.prevFile || 'Previous'} → ${tr.nextPeriod || tr.nextFile || 'Incoming'}`;
-
-    const rowsHtml = activeItems.length
-      ? activeItems.slice(0, 250).map(it => {
-        if (transitionTab === 'prepare') {
-          const checked = transitionSelectedCodes.has(it.code);
-          const isRep = it.action === 'REPLACE';
-          const priceNote = isRep ? `₹${escapeHtml(it.prevSp)} → ₹${escapeHtml(it.newSp)}` : `₹${escapeHtml(it.newSp)}`;
-          return `
-            <label class="om-tr-row is-prepare">
-              <input type="checkbox" class="om-tr-check" data-om-tr-check="${escapeHtml(it.code)}" ${checked ? 'checked' : ''}>
-              <div class="om-tr-main">
-                <div class="om-tr-top">
-                  <span class="om-tr-name">${escapeHtml(it.name || it.code)}</span>
-                  <span class="om-tr-price">${priceNote}</span>
-                </div>
-                <div class="om-tr-sub">
-                  <span class="om-cmp-meta">${escapeHtml(it.code)}</span>
-                  <span class="om-grp-badge ${isRep ? 'is-rev' : 'is-draft'}">${isRep ? 'REPLACE' : 'NEW'}</span>
-                </div>
-              </div>
-            </label>`;
-        }
-        const priceNote = transitionTab === 'keep'
-          ? `₹${escapeHtml(it.sp)}`
-          : (transitionTab === 'remove' ? `Old ₹${escapeHtml(it.prevSp)}` : `₹${escapeHtml(it.prevSp)} → ₹${escapeHtml(it.newSp)}`);
+    const q = transitionSearch.trim().toUpperCase();
+    const activeItems = (listMap[transitionTab] || []).filter(it =>
+      !q || `${it.name || ''} ${it.code || ''}`.toUpperCase().includes(q)
+    );
+    if (!activeItems.length) return `<div class="om-empty">No items match this view.</div>`;
+    const html = activeItems.slice(0, 250).map(it => {
+      if (transitionTab === 'prepare') {
+        const checked = transitionSelectedCodes.has(it.code);
+        const isRep = it.action === 'REPLACE';
+        const priceNote = isRep ? `₹${escapeHtml(it.prevSp)} → ₹${escapeHtml(it.newSp)}` : `₹${escapeHtml(it.newSp)}`;
         return `
-          <div class="om-tr-row">
+          <label class="om-tr-row is-prepare">
+            <input type="checkbox" class="om-tr-check" data-om-tr-check="${escapeHtml(it.code)}" ${checked ? 'checked' : ''}>
             <div class="om-tr-main">
               <div class="om-tr-top">
                 <span class="om-tr-name">${escapeHtml(it.name || it.code)}</span>
@@ -946,20 +1099,94 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
               </div>
               <div class="om-tr-sub">
                 <span class="om-cmp-meta">${escapeHtml(it.code)}</span>
+                <span class="om-grp-badge ${isRep ? 'is-rev' : 'is-draft'}">${isRep ? 'REPLACE' : 'NEW'}</span>
               </div>
             </div>
-          </div>`;
-      }).join('')
-      : `<div class="om-empty">No items in this list.</div>`;
+          </label>`;
+      }
+      const priceNote = transitionTab === 'keep'
+        ? `₹${escapeHtml(it.sp)}`
+        : (transitionTab === 'remove' ? `Old ₹${escapeHtml(it.prevSp)}` : `₹${escapeHtml(it.prevSp)} → ₹${escapeHtml(it.newSp)}`);
+      return `
+        <div class="om-tr-row">
+          <div class="om-tr-main">
+            <div class="om-tr-top">
+              <span class="om-tr-name">${escapeHtml(it.name || it.code)}</span>
+              <span class="om-tr-price">${priceNote}</span>
+            </div>
+            <div class="om-tr-sub">
+              <span class="om-cmp-meta">${escapeHtml(it.code)}</span>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+    return activeItems.length > 250
+      ? `${html}<div class="mini">Showing first 250 of ${activeItems.length} rows. Export Excel for the complete list.</div>`
+      : html;
+  }
+
+  function updateTransitionListDom() {
+    const tr = activeTransitionObject();
+    const listEl = document.getElementById('omTransitionRows');
+    if (listEl && tr?.hasPrevious) {
+      listEl.innerHTML = buildTransitionRowsHtml(tr);
+      mount.querySelectorAll('[data-om-tr-check]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const code = chk.dataset.omTrCheck;
+          if (chk.checked) transitionSelectedCodes.add(code);
+          else transitionSelectedCodes.delete(code);
+          render();
+        });
+      });
+    }
+  }
+
+  function renderTransitionViewHtml() {
+    const tr = activeTransitionObject();
+    const title = transitionKind === 'CORE' ? 'CORE FOCUS TRANSITION' : 'NON-CORE FOCUS TRANSITION';
+    const pastList = (focusTransitions.history || []).filter(h => h && h.kind === transitionKind);
+    const hasManual = !!(manualTransition && manualTransition.kind === transitionKind);
+
+    const pickerHtml = `
+      <div class="om-tr-picker-box">
+        <div class="om-tr-kind-row" role="tablist" aria-label="FOCUS type">
+          <button type="button" role="tab" id="omTrKindCore" class="om-opt-chip ${transitionKind === 'CORE' ? 'active' : ''}" data-om-tr-kind="CORE">CORE</button>
+          <button type="button" role="tab" id="omTrKindNonCore" class="om-opt-chip ${transitionKind === 'NONCORE' ? 'active' : ''}" data-om-tr-kind="NONCORE">NON-CORE</button>
+          ${hasManual ? `<button type="button" class="text-button" id="omTrClearManualBtn">Use Active</button>` : ''}
+        </div>
+        <div class="om-upload-row">
+          <label class="action ghost om-upload-btn om-file-btn">
+            <span>${manualPrevFile ? escapeHtml(manualPrevFile.name.slice(0, 18)) : 'Previous Excel'}</span>
+            <input id="omTrPrevFile" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden>
+          </label>
+          <label class="action ghost om-upload-btn om-file-btn">
+            <span>${manualNextFile ? escapeHtml(manualNextFile.name.slice(0, 18)) : 'New Excel'}</span>
+            <input id="omTrNextFile" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden>
+          </label>
+        </div>
+        <button type="button" class="action primary om-full-btn" id="omTrCompareBtn" ${manualComparing ? 'disabled' : ''}>${manualComparing ? 'Comparing…' : 'Compare Reports'}</button>
+        <div class="mini">Read-only comparison (CODE + Offer SP only). Never modifies active FOCUS or Stock Report.</div>
+        ${manualTransitionError ? `<div class="notice warn">${escapeHtml(manualTransitionError)}</div>` : ''}
+      </div>`;
+
+    if (!tr || !tr.hasPrevious) {
+      return `
+        <section class="card om-compact-card" id="omTransitionSection">
+          ${pickerHtml}
+          <div class="om-empty">Select Previous &amp; New ${transitionKind === 'CORE' ? 'CORE' : 'NON-CORE'} FOCUS files above, or import the next FOCUS report in the <strong>Import</strong> tab for automatic transitions.</div>
+        </section>`;
+    }
+
+    ensureTransitionSelection(tr);
+    const c = tr.counts || {};
+    const selectedCount = (tr.prepare || []).filter(it => transitionSelectedCodes.has(it.code)).length;
+    const periodLine = `${tr.prevPeriod || tr.prevFile || 'Previous'} → ${tr.nextPeriod || tr.nextFile || 'Incoming'}`;
 
     return `
-      <section class="card om-compact-card">
-        <div class="om-detail-head">
-          <button type="button" class="action ghost compact-action" id="omBackToDetailBtn">← Compare</button>
-          <div class="om-detail-title-wrap">
-            <strong class="om-detail-title">${title}</strong>
-            <span class="mini">${escapeHtml(periodLine)}</span>
-          </div>
+      <section class="card om-compact-card" id="omTransitionSection">
+        ${pickerHtml}
+        <div class="om-compare-meta">
+          <div class="mini"><strong>${title}</strong>${hasManual ? ' · Manual 2-File' : ' · Automatic'} · ${escapeHtml(periodLine)}</div>
         </div>
 
         <div class="om-tr-counts" role="tablist" aria-label="FOCUS transition counts">
@@ -976,6 +1203,8 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
             <b>${c.priceChanged ?? 0}</b><span>PRICE CHANGED</span>
           </button>
         </div>
+
+        <input id="omTrSearchInput" class="om-compact-search" type="search" value="${escapeHtml(transitionSearch)}" placeholder="Search product or code" autocomplete="off">
 
         ${(tr.review || []).length ? `
           <div class="om-warn-collapse">
@@ -1008,8 +1237,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
           <button type="button" class="action ghost compact-action" id="omShareTransitionBtn">Share Report</button>
         </div>
 
-        <div class="om-compact-list">${rowsHtml}</div>
-        ${activeItems.length > 250 ? `<div class="mini">Showing first 250 of ${activeItems.length} rows. Export Excel for the complete list.</div>` : ''}
+        <div id="omTransitionRows" class="om-compact-list">${buildTransitionRowsHtml(tr)}</div>
 
         ${pastList.length ? `
           <div class="om-warn-collapse om-tr-hist-box">
@@ -1150,16 +1378,6 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       expandedCmpKey = '';
       render();
     });
-    document.getElementById('omOpenTransitionBtn')?.addEventListener('click', () => {
-      transitionTab = 'prepare';
-      transitionReviewOpen = false;
-      activeView = 'transition';
-      render();
-    });
-    document.getElementById('omBackToDetailBtn')?.addEventListener('click', () => {
-      activeView = 'detail';
-      render();
-    });
     document.getElementById('omViewResultsBtn')?.addEventListener('click', () => {
       recomputeComparisons();
       activeGroupId = draft.parsedItems.length ? 'draft_compare' : activeGroupId;
@@ -1228,7 +1446,70 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       render();
     });
 
-    // FOCUS Transition events
+    // Top section tabs: FOCUS | PERMANENT | TRANSITION
+    mount.querySelectorAll('[data-om-section]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sec = btn.dataset.omSection;
+        activeSection = sec;
+        if (sec === 'focus') {
+          activeView = activeGroupId ? 'detail' : 'groups';
+        }
+        render();
+      });
+    });
+
+    // PERMANENT events
+    mount.querySelectorAll('[data-om-perm-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        permResultTab = btn.dataset.omPermTab;
+        updatePermanentListDom();
+      });
+    });
+    document.getElementById('omPermSearch')?.addEventListener('input', e => {
+      permSearch = e.target.value;
+      updatePermanentListDom();
+    });
+    document.getElementById('omPermBcBtn')?.addEventListener('click', () => {
+      permBelowCostOnly = !permBelowCostOnly;
+      updatePermanentListDom();
+    });
+    document.getElementById('omPermWarnToggle')?.addEventListener('click', () => {
+      permWarningsOpen = !permWarningsOpen;
+      render();
+    });
+
+    // Standalone FOCUS Transition events
+    mount.querySelectorAll('[data-om-tr-kind]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        transitionKind = btn.dataset.omTrKind;
+        transitionTab = 'prepare';
+        transitionSearch = '';
+        transitionSelectionForId = '';
+        manualTransitionError = '';
+        render();
+      });
+    });
+    document.getElementById('omTrPrevFile')?.addEventListener('change', e => {
+      manualPrevFile = e.target.files?.[0] || null;
+      manualTransitionError = '';
+      render();
+    });
+    document.getElementById('omTrNextFile')?.addEventListener('change', e => {
+      manualNextFile = e.target.files?.[0] || null;
+      manualTransitionError = '';
+      render();
+    });
+    document.getElementById('omTrCompareBtn')?.addEventListener('click', handleManualTransitionCompare);
+    document.getElementById('omTrClearManualBtn')?.addEventListener('click', () => {
+      manualTransition = null;
+      manualTransitionError = '';
+      transitionSelectionForId = '';
+      render();
+    });
+    document.getElementById('omTrSearchInput')?.addEventListener('input', e => {
+      transitionSearch = e.target.value;
+      updateTransitionListDom();
+    });
     mount.querySelectorAll('[data-om-tr-tab]').forEach(btn => {
       btn.addEventListener('click', () => {
         transitionTab = btn.dataset.omTrTab;
@@ -1244,7 +1525,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       });
     });
     document.getElementById('omTrSelectAllBtn')?.addEventListener('click', () => {
-      const tr = activeGroup()?.transition;
+      const tr = activeTransitionObject();
       if (!tr) return;
       transitionSelectedCodes = new Set((tr.prepare || []).map(it => it.code).filter(Boolean));
       render();
@@ -1301,9 +1582,11 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     let bodyHtml = '';
     if (loadError) {
       bodyHtml = `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`;
-    } else if (activeView === 'import') {
+    } else if (activeView === 'import' && activeSection === 'focus') {
       bodyHtml = renderImportViewHtml();
-    } else if (activeView === 'transition' && activeGroup()?.isAutoFocus) {
+    } else if (activeSection === 'permanent') {
+      bodyHtml = renderPermanentViewHtml();
+    } else if (activeSection === 'transition') {
       bodyHtml = renderTransitionViewHtml();
     } else if (activeView === 'detail' && activeGroup()) {
       bodyHtml = renderDetailViewHtml();
@@ -1311,12 +1594,18 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
       bodyHtml = renderGroupsViewHtml();
     }
 
+    const permBadge = permEval?.notUpdated?.length ? ` (${permEval.notUpdated.length})` : '';
     mount.innerHTML = `
       <div class="om-shell" id="offerManagerShell">
         <section class="card om-header-card">
           <h1>Offer Manager</h1>
-          <button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Groups' : '+ Import'}</button>
+          ${activeSection === 'focus' ? `<button type="button" class="action ${activeView === 'import' ? 'ghost' : 'primary'} compact-action" id="omImportToggleBtn">${activeView === 'import' ? '← Groups' : '+ Import'}</button>` : ''}
         </section>
+        <nav class="om-subtabs" role="tablist" aria-label="Offer Manager sections">
+          <button type="button" role="tab" id="omSecFocus" class="om-subtab-btn ${activeSection === 'focus' ? 'active' : ''}" data-om-section="focus" aria-selected="${activeSection === 'focus'}">FOCUS</button>
+          <button type="button" role="tab" id="omSecPermanent" class="om-subtab-btn ${activeSection === 'permanent' ? 'active' : ''}" data-om-section="permanent" aria-selected="${activeSection === 'permanent'}">PERMANENT${permBadge}</button>
+          <button type="button" role="tab" id="omSecTransition" class="om-subtab-btn ${activeSection === 'transition' ? 'active' : ''}" data-om-section="transition" aria-selected="${activeSection === 'transition'}">TRANSITION</button>
+        </nav>
         ${bodyHtml}
       </div>
     `;
@@ -1335,7 +1624,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     render();
   }
 
-  // Automatically recalculate comparisons and reload FOCUS snapshots whenever reports change
+  // Automatically recalculate comparisons and reload FOCUS/PERMANENT snapshots whenever reports change
   window.addEventListener('aurem-master-updated', () => {
     ensureLoaded(true).then(() => {
       if (!mount.classList.contains('hidden')) render();
@@ -1345,7 +1634,15 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   window.auremRenderOfferManager = show;
   window.auremOfferManagerRefresh = refresh;
   window.auremSetOfferSubTab = tab => {
-    activeView = tab === 'import' ? 'import' : (activeGroupId ? 'detail' : 'groups');
+    if (tab === 'permanent' || tab === 'transition') {
+      activeSection = tab;
+    } else if (tab === 'import') {
+      activeSection = 'focus';
+      activeView = 'import';
+    } else {
+      activeSection = 'focus';
+      activeView = activeGroupId ? 'detail' : 'groups';
+    }
     show();
   };
 

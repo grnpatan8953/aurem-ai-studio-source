@@ -949,4 +949,107 @@ body[data-theme="light"] .nb-stage {
   color: #F59E0B !important;
 }
 
+.nb-sel-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--input);
+}
 
+.nb-sel-btns,
+.nb-sel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nb-sel-btns > button,
+.nb-sel-actions > button {
+  flex: 1 1 90px;
+  min-height: 44px;
+}
+
+.nb-saved-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.nb-sel-check-wrap {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.nb-sel-check {
+  width: 20px;
+  height: 20px;
+}
+
+.nb-saved-row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nb-repeat-dialog {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--txt);
+  padding: 0;
+  max-width: min(94vw, 440px);
+  width: 100%;
+}
+
+.nb-repeat-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.nb-rep-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.nb-rep-box h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.nb-rep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nb-rep-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  font-size: 12px;
+  min-height: 44px;
+}
+
+.nb-rep-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nb-rep-actions > button {
+  width: 100%;
+  min-height: 44px;
+}

@@ -32,6 +32,7 @@ import {uint8ArrayToBase64} from './backup.js';
 import {mountOfferManager} from './offer_manager.js';
 import {mountVkf9Manager} from './vkf9_manager.js';
 import {FOCUS_STORAGE_KEYS,extractFocusOfferEntriesFromSheets,compareFocusTransitions} from './focus_transition.js';
+import {PERMANENT_STORAGE_KEY,extractPermanentEntriesFromSheets} from './permanent_offers.js';
 
 const $=id=>document.getElementById(id);
 
@@ -614,10 +615,10 @@ async function readFocusTransitionStore(){
   });
  }finally{db.close();}
 }
-async function writeFocusTransitionStore({snapshots,transitions}){
+async function writeFocusTransitionStore({snapshots,transitions,permanent=undefined}){
  if(!saveOK)return;
- const sClone=structuredClone(snapshots),tClone=structuredClone(transitions);
- dbWrite=dbWrite.catch(()=>{}).then(async()=>{const db=await openDb();try{await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data');store.put(sClone,FOCUS_STORAGE_KEYS.snapshots);store.put(tClone,FOCUS_STORAGE_KEYS.transitions);tx.oncomplete=res;tx.onerror=()=>rej(tx.error||Error('Could not save FOCUS transitions'));})}finally{db.close()}});
+ const sClone=structuredClone(snapshots),tClone=structuredClone(transitions),pClone=permanent!==undefined?structuredClone(permanent):undefined;
+ dbWrite=dbWrite.catch(()=>{}).then(async()=>{const db=await openDb();try{await new Promise((res,rej)=>{const tx=db.transaction('data','readwrite'),store=tx.objectStore('data');store.put(sClone,FOCUS_STORAGE_KEYS.snapshots);store.put(tClone,FOCUS_STORAGE_KEYS.transitions);if(pClone!==undefined)store.put(pClone,PERMANENT_STORAGE_KEY);tx.oncomplete=res;tx.onerror=()=>rej(tx.error||Error('Could not save FOCUS transitions'));})}finally{db.close()}});
  return dbWrite;
 }
 
@@ -680,22 +681,29 @@ async function importReports(){
     const nextSnapshots={...storeData.snapshots};
     const nextTransitions={...storeData.transitions,history:[...(storeData.transitions.history||[])]};
     const pushHistory=prevTr=>{if(prevTr&&prevTr.hasPrevious)nextTransitions.history.unshift({...prevTr,savedAt:nowIso});if(nextTransitions.history.length>12)nextTransitions.history=nextTransitions.history.slice(0,12);};
+    let nextPermanent=undefined;
     if(month||(f&&p)){
      const coreSheets=monthlySheets||focusSheets||[];
      const coreName=month?.name||f?.name||'CORE FOCUS';
      const nextCoreSnap=extractFocusOfferEntriesFromSheets(coreSheets,{fileName:coreName,nowIso,sourceType:'CORE'});
-     if(nextCoreSnap.items.length){
-      const tr=compareFocusTransitions(nextSnapshots.core,nextCoreSnap,{kind:'CORE',nowIso});
+     if(nextCoreSnap.items.length||nextCoreSnap.issues.length){
+      const tr=compareFocusTransitions(nextSnapshots.core,nextCoreSnap,{kind:'CORE',nowIso,stockMaster:state.master});
       if(!tr.isIdenticalRepeat||!nextTransitions.core){
        pushHistory(nextTransitions.core);
        nextTransitions.core=tr;
       }
       nextSnapshots.core=nextCoreSnap;
      }
+     const permSheets=monthlySheets||permanentSheets||[];
+     const permName=month?.name||p?.name||'PERMANENT';
+     const permSnap=extractPermanentEntriesFromSheets(permSheets,{fileName:permName,nowIso});
+     if(permSnap&&permSnap.hasDiscountRule&&(permSnap.items.length||permSnap.issues.length)){
+      nextPermanent=permSnap;
+     }
     }
     if(ncFocus){
      const nextNcSnap=extractFocusOfferEntriesFromSheets(nonCoreSheets||[],{fileName:ncFocus.name||'NON-CORE FOCUS',nowIso,sourceType:'NONCORE'});
-     if(nextNcSnap.items.length){
+     if(nextNcSnap.items.length||nextNcSnap.issues.length){
       const tr=compareFocusTransitions(nextSnapshots.noncore,nextNcSnap,{kind:'NONCORE',nowIso});
       if(!tr.isIdenticalRepeat||!nextTransitions.noncore){
        pushHistory(nextTransitions.noncore);
@@ -704,7 +712,7 @@ async function importReports(){
       nextSnapshots.noncore=nextNcSnap;
      }
     }
-    await writeFocusTransitionStore({snapshots:nextSnapshots,transitions:nextTransitions});
+    await writeFocusTransitionStore({snapshots:nextSnapshots,transitions:nextTransitions,permanent:nextPermanent});
    }catch(trErr){console.warn('FOCUS snapshot update skipped:',trErr);}
   }
   try{
@@ -721,6 +729,7 @@ async function importReports(){
   render();renderEanLibrary();refreshShareReportsUi().catch(()=>{});
   window.dispatchEvent(new CustomEvent('aurem-master-updated'));
   await window.auremOfferManagerRefresh?.();
+  await window.auremVkf9ManagerRefresh?.();
   const doneStamp=humanDate(Date.now());
   const fileNames=tasks.map(([,file])=>file?.name).filter(Boolean).join(', ');
   setImportProgress(100,fileNames?`Loaded ${fileNames} · Updated ${doneStamp}`:`Updated ${doneStamp}`,'good');

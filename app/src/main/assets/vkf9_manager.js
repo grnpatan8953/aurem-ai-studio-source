@@ -31,9 +31,20 @@ import {
   scheduleSharedReminder,
   cancelSharedReminder
 } from './reminders.js';
+import {
+  ITEM_MASTER_STORAGE_KEY,
+  parseItemMasterCsvRobust,
+  parseItemMasterSheets,
+  evaluateBelowCostChecker,
+  buildBelowCostWorkbookSheets
+} from './below_cost_checker.js';
+import { parseXlsxAll, buildXlsxBytes } from './xlsx.js';
+import { detectTextEncoding } from './core.js';
+import { uint8ArrayToBase64 } from './backup.js';
 
 const DB_NAME = 'AUREM_Offline_Data';
 const STORE_NAME = 'data';
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const SEARCH_ICON_SVG = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
 const SCAN_ICON_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/></svg>';
@@ -86,6 +97,38 @@ async function writeVkf9RecordsAtomic(records) {
   }
 }
 
+async function readItemMasterFromDb() {
+  const db = await openVkf9Db();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(ITEM_MASTER_STORAGE_KEY);
+      let snap = null;
+      req.onsuccess = () => { snap = req.result || null; };
+      tx.oncomplete = () => resolve(snap);
+      tx.onerror = () => reject(tx.error || Error('Failed to read ITEM_MASTER_EXPORT.'));
+      tx.onabort = () => reject(tx.error || Error('ITEM_MASTER_EXPORT read aborted.'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function writeItemMasterAtomic(snapshot) {
+  const db = await openVkf9Db();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(snapshot, ITEM_MASTER_STORAGE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || Error('Failed to save ITEM_MASTER_EXPORT.'));
+      tx.onabort = () => reject(tx.error || Error('ITEM_MASTER_EXPORT save aborted.'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export function mountVkf9Manager({
   getContext = () => ({}),
   getOperator = () => '',
@@ -94,12 +137,26 @@ export function mountVkf9Manager({
   const mount = document.getElementById('vkf9ManagerMount');
   if (!mount) return null;
 
+  let activeSection = 'records'; // 'records' | 'below_cost'
   let activeView = 'new'; // 'new' | 'history'
   let activeDetailId = null;
   let records = [];
   let loaded = false;
   let loadError = '';
   let writeChain = Promise.resolve();
+
+  // BELOW COST CHECKER state
+  let itemMasterSnap = null;
+  let itemMasterLoaded = false;
+  let bccStockFilter = 'all'; // 'all' | 'hide_zero' | 'positive_only'
+  let bccMainCodes = new Set(); // empty = Select All
+  let bccSearch = '';
+  let bccExpandedCode = '';
+  let bccReviewOpen = false;
+  let bccMainOpen = false;
+  let bccImportStatus = '';
+  let bccImportError = '';
+  let bccEval = null;
 
   // History filters (date filter collapsed behind Filter icon)
   let historySearch = '';
@@ -741,12 +798,292 @@ export function mountVkf9Manager({
       </section>`;
   }
 
+  function currentBccMaster() {
+    const ctx = (() => { try { return getContext() || {}; } catch { return {}; } })();
+    if (!ctx?.master) return null;
+    return { ...ctx.master, importedAt: ctx.importedAt || ctx.master.importedAt || '' };
+  }
+
+  function recomputeBcc() {
+    bccEval = evaluateBelowCostChecker(currentBccMaster(), itemMasterSnap, {
+      stockFilter: bccStockFilter,
+      mainCodes: bccMainCodes.size ? bccMainCodes : null,
+      search: bccSearch
+    });
+  }
+
+  async function ensureItemMasterLoaded(force = false) {
+    if (itemMasterLoaded && !force) return;
+    try {
+      itemMasterSnap = await readItemMasterFromDb();
+      itemMasterLoaded = true;
+    } catch {
+      itemMasterSnap = null;
+      itemMasterLoaded = true;
+    }
+    recomputeBcc();
+  }
+
+  async function handleImportItemMaster(file) {
+    if (!file) return;
+    bccImportError = '';
+    bccImportStatus = 'Reading ITEM_MASTER_EXPORT…';
+    render();
+    try {
+      const lower = String(file.name || '').toLowerCase();
+      const nowIso = new Date().toISOString();
+      let parsed;
+      if (lower.endsWith('.xlsx')) {
+        const sheets = await parseXlsxAll(file);
+        parsed = parseItemMasterSheets(sheets, { fileName: file.name, nowIso });
+      } else if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const text = new TextDecoder(detectTextEncoding(bytes)).decode(bytes);
+        parsed = parseItemMasterCsvRobust(text, { fileName: file.name, nowIso });
+      } else {
+        throw Error('Unsupported format. Use .csv, .xlsx, or .txt.');
+      }
+      // Save atomically; if parse or write fails, previous valid dataset remains untouched!
+      await writeItemMasterAtomic(parsed);
+      itemMasterSnap = parsed;
+      bccMainCodes.clear();
+      bccImportStatus = `Loaded ${parsed.validCount} item permission(s)${parsed.issues.length ? ` · ${parsed.issues.length} review` : ''}.`;
+      bccImportError = '';
+      recomputeBcc();
+      toast(`ITEM_MASTER_EXPORT loaded (${parsed.validCount} items).`);
+    } catch (err) {
+      bccImportStatus = '';
+      bccImportError = `Import failed (previous dataset kept): ${err?.message || 'Invalid file.'}`;
+      toast(`Import failed: ${err?.message || 'Invalid file.'}`);
+    }
+    render();
+  }
+
+  function handleExportBccExcel() {
+    recomputeBcc();
+    if (!bccEval || bccEval.status !== 'ready' || !bccEval.exceeded.length) {
+      return toast('No exceeded rows to export.');
+    }
+    try {
+      const sheets = buildBelowCostWorkbookSheets(bccEval);
+      const bytes = buildXlsxBytes(sheets);
+      const fileName = `AUREM_Below_Cost_Exceeded_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      if (window.AUREMNative?.saveFile) {
+        window.AUREMNative.saveFile(uint8ArrayToBase64(bytes), fileName, XLSX_MIME);
+        toast(`Saved ${fileName}`);
+      } else {
+        const blob = new Blob([bytes], { type: XLSX_MIME });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        toast(`Downloaded ${fileName}`);
+      }
+    } catch (err) {
+      toast(`Export failed: ${err?.message || 'Could not build Excel file.'}`);
+    }
+  }
+
+  function formatBccStamp(isoOrMs) {
+    if (!isoOrMs) return 'Not loaded';
+    const dt = new Date(isoOrMs);
+    if (Number.isNaN(dt.getTime())) return String(isoOrMs);
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const yyyy = dt.getFullYear();
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mi = String(dt.getMinutes()).padStart(2, '0');
+    return `${dd}-${mm}-${yyyy} ${hh}:${mi}`;
+  }
+
+  function buildBccListHtml() {
+    const ev = bccEval;
+    if (!ev || ev.status === 'stock_required') {
+      return `<div class="vkf9-empty">Import REG-STAT Stock Report in the <strong>Import</strong> tab first.</div>`;
+    }
+    if (ev.status === 'import_required') {
+      return `<div class="vkf9-empty">Import <strong>ITEM_MASTER_EXPORT</strong> (CSV/XLSX) above to check below-cost permissions. No items are flagged until a valid file is loaded.</div>`;
+    }
+    if (!ev.exceeded.length) {
+      return `<div class="vkf9-empty">No below-cost exceeded items match the current filters.</div>`;
+    }
+    const html = ev.exceeded.slice(0, 200).map(r => {
+      const expanded = bccExpandedCode === r.code;
+      return `
+        <div class="vkf9-bcc-card ${expanded ? 'is-expanded' : ''}">
+          <button type="button" class="vkf9-bcc-row-btn" data-bcc-expand="${escapeHtml(r.code)}" aria-expanded="${expanded}">
+            <div class="vkf9-row-top">
+              <span class="vkf9-row-title">${escapeHtml(r.name)}</span>
+              <span class="vkf9-bcc-pct">${escapeHtml(r.actualPctDisplay)}% &gt; ${escapeHtml(r.allowedPctText)}%</span>
+            </div>
+            <div class="vkf9-row-sub">
+              ${escapeHtml(r.code)} · ${escapeHtml(r.mainCode)} · Qty ${escapeHtml(r.qtyDisplay)} · Cost ₹${escapeHtml(r.cost)} · SP ₹${escapeHtml(r.sp)}
+            </div>
+            <div class="vkf9-bcc-src">${escapeHtml(r.permissionSource)}</div>
+          </button>
+          ${expanded ? `
+            <div class="vkf9-bcc-detail">
+              <div><span>Allowed Below Cost</span><strong>${escapeHtml(r.allowedPctText)}%</strong></div>
+              <div><span>Actual Below Cost</span><strong>${escapeHtml(r.actualPctDisplay)}%</strong></div>
+              <div><span>Min Permitted SP</span><strong>₹${escapeHtml(r.minPermittedSp)}</strong></div>
+              <div><span>Source</span><strong>${escapeHtml(r.permissionSource)}</strong></div>
+            </div>` : ''}
+        </div>`;
+    }).join('');
+    return ev.exceeded.length > 200
+      ? `${html}<div class="mini">Showing first 200 of ${ev.exceeded.length} rows. Search or export Excel for the full list.</div>`
+      : html;
+  }
+
+  function updateBccListDom() {
+    recomputeBcc();
+    const listEl = document.getElementById('vkf9BccList');
+    if (listEl) {
+      listEl.innerHTML = buildBccListHtml();
+      mount.querySelectorAll('[data-bcc-expand]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const c = btn.dataset.bccExpand;
+          bccExpandedCode = bccExpandedCode === c ? '' : c;
+          updateBccListDom();
+        });
+      });
+    }
+    const cnt = document.getElementById('vkf9BccExceededCount');
+    if (cnt) cnt.textContent = String(bccEval?.counts?.exceeded ?? 0);
+    const expBtn = document.getElementById('vkf9BccExportBtn');
+    if (expBtn) expBtn.disabled = !(bccEval?.exceeded?.length > 0);
+  }
+
+  function renderBelowCostHtml() {
+    recomputeBcc();
+    const ev = bccEval || { status: 'import_required', counts: { exceeded: 0, review: 0 }, availableMainCodes: [], review: [] };
+    const stockStamp = ev.stockTimestamp ? formatBccStamp(ev.stockTimestamp) : 'Not loaded';
+    const imStamp = ev.itemMasterTimestamp ? `${ev.itemMasterFile || 'Imported'} · ${formatBccStamp(ev.itemMasterTimestamp)}` : 'Not loaded';
+    const mainLabel = bccMainCodes.size ? `MAIN CODE (${bccMainCodes.size})` : 'MAIN CODE: All';
+
+    return `
+      <section class="card vkf9-compact-card" id="vkf9BelowCostSection">
+        <div class="section-title">
+          <h2>Below Cost Checker</h2>
+          <span class="tag vkf9-bcc-badge">Exceeded: <b id="vkf9BccExceededCount">${ev.counts?.exceeded ?? 0}</b></span>
+        </div>
+        <div class="mini">Stock Report: <strong>${escapeHtml(stockStamp)}</strong></div>
+        <div class="mini">Item Master: <strong>${escapeHtml(imStamp)}</strong></div>
+
+        <div class="vkf9-btn-row">
+          <label class="action primary vkf9-upload-btn">
+            ${itemMasterSnap?.loaded ? 'Replace ITEM MASTER' : 'Import ITEM MASTER'}
+            <input type="file" id="vkf9ItemMasterInput" accept=".csv,.xlsx,.tsv,.txt" hidden>
+          </label>
+          <button type="button" class="action ghost" id="vkf9BccExportBtn" ${(ev.exceeded?.length > 0) ? '' : 'disabled'}>Export Excel</button>
+        </div>
+        ${bccImportStatus ? `<div class="notice good">${escapeHtml(bccImportStatus)}</div>` : ''}
+        ${bccImportError ? `<div class="notice warn">${escapeHtml(bccImportError)}</div>` : ''}
+
+        ${ev.status === 'ready' ? `
+          <div class="vkf9-opt-toggles" role="group" aria-label="Stock filter">
+            <button type="button" class="vkf9-opt-chip ${bccStockFilter === 'all' ? 'active' : ''}" data-bcc-stock="all">All Stock</button>
+            <button type="button" class="vkf9-opt-chip ${bccStockFilter === 'hide_zero' ? 'active' : ''}" data-bcc-stock="hide_zero">Hide Zero Stock</button>
+            <button type="button" class="vkf9-opt-chip ${bccStockFilter === 'positive_only' ? 'active' : ''}" data-bcc-stock="positive_only">Positive Stock Only</button>
+          </div>
+
+          <div class="vkf9-top-search-row">
+            <input id="vkf9BccSearch" type="search" value="${escapeHtml(bccSearch)}" placeholder="Search product, CODE or MAIN CODE" autocomplete="off">
+            <button type="button" class="action ${bccMainCodes.size ? 'primary' : 'ghost'} compact-action" id="vkf9BccMainToggleBtn" aria-expanded="${bccMainOpen}">${escapeHtml(mainLabel)}</button>
+          </div>
+
+          ${bccMainOpen && ev.availableMainCodes.length ? `
+            <div class="vkf9-optional-box">
+              <div class="vkf9-bcc-main-grid">
+                <button type="button" class="vkf9-opt-chip ${!bccMainCodes.size ? 'active' : ''}" id="vkf9BccMainAllBtn">Select All</button>
+                ${ev.availableMainCodes.map(mc => `
+                  <button type="button" class="vkf9-opt-chip ${bccMainCodes.has(mc) ? 'active' : ''}" data-bcc-main="${escapeHtml(mc)}">${escapeHtml(mc)}</button>`).join('')}
+              </div>
+            </div>` : ''}
+
+          ${ev.review.length ? `
+            <div class="vkf9-bcc-review-box">
+              <button type="button" class="vkf9-bcc-review-toggle" id="vkf9BccReviewToggle" aria-expanded="${bccReviewOpen}">
+                <span>⚠ Review (${ev.review.length})</span>
+                <span>${bccReviewOpen ? '▴' : '▾'}</span>
+              </button>
+              ${bccReviewOpen ? `
+                <div class="vkf9-bcc-review-list">
+                  ${ev.review.slice(0, 80).map(w => `
+                    <div class="vkf9-bcc-review-item">
+                      <strong>${escapeHtml(w.name || w.code || 'Row')}</strong>
+                      <span>${w.code ? `${escapeHtml(w.code)} · ` : ''}${escapeHtml(w.reason || 'Review')}</span>
+                    </div>`).join('')}
+                </div>` : ''}
+            </div>` : ''}
+        ` : ''}
+
+        <div id="vkf9BccList" class="vkf9-history-list">${buildBccListHtml()}</div>
+      </section>`;
+  }
+
   function bindEvents() {
+    mount.querySelectorAll('[data-vkf9-section]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeSection = btn.dataset.vkf9Section;
+        render();
+      });
+    });
+
     mount.querySelectorAll('[data-vkf9-view]').forEach(btn => {
       btn.addEventListener('click', () => {
         activeView = btn.dataset.vkf9View;
         if (activeView !== 'history') activeDetailId = null;
         render();
+      });
+    });
+
+    // BELOW COST CHECKER events
+    document.getElementById('vkf9ItemMasterInput')?.addEventListener('change', e => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (f) handleImportItemMaster(f);
+    });
+    document.getElementById('vkf9BccExportBtn')?.addEventListener('click', handleExportBccExcel);
+    mount.querySelectorAll('[data-bcc-stock]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        bccStockFilter = btn.dataset.bccStock;
+        render();
+      });
+    });
+    document.getElementById('vkf9BccSearch')?.addEventListener('input', e => {
+      bccSearch = e.target.value;
+      updateBccListDom();
+    });
+    document.getElementById('vkf9BccMainToggleBtn')?.addEventListener('click', () => {
+      bccMainOpen = !bccMainOpen;
+      render();
+    });
+    document.getElementById('vkf9BccMainAllBtn')?.addEventListener('click', () => {
+      bccMainCodes.clear();
+      render();
+    });
+    mount.querySelectorAll('[data-bcc-main]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mc = btn.dataset.bccMain;
+        if (bccMainCodes.has(mc)) bccMainCodes.delete(mc);
+        else bccMainCodes.add(mc);
+        render();
+      });
+    });
+    document.getElementById('vkf9BccReviewToggle')?.addEventListener('click', () => {
+      bccReviewOpen = !bccReviewOpen;
+      render();
+    });
+    mount.querySelectorAll('[data-bcc-expand]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const c = btn.dataset.bccExpand;
+        bccExpandedCode = bccExpandedCode === c ? '' : c;
+        updateBccListDom();
       });
     });
 
@@ -822,9 +1159,20 @@ export function mountVkf9Manager({
   }
 
   function render() {
-    const bodyHtml = loadError
-      ? `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`
-      : (activeView === 'history' ? renderHistoryHtml() : renderNewFormHtml());
+    let bodyHtml = '';
+    if (loadError) {
+      bodyHtml = `<div class="card"><div class="notice warn">Offline storage unavailable: ${escapeHtml(loadError)}</div></div>`;
+    } else if (activeSection === 'below_cost') {
+      bodyHtml = renderBelowCostHtml();
+    } else {
+      bodyHtml = `
+        <nav class="vkf9-subtabs" aria-label="VKF9 record views">
+          <button type="button" id="vkf9TabNew" class="vkf9-subtab-btn ${activeView === 'new' ? 'active' : ''}" data-vkf9-view="new">New Record</button>
+          <button type="button" id="vkf9TabHistory" class="vkf9-subtab-btn ${activeView === 'history' ? 'active' : ''}" data-vkf9-view="history">History (${countActiveVkf9Records(records)})</button>
+        </nav>
+        ${activeView === 'history' ? renderHistoryHtml() : renderNewFormHtml()}
+      `;
+    }
 
     mount.innerHTML = `
       <div class="vkf9-shell" id="vkf9ManagerShell">
@@ -834,13 +1182,13 @@ export function mountVkf9Manager({
               <div class="eyebrow">AUREM / VKF9 AUDIT</div>
               <h1>VKF9 Manager</h1>
             </div>
-            <span class="vkf9-audit-pill">Append-Only</span>
+            <span class="vkf9-audit-pill">${activeSection === 'below_cost' ? 'Read-Only' : 'Append-Only'}</span>
           </div>
         </section>
 
-        <nav class="vkf9-subtabs" aria-label="VKF9 Manager sections">
-          <button type="button" id="vkf9TabNew" class="vkf9-subtab-btn ${activeView === 'new' ? 'active' : ''}" data-vkf9-view="new">New Record</button>
-          <button type="button" id="vkf9TabHistory" class="vkf9-subtab-btn ${activeView === 'history' ? 'active' : ''}" data-vkf9-view="history">History (${countActiveVkf9Records(records)})</button>
+        <nav class="vkf9-subtabs" role="tablist" aria-label="VKF9 Manager sections">
+          <button type="button" role="tab" id="vkf9SecRecords" class="vkf9-subtab-btn ${activeSection === 'records' ? 'active' : ''}" data-vkf9-section="records" aria-selected="${activeSection === 'records'}">VKF9 RECORDS</button>
+          <button type="button" role="tab" id="vkf9SecBelowCost" class="vkf9-subtab-btn ${activeSection === 'below_cost' ? 'active' : ''}" data-vkf9-section="below_cost" aria-selected="${activeSection === 'below_cost'}">BELOW COST CHECKER</button>
         </nav>
 
         ${bodyHtml}
@@ -851,18 +1199,30 @@ export function mountVkf9Manager({
 
   async function show() {
     await ensureLoaded(false);
+    await ensureItemMasterLoaded(false);
     render();
   }
 
   async function refresh() {
     await ensureLoaded(true);
+    await ensureItemMasterLoaded(true);
     render();
   }
+
+  window.addEventListener('aurem-master-updated', () => {
+    ensureItemMasterLoaded(true).then(() => {
+      if (!mount.classList.contains('hidden')) render();
+    }).catch(() => {});
+  });
 
   window.auremRenderVkf9Manager = show;
   window.auremVkf9ManagerRefresh = refresh;
   window.auremSetVkf9View = view => {
-    if (view === 'new' || view === 'history') {
+    if (view === 'below_cost') {
+      activeSection = 'below_cost';
+      show();
+    } else if (view === 'new' || view === 'history') {
+      activeSection = 'records';
       activeView = view;
       if (view !== 'history') activeDetailId = null;
       show();

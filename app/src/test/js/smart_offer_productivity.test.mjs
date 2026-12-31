@@ -136,7 +136,17 @@ test('buildOfferGroups keeps CORE FOCUS, NON-CORE FOCUS, draft, and named saved 
     items: [{ code: '000010003', offer: '₹20 OFF' }]
   };
 
-  const groups = buildOfferGroups(campaigns, ctx, { draftGroup });
+  const focusSnapshots = {
+    core: {
+      hasOfferSp: true,
+      items: [{ code: '000010001', sp: '90', spCents: 9000, offer: '' }]
+    },
+    noncore: {
+      hasOfferSp: true,
+      items: [{ code: '000010002', sp: '180', spCents: 18000, offer: '' }]
+    }
+  };
+  const groups = buildOfferGroups(campaigns, ctx, { draftGroup, focusSnapshots });
   assert.deepEqual(groups.map(g => g.name), [
     'CORE FOCUS',
     'NON-CORE FOCUS',
@@ -151,6 +161,13 @@ test('buildOfferGroups keeps CORE FOCUS, NON-CORE FOCUS, draft, and named saved 
   // MUST use Stock Report MRP ₹80, NEVER offer file MRP ₹999
   assert.equal(groups[3].notUpdated[0].stockMrp, '80');
   assert.ok(['26.66', '26.67'].includes(groups[3].notUpdated[0].offerSp));
+
+  // Bare code-only FOCUS list without focusSnapshots must NEVER mark Stock SP as Updated
+  const bareGroups = buildOfferGroups([], ctx, {});
+  assert.equal(bareGroups[0].updatedCount, 0);
+  assert.equal(bareGroups[0].reviewCount, 1);
+  assert.equal(bareGroups[1].updatedCount, 0);
+  assert.equal(bareGroups[1].reviewCount, 1);
 });
 
 // ---------------------------------------------------------------------------

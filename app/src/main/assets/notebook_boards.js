@@ -371,6 +371,99 @@ export function notebookBoardPdfDescriptors(data, size = '1/2', copies = 1) {
   return descriptors;
 }
 
+function normNbText(v) {
+  return String(v ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
+function normNbCode(v) {
+  const s = String(v ?? '').trim().replace(/^'+/, '').replace(/\s+/g, '');
+  if (!s) return '';
+  return /^\d{1,9}$/.test(s) ? normalizeBansal(s) : s.toUpperCase();
+}
+
+/**
+ * Smart Repeat Detection scoped STRICTLY to a single dated notebook (`targetIsoDate`).
+ * - Boards with a CODE match only boards on that date with the same CODE.
+ * - Manual boards (blank CODE) match only blank-CODE boards on that date sharing
+ *   exact normalized brand + name + pages + size (never treating all blank CODEs alike!).
+ */
+export function findNotebookRepeats(savedBoards = [], candidate = {}, targetIsoDate = '') {
+  const targetDate = String(targetIsoDate || '').trim();
+  if (!targetDate) return [];
+  const candCode = normNbCode(candidate?.code);
+  const candBrand = normNbText(candidate?.brand);
+  const candName = normNbText(candidate?.name);
+  const candPages = normNbText(candidate?.pages);
+  const candSize = normNbText(candidate?.size);
+
+  return (Array.isArray(savedBoards) ? savedBoards : []).filter(b => {
+    if (!b) return false;
+    if (notebookSavedIsoDate(b.savedAt) !== targetDate) return false;
+    const bCode = normNbCode(b.code);
+    if (candCode) {
+      return bCode === candCode;
+    }
+    if (bCode) return false;
+    return normNbText(b.brand) === candBrand
+      && normNbText(b.name) === candName
+      && normNbText(b.pages) === candPages
+      && normNbText(b.size) === candSize;
+  });
+}
+
+/**
+ * Reuses existing `notebookBoardSvg` & descriptor format to build print/PDF pages
+ * ONLY for the selected saved notebook boards (keyed by stable `id`, never array index).
+ * Groups same-size boards onto shared A4 sheets via Page Saver packing.
+ */
+export function buildSelectedNotebookDescriptors(savedBoards = [], selectedIds = new Set()) {
+  const idSet = selectedIds instanceof Set ? selectedIds : new Set(selectedIds || []);
+  const selected = (Array.isArray(savedBoards) ? savedBoards : []).filter(b => b && b.id && idSet.has(b.id));
+  if (!selected.length) {
+    return { descriptors: [], svgs: [], selectedCount: 0, totalCopies: 0, pageCount: 0 };
+  }
+  const bySize = new Map();
+  let totalCopies = 0;
+  for (const b of selected) {
+    const sz = ['1/1', '1/2', '1/4', '1/8'].includes(b.boardSize) ? b.boardSize : '1/2';
+    const copies = Math.max(1, Math.min(300, parseInt(b.copies, 10) || 1));
+    totalCopies += copies;
+    const svg = notebookBoardSvg(b);
+    if (!bySize.has(sz)) bySize.set(sz, []);
+    const bucket = bySize.get(sz);
+    for (let i = 0; i < copies; i++) bucket.push(svg);
+  }
+  const descriptors = [];
+  const svgs = [];
+  for (const [sz, boardSvgs] of bySize.entries()) {
+    let perPage = 2, cols = 1, rows = 2, isPortrait = true;
+    if (sz === '1/1') { perPage = 1; cols = 1; rows = 1; isPortrait = false; }
+    else if (sz === '1/4') { perPage = 4; cols = 2; rows = 2; isPortrait = false; }
+    else if (sz === '1/8') { perPage = 8; cols = 2; rows = 4; isPortrait = true; }
+    const wMm = isPortrait ? 210 : 297;
+    const hMm = isPortrait ? 297 : 210;
+    const cellW = wMm / cols;
+    const cellH = hMm / rows;
+    for (let offset = 0; offset < boardSvgs.length; offset += perPage) {
+      const slice = boardSvgs.slice(offset, offset + perPage);
+      const boards = [];
+      let pageSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${wMm}mm" height="${hMm}mm" viewBox="0 0 ${wMm} ${hMm}"><rect width="${wMm}" height="${hMm}" fill="white"/>`;
+      slice.forEach((bSvg, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const x = col * cellW;
+        const y = row * cellH;
+        boards.push({ x, y, w: cellW, h: cellH, svg: bSvg });
+        pageSvg += bSvg.replace(/^<svg[^>]*>/, `<svg x="${x}" y="${y}" width="${cellW}" height="${cellH}" viewBox="0 0 1000 705" preserveAspectRatio="none">`);
+      });
+      pageSvg += '</svg>';
+      descriptors.push({ prefix: 'notebook', pwmm: wMm, phmm: hMm, boards });
+      svgs.push(pageSvg);
+    }
+  }
+  return { descriptors, svgs, selectedCount: selected.length, totalCopies, pageCount: descriptors.length };
+}
+
 function isValidEan13(d) {
   if (!/^\d{13}$/.test(d)) return false;
   let sum = 0;
@@ -674,10 +767,23 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
             <button type="button" id="nbSavedClearDate" class="action ghost compact-btn">All Dates</button>
           </div>
         </div>
+        <div class="nb-sel-bar" id="nbSelBar">
+          <div class="nb-sel-btns">
+            <button type="button" id="nbSelAllBtn" class="action ghost compact-btn">Select All</button>
+            <button type="button" id="nbSelNoneBtn" class="action ghost compact-btn">Deselect All</button>
+          </div>
+          <span id="nbSelSummary" class="tag">0 selected · 0 copies</span>
+          <div class="nb-sel-actions">
+            <button type="button" id="nbPrintSelectedBtn" class="action primary compact-btn" disabled>Print Selected</button>
+            <button type="button" id="nbPdfSelectedBtn" class="action ghost compact-btn" disabled>Save PDF</button>
+            <button type="button" id="nbShareSelectedBtn" class="action ghost compact-btn" disabled>Share</button>
+          </div>
+        </div>
         <div id="nbSavedList" class="saved-notebooks-list">
           <p class="quiet">No saved notebook boards yet.</p>
         </div>
       </div>
+      <dialog id="nbRepeatDialog" class="nb-repeat-dialog" aria-labelledby="nbRepeatTitle"></dialog>
     </section>
   `;
 
@@ -733,6 +839,37 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
     }
   }
 
+  const selectedSavedIds = new Set();
+
+  function activeVisibleSavedItems() {
+    const query = B$('nbSavedSearch')?.value || '';
+    const isoDate = B$('nbSavedDate')?.value || '';
+    return filterSavedNotebookBoards(savedBoards, query, isoDate);
+  }
+
+  function updateSelectedSummaryUi() {
+    const visible = activeVisibleSavedItems();
+    const visIds = new Set(visible.map(v => v.item.id).filter(Boolean));
+    // Scope active selection strictly to currently visible dated notebook list
+    for (const id of Array.from(selectedSavedIds)) {
+      if (!visIds.has(id)) selectedSavedIds.delete(id);
+    }
+    let count = 0;
+    let copies = 0;
+    for (const { item: b } of visible) {
+      if (b.id && selectedSavedIds.has(b.id)) {
+        count++;
+        copies += Math.max(1, parseInt(b.copies, 10) || 1);
+      }
+    }
+    const sumEl = B$('nbSelSummary');
+    if (sumEl) sumEl.textContent = `${count} selected · ${copies} ${copies === 1 ? 'copy' : 'copies'}`;
+    ['nbPrintSelectedBtn', 'nbPdfSelectedBtn', 'nbShareSelectedBtn'].forEach(id => {
+      const btn = B$(id);
+      if (btn) btn.disabled = count === 0;
+    });
+  }
+
   function renderSavedList() {
     const container = B$('nbSavedList');
     const drawer = B$('nbSavedDrawer');
@@ -747,33 +884,38 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
 
     if (!savedBoards.length) {
       container.innerHTML = '<p class="quiet">No saved notebook boards yet.</p>';
+      updateSelectedSummaryUi();
       return;
     }
 
-    const query = B$('nbSavedSearch')?.value || '';
-    const isoDate = B$('nbSavedDate')?.value || '';
-    const filtered = filterSavedNotebookBoards(savedBoards, query, isoDate);
+    const filtered = activeVisibleSavedItems();
     if (!filtered.length) {
       container.innerHTML = '<p class="quiet">No saved notebook boards match your search or date filter.</p>';
+      updateSelectedSummaryUi();
       return;
     }
 
     container.innerHTML = filtered.map(({ item: b, origIdx }) => {
       const savedDateLabel = formatNotebookSavedDate(b.savedAt);
+      const checked = b.id && selectedSavedIds.has(b.id);
       return `
-        <div class="board-item">
-          <div>
+        <div class="board-item nb-saved-row">
+          <label class="nb-sel-check-wrap">
+            <input type="checkbox" class="nb-sel-check" data-nb-sel-id="${bEsc(b.id || '')}" ${checked ? 'checked' : ''} aria-label="Select ${bEsc(b.brand)} ${bEsc(b.name)}">
+          </label>
+          <div class="nb-saved-row-body">
             <strong>${bEsc(b.brand)} — ${bEsc(b.name)}</strong>
             <div class="subline">SP: ₹${bEsc(b.sp)} · MRP: ₹${bEsc(b.mrp)} · ${bEsc(b.sizePageLine)} · ${bEsc(b.boardSize || '1/2')} (${b.copies || 2} copies)</div>
             <div class="subline">Saved: ${bEsc(savedDateLabel)}</div>
-          </div>
-          <div class="board-actions">
-            <button type="button" data-open-nb="${origIdx}">Open &amp; Print</button>
-            <button type="button" data-del-nb="${origIdx}" class="danger-text">Delete</button>
+            <div class="board-actions">
+              <button type="button" data-open-nb="${origIdx}">Open &amp; Print</button>
+              <button type="button" data-del-nb="${origIdx}" class="danger-text">Delete</button>
+            </div>
           </div>
         </div>
       `;
     }).join('');
+    updateSelectedSummaryUi();
   }
 
   // Silent stock lookup triggered automatically from photo OCR barcode
@@ -1077,14 +1219,104 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
     renderSavedList();
   });
 
-  // Save Notebook Board to IndexedDB
+  function todayLocalIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function makeSavedTimestampForIso(isoDate) {
+    const cur = todayLocalIso();
+    if (!isoDate || isoDate === cur) return Date.now();
+    const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return Date.now();
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0).getTime();
+  }
+
+  function showSmartRepeatDialog(matches, candidate, targetIso) {
+    return new Promise(resolve => {
+      const dlg = B$('nbRepeatDialog');
+      if (!dlg) return resolve({ action: 'add_size' });
+      const chosenDefaultId = matches[0]?.id || '';
+      const variantsHtml = matches.map((m, i) => `
+        <label class="nb-rep-opt">
+          <input type="radio" name="nbRepVariant" value="${bEsc(m.id)}" ${i === 0 ? 'checked' : ''}>
+          <span><strong>${bEsc(m.boardSize || '1/2')}</strong> · ${m.copies || 1} cop${(m.copies || 1) === 1 ? 'y' : 'ies'} · SP ₹${bEsc(m.sp)} · ${bEsc(m.sizePageLine || '')}</span>
+        </label>`).join('');
+      dlg.innerHTML = `
+        <div class="nb-rep-box">
+          <h3 id="nbRepeatTitle">Already in ${bEsc(targetIso)} Notebook</h3>
+          <div class="subline"><strong>${bEsc(candidate.brand)} — ${bEsc(candidate.name)}</strong>${candidate.code ? ` · ${bEsc(candidate.code)}` : ' (Manual)'}</div>
+          <div class="nb-rep-list">${variantsHtml}</div>
+          <div class="nb-rep-actions">
+            <button type="button" class="action primary" data-rep-act="increase">1. Increase Existing Copies (+${candidate.copies})</button>
+            <button type="button" class="action ghost" data-rep-act="add_size">2. Add a Different Size (${bEsc(candidate.boardSize)})</button>
+            <button type="button" class="action ghost" data-rep-act="replace">3. Edit / Replace Existing Board</button>
+            <button type="button" class="action ghost" data-rep-act="skip">4. Skip</button>
+          </div>
+        </div>`;
+      const finish = res => {
+        dlg.close?.();
+        resolve(res);
+      };
+      dlg.querySelectorAll('[data-rep-act]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.repAct;
+          const picked = dlg.querySelector('input[name="nbRepVariant"]:checked')?.value || chosenDefaultId;
+          if (act === 'replace') {
+            if (!confirm('Replace the selected saved notebook board with these details?')) return;
+          }
+          finish({ action: act, targetId: picked });
+        });
+      });
+      dlg.oncancel = e => { e.preventDefault(); finish({ action: 'skip' }); };
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+    });
+  }
+
+  // Save Notebook Board to IndexedDB with Smart Repeat Detection per dated notebook
   B$('nbSaveBtn')?.addEventListener('click', async () => {
     syncFormData();
+    const targetIso = B$('nbSavedDate')?.value || todayLocalIso();
+    const matches = findNotebookRepeats(savedBoards, currentBoardData, targetIso);
     try {
+      if (matches.length) {
+        const choice = await showSmartRepeatDialog(matches, currentBoardData, targetIso);
+        if (choice.action === 'skip') {
+          nToast('Skipped duplicate notebook board.');
+          return;
+        }
+        if (choice.action === 'increase') {
+          const idx = savedBoards.findIndex(b => b.id === choice.targetId);
+          if (idx >= 0) {
+            const curCopies = Math.max(1, parseInt(savedBoards[idx].copies, 10) || 1);
+            const addCopies = Math.max(1, parseInt(currentBoardData.copies, 10) || 1);
+            savedBoards[idx] = { ...savedBoards[idx], copies: Math.min(300, curCopies + addCopies) };
+            await saveNotebooksList(savedBoards);
+            renderSavedList();
+            nToast(`Increased copies to ${savedBoards[idx].copies}.`);
+            return;
+          }
+        }
+        if (choice.action === 'replace') {
+          const idx = savedBoards.findIndex(b => b.id === choice.targetId);
+          if (idx >= 0) {
+            savedBoards[idx] = {
+              ...currentBoardData,
+              id: savedBoards[idx].id,
+              savedAt: savedBoards[idx].savedAt
+            };
+            await saveNotebooksList(savedBoards);
+            renderSavedList();
+            nToast('Replaced existing notebook board.');
+            return;
+          }
+        }
+      }
       const record = {
         ...currentBoardData,
-        id: 'nb-' + Date.now().toString(36),
-        savedAt: Date.now()
+        id: 'nb-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+        savedAt: makeSavedTimestampForIso(targetIso)
       };
       savedBoards.push(record);
       await saveNotebooksList(savedBoards);
@@ -1093,6 +1325,68 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
     } catch (e) {
       nToast('Save failed: ' + e.message);
     }
+  });
+
+  // Selection controls inside Saved Notebook Boards
+  B$('nbSelAllBtn')?.addEventListener('click', () => {
+    for (const { item: b } of activeVisibleSavedItems()) {
+      if (b.id) selectedSavedIds.add(b.id);
+    }
+    renderSavedList();
+  });
+
+  B$('nbSelNoneBtn')?.addEventListener('click', () => {
+    selectedSavedIds.clear();
+    renderSavedList();
+  });
+
+  async function runSelectedSavedExport(action, btnEl) {
+    if (btnEl?.disabled) return;
+    const bundle = buildSelectedNotebookDescriptors(savedBoards, selectedSavedIds);
+    if (!bundle.selectedCount) return nToast('Select at least one saved notebook board.');
+    if (btnEl) btnEl.disabled = true;
+    try {
+      if (typeof window !== 'undefined' && typeof window.auremEnsureOwnerAccess === 'function') {
+        const ok = await window.auremEnsureOwnerAccess();
+        if (!ok) return;
+      }
+      const title = `AUREM NOTEBOOKS (${bundle.selectedCount} boards, ${bundle.totalCopies} copies)`;
+      const filename = `AUREM_NOTEBOOKS_SELECTED_${Date.now()}.pdf`;
+      if (action === 'print' && !(window.AUREMNative?.buildAndExecuteVectorPdf || window.AUREMNative?.printPdf)) {
+        await printPdf(bundle.svgs, title, { button: btnEl });
+      } else {
+        await exportDescriptorPdf({
+          keyPrefix: 'notebook',
+          descriptors: bundle.descriptors,
+          action,
+          jobTitle: title,
+          fileName: filename,
+          ...(action === 'share' ? { targetPackage: 'whatsapp' } : {}),
+          onProgress: (done, total) => {
+            if (done === 1 || done === total || done % 5 === 0) nToast(`Preparing PDF · page ${done} of ${total}`);
+          }
+        });
+      }
+      nToast(action === 'print' ? 'Sent selected notebooks to printer.' : (action === 'share' ? 'Opening share options…' : 'Selected notebooks PDF saved.'));
+    } catch (err) {
+      nToast(`Selected ${action} failed: ${err.message}`);
+    } finally {
+      updateSelectedSummaryUi();
+    }
+  }
+
+  B$('nbPrintSelectedBtn')?.addEventListener('click', e => runSelectedSavedExport('print', e.currentTarget));
+  B$('nbPdfSelectedBtn')?.addEventListener('click', e => runSelectedSavedExport('save', e.currentTarget));
+  B$('nbShareSelectedBtn')?.addEventListener('click', e => runSelectedSavedExport('share', e.currentTarget));
+
+  B$('nbSavedList')?.addEventListener('change', e => {
+    const chk = e.target.closest('[data-nb-sel-id]');
+    if (!chk) return;
+    const id = chk.dataset.nbSelId;
+    if (!id) return;
+    if (chk.checked) selectedSavedIds.add(id);
+    else selectedSavedIds.delete(id);
+    updateSelectedSummaryUi();
   });
 
   // Click on saved notebook board
@@ -1143,6 +1437,8 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
     if (delBtn) {
       const idx = parseInt(delBtn.dataset.delNb, 10);
       if (!confirm('Delete this saved notebook board?')) return;
+      const removed = savedBoards[idx];
+      if (removed?.id) selectedSavedIds.delete(removed.id);
       savedBoards.splice(idx, 1);
       await saveNotebooksList(savedBoards);
       renderSavedList();
@@ -1250,9 +1546,9 @@ export function mountNotebookBoards({getContext, nToast, saveBlob, printPdf, ren
     }
   });
 
-  // Initial load
+  // Initial load (backfill stable IDs in memory if ultra-old saved entries lack one)
   loadSavedNotebooks().then(list => {
-    savedBoards = list;
+    savedBoards = (list || []).map((b, i) => b && b.id ? b : { ...b, id: `nb-legacy-${b?.savedAt || 0}-${i}` });
     renderSavedList();
   });
 

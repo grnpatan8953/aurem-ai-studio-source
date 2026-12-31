@@ -8,6 +8,7 @@
  * ============================================================================ */
 
 import { normalizeBansal, parseMoneyCents, money } from './core.js';
+import { parseOfferInstruction, calculateExpectedPriceRange } from './offer_manager_helpers.js';
 
 export const FOCUS_STORAGE_KEYS = {
   snapshots: 'auremFocusSnapshotsV1',
@@ -29,7 +30,10 @@ const PRIMARY_SP_HEADERS = [
 ];
 const FALLBACK_SP_HEADERS = ['NEW SP', 'NEW RETAIL'];
 const MRP_HEADERS = new Set(['MRP', 'M R P', 'MAX RETAIL PRICE', 'MAXIMUM RETAIL PRICE']);
-const OFFER_HEADERS = new Set(['OFFER', 'SCHEME', 'OFFER DETAIL', 'OFFER DETAILS', 'DISCOUNT', 'DISC']);
+const OFFER_HEADERS = new Set([
+  'OFFER', 'SCHEME', 'OFFER DETAIL', 'OFFER DETAILS', 'OFFER RULE',
+  'DISCOUNT', 'DISC', 'PROMO', 'PROMOTION', 'REMARKS', 'REMARK'
+]);
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -134,12 +138,13 @@ function detectFocusHeader(rows = [], maxScan = 30) {
     const nameIdx = norm.findIndex(h => NAME_HEADERS.has(h));
     const mrpIdx = norm.findIndex(h => MRP_HEADERS.has(h));
     const offerIdx = norm.findIndex(h => OFFER_HEADERS.has(h));
+    const offerColumnName = offerIdx >= 0 ? cleanText(row[offerIdx]) : '';
 
     let score = 10;
     if (spIdx >= 0) score += 20;
+    if (offerIdx >= 0) score += 16;
     if (nameIdx >= 0) score += 5;
     if (mrpIdx >= 0) score += 3;
-    if (offerIdx >= 0) score += 2;
     if (!best || score > best.score) {
       best = {
         score,
@@ -149,7 +154,8 @@ function detectFocusHeader(rows = [], maxScan = 30) {
         spIdx,
         spColumnName,
         mrpIdx,
-        offerIdx
+        offerIdx,
+        offerColumnName
       };
     }
   }
@@ -175,7 +181,10 @@ export function extractFocusOfferEntries(rows = [], {
       periodLabel: inferFocusPeriodLabel(fileName, nowIso),
       importedAt: nowIso,
       hasOfferSp: false,
+      hasOfferRule: false,
+      hasOfferData: false,
       spColumnName: '',
+      offerColumnName: '',
       items: [],
       issues: [],
       duplicateCount: 0,
@@ -215,13 +224,24 @@ export function extractFocusOfferEntries(rows = [], {
       continue;
     }
 
-    if (det.spIdx >= 0 && spCents === null) {
+    if (det.spIdx >= 0 && spCents === null && !offer) {
       issues.push({
         rowNumber: r + 1,
         code,
         name: name || code,
         sp: cleanText(rawSp),
         reason: cleanText(rawSp) ? `Invalid offer SP "${cleanText(rawSp)}".` : 'Missing offer SP.'
+      });
+      continue;
+    }
+
+    if (det.spIdx < 0 && det.offerIdx >= 0 && !offer) {
+      issues.push({
+        rowNumber: r + 1,
+        code,
+        name: name || code,
+        sp: '',
+        reason: 'Missing offer instruction.'
       });
       continue;
     }
@@ -239,20 +259,26 @@ export function extractFocusOfferEntries(rows = [], {
 
     if (byCode.has(code)) {
       const existing = byCode.get(code);
-      if (existing.spCents === entry.spCents) {
+      const sameSp = existing.spCents === entry.spCents;
+      const normOff = s => String(s || '').trim().toUpperCase().replace(/\s+/g, ' ');
+      const sameOffer = normOff(existing.offer) === normOff(entry.offer);
+      const matches = (existing.spCents !== null && entry.spCents !== null) ? sameSp : (sameSp && sameOffer);
+      if (matches) {
         duplicateCount++;
-        // Backfill missing name/mrp/offer only — SP is identical
+        // Backfill missing name/mrp/offer only
         if ((!existing.name || existing.name === code) && entry.name && entry.name !== code) existing.name = entry.name;
         if (!existing.mrp && entry.mrp) existing.mrp = entry.mrp;
         if (!existing.offer && entry.offer) existing.offer = entry.offer;
       } else {
         conflictingCodes.add(code);
+        const leftDesc = existing.sp ? `₹${existing.sp}` : (existing.offer || '—');
+        const rightDesc = entry.sp ? `₹${entry.sp}` : (entry.offer || '—');
         issues.push({
           rowNumber: r + 1,
           code,
           name: entry.name || existing.name || code,
           sp: entry.sp,
-          reason: `Conflicting duplicate SP for ${code} (₹${existing.sp} vs ₹${entry.sp}).`
+          reason: `Conflicting duplicate offer for ${code} (${leftDesc} vs ${rightDesc}).`
         });
       }
       continue;
@@ -266,14 +292,19 @@ export function extractFocusOfferEntries(rows = [], {
   }
 
   const items = Array.from(byCode.values());
+  const hasOfferSp = det.spIdx >= 0;
+  const hasOfferRule = det.offerIdx >= 0;
   return {
     sourceType,
     fileName: String(fileName || ''),
     sheetName: String(sheetName || ''),
     periodLabel: inferFocusPeriodLabel(fileName, nowIso),
     importedAt: nowIso,
-    hasOfferSp: det.spIdx >= 0,
+    hasOfferSp,
+    hasOfferRule,
+    hasOfferData: hasOfferSp || hasOfferRule,
     spColumnName: det.spColumnName || '',
+    offerColumnName: det.offerColumnName || '',
     items,
     issues,
     duplicateCount,
@@ -285,18 +316,21 @@ export function extractFocusOfferEntriesFromSheets(sheets = [], opts = {}) {
   if (!Array.isArray(sheets) || !sheets.length) {
     return extractFocusOfferEntries([], opts);
   }
-  // Prefer a sheet whose name matches FOCUS (for combined workbooks), otherwise highest item count with offer SP
+  // Prefer a sheet whose name matches FOCUS (excluding PERMANENT sheets unless nothing else exists)
   const evaluated = sheets.map(s => ({
     sheet: s,
     snap: extractFocusOfferEntries(s.rows || [], { ...opts, sheetName: s.name || '' })
   }));
-  const focusNamed = evaluated.filter(x => /FOCUS/i.test(x.sheet.name || '') && x.snap.items.length > 0);
+  const scoreSnap = x => (Number(x.snap.hasOfferSp) * 2) + Number(x.snap.hasOfferRule);
+  const focusNamed = evaluated.filter(x => /FOCUS/i.test(x.sheet.name || '') && !/PERMANENT/i.test(x.sheet.name || '') && x.snap.items.length > 0);
   if (focusNamed.length) {
-    focusNamed.sort((a, b) => Number(b.snap.hasOfferSp) - Number(a.snap.hasOfferSp) || b.snap.items.length - a.snap.items.length);
+    focusNamed.sort((a, b) => scoreSnap(b) - scoreSnap(a) || b.snap.items.length - a.snap.items.length);
     return focusNamed[0].snap;
   }
-  evaluated.sort((a, b) => Number(b.snap.hasOfferSp) - Number(a.snap.hasOfferSp) || b.snap.items.length - a.snap.items.length);
-  return evaluated[0].snap;
+  const nonPerm = evaluated.filter(x => !/PERMANENT/i.test(x.sheet.name || '') && x.snap.items.length > 0);
+  const pool = nonPerm.length ? nonPerm : evaluated;
+  pool.sort((a, b) => scoreSnap(b) - scoreSnap(a) || b.snap.items.length - a.snap.items.length);
+  return pool[0].snap;
 }
 
 /**
@@ -305,7 +339,8 @@ export function extractFocusOfferEntriesFromSheets(sheets = [], opts = {}) {
  */
 export function compareFocusTransitions(prevSnapshot, nextSnapshot, {
   kind = 'NONCORE',
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  stockMaster = null
 } = {}) {
   const nextItems = Array.isArray(nextSnapshot?.items) ? nextSnapshot.items : [];
   const nextIssues = Array.isArray(nextSnapshot?.issues) ? nextSnapshot.issues : [];
@@ -350,24 +385,47 @@ export function compareFocusTransitions(prevSnapshot, nextSnapshot, {
   const prevConflictCodes = new Set(prevIssues.map(x => cleanFocusCode(x.code)).filter(Boolean));
   const nextConflictCodes = new Set(nextIssues.map(x => cleanFocusCode(x.code)).filter(Boolean));
 
-  const prevMap = new Map();
-  for (const it of prevSnapshot.items) {
+  // Resolve expected offer SP from direct SP or (for CORE OFFER-only rows) using the SAME
+  // authoritative Stock Report MRP snapshot for BOTH files. Never uses Stock SP!
+  const stockProducts = stockMaster?.products || null;
+  const resolveEntrySp = (it) => {
     const code = cleanFocusCode(it?.code);
-    if (!code) continue;
-    const spCents = it.spCents !== null && it.spCents !== undefined
+    if (!code) return null;
+    let spCents = it.spCents !== null && it.spCents !== undefined
       ? Number(it.spCents)
       : parseExactSpCents(it.sp);
-    prevMap.set(code, { ...it, code, spCents, sp: spCents !== null && Number.isFinite(spCents) ? money(spCents) : '' });
+    if (spCents === null && it.offer) {
+      const parsed = parseOfferInstruction(it.offer);
+      if (parsed.ok) {
+        if (parsed.kind === 'direct_sp') {
+          spCents = parsed.spCents;
+        } else {
+          const stkMrpCents = stockProducts?.[code] ? parseMoneyCents(stockProducts[code].mrp) : null;
+          if (stkMrpCents !== null && stkMrpCents > 0) {
+            const exp = calculateExpectedPriceRange(parsed, stkMrpCents);
+            if (exp.ok) spCents = exp.displayCents;
+          }
+        }
+      }
+    }
+    return {
+      ...it,
+      code,
+      spCents: spCents !== null && Number.isFinite(spCents) ? spCents : null,
+      sp: spCents !== null && Number.isFinite(spCents) ? money(spCents) : ''
+    };
+  };
+
+  const prevMap = new Map();
+  for (const it of prevSnapshot.items) {
+    const resolved = resolveEntrySp(it);
+    if (resolved) prevMap.set(resolved.code, resolved);
   }
 
   const nextMap = new Map();
   for (const it of nextItems) {
-    const code = cleanFocusCode(it?.code);
-    if (!code) continue;
-    const spCents = it.spCents !== null && it.spCents !== undefined
-      ? Number(it.spCents)
-      : parseExactSpCents(it.sp);
-    nextMap.set(code, { ...it, code, spCents, sp: spCents !== null && Number.isFinite(spCents) ? money(spCents) : '' });
+    const resolved = resolveEntrySp(it);
+    if (resolved) nextMap.set(resolved.code, resolved);
   }
 
   const keep = [];
@@ -383,6 +441,16 @@ export function compareFocusTransitions(prevSnapshot, nextSnapshot, {
       continue;
     }
     if (!prevMap.has(code)) {
+      if (nxt.spCents === null) {
+        review.push({
+          code,
+          name: nxt.name || code,
+          prevSp: '',
+          newSp: '',
+          reason: nxt.offer ? `Unresolvable offer "${nxt.offer}" (Stock MRP or rule missing).` : 'Missing offer SP for incoming FOCUS item.'
+        });
+        continue;
+      }
       newItems.push({
         code,
         name: nxt.name || code,
