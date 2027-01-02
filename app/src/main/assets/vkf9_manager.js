@@ -1229,5 +1229,18 @@ export function mountVkf9Manager({
     }
   };
 
+  window.auremGetVkf9Summary = async () => {
+    await ensureLoaded(false);
+    await ensureItemMasterLoaded(false);
+    return {
+      recordsCount: Array.isArray(records) ? records.length : 0,
+      belowCost: bccEval ? {
+        status: bccEval.status || 'ready',
+        exceeded: Array.isArray(bccEval.exceeded) ? bccEval.exceeded.length : 0,
+        review: Array.isArray(bccEval.review) ? bccEval.review.length : 0
+      } : { status: 'not_loaded', exceeded: 0, review: 0 }
+    };
+  };
+
   return { show, refresh };
 }

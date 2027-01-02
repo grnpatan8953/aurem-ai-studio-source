@@ -1,0 +1,361 @@
+/* AUREM AI — Compact Dark/Gold Operational Assistant Overlay */
+
+.aurem-ai-fab {
+  position: fixed;
+  right: 14px;
+  bottom: 18px;
+  z-index: 940;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--accent-border);
+  background: linear-gradient(135deg, var(--card-raised), var(--header));
+  color: var(--accent);
+  font-weight: 850;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 24px rgba(2, 6, 16, 0.56);
+}
+
+.aurem-ai-fab:active {
+  transform: scale(0.96);
+}
+
+.aurem-ai-fab svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.aurem-ai-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 980;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(4, 8, 16, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.aurem-ai-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 600px;
+  max-height: 86vh;
+  margin: 0 auto;
+  background: var(--page);
+  border-top: 1.5px solid var(--accent-border);
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.aurem-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--header);
+  border-bottom: 1px solid var(--line);
+}
+
+.aurem-ai-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.aurem-ai-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  flex-shrink: 0;
+}
+
+.aurem-ai-brand strong {
+  font-size: 14.5px;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  color: var(--txt);
+}
+
+.aurem-ai-mode-badge {
+  font-size: 10px;
+  font-weight: 750;
+  color: var(--accent);
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  white-space: nowrap;
+}
+
+.aurem-ai-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.aurem-ai-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+}
+
+.aurem-ai-icon-btn:active,
+.aurem-ai-icon-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.aurem-ai-icon-btn.is-listening {
+  background: var(--bad-soft);
+  border-color: var(--bad-border);
+  color: var(--bad);
+}
+
+.aurem-ai-settings-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.aurem-ai-settings-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.aurem-ai-settings-bar select {
+  min-height: 36px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--txt);
+  font-size: 12px;
+}
+
+.aurem-ai-quick-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  scrollbar-width: none;
+}
+
+.aurem-ai-quick-row::-webkit-scrollbar {
+  display: none;
+}
+
+.aurem-ai-chip {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--txt);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aurem-ai-chip:active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.aurem-ai-thread {
+  flex: 1 1 auto;
+  min-height: 160px;
+  max-height: 48vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.aurem-ai-msg {
+  max-width: 90%;
+  padding: 9px 11px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.aurem-ai-msg.user {
+  align-self: flex-end;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--txt);
+}
+
+.aurem-ai-msg.assistant {
+  align-self: flex-start;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--txt);
+}
+
+.aurem-ai-msg.error {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+}
+
+.aurem-ai-msg-meta {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.aurem-ai-card {
+  margin-top: 8px;
+  padding: 9px 10px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.aurem-ai-card-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+.aurem-ai-card-body {
+  font-size: 12px;
+  color: var(--txt);
+  line-height: 1.38;
+}
+
+.aurem-ai-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.aurem-ai-card-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 750;
+}
+
+.aurem-ai-attach-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.aurem-ai-voice-banner {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-top: 1px solid var(--accent-border);
+}
+
+.aurem-ai-composer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--header);
+  border-top: 1px solid var(--line);
+}
+
+.aurem-ai-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--txt);
+  font-size: 13.5px;
+}
+
+.aurem-ai-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.aurem-ai-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accentfg);
+  font-size: 12.5px;
+  font-weight: 850;
+  flex-shrink: 0;
+}
+
+.aurem-ai-consent-box {
+  margin: 10px 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: var(--card);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.aurem-ai-consent-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}

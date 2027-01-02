@@ -72,6 +72,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rsoftLiveSessionManager: RSoftLiveSessionManager
     private lateinit var appUpdaterManager: AppUpdaterManager
     private lateinit var scanSoundPlayer: ScanSoundPlayer
+    private lateinit var auremAiGateway: AuremAiGateway
+    private lateinit var auremAiVoiceManager: AuremAiVoiceManager
+    @Volatile private var pendingVoiceLang: String = ""
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private var pendingNotebookCapturePath: String? = null
@@ -203,6 +206,72 @@ class MainActivity : AppCompatActivity() {
                     null
                 )
             }
+        }
+    }
+
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val lang = pendingVoiceLang
+        pendingVoiceLang = ""
+        if (granted && ::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.startListening(lang)
+        } else {
+            runOnUiThread {
+                if (::webView.isInitialized && isWebPageFinished) {
+                    val err = JSONObject()
+                        .put("message", "Microphone permission denied. You can still type commands to AUREM AI.")
+                        .put("code", -2)
+                        .toString()
+                    webView.evaluateJavascript(
+                        "window.onAuremAiVoiceEvent && window.onAuremAiVoiceEvent('voice_error', $err)",
+                        null
+                    )
+                }
+            }
+        }
+    }
+
+    fun getAuremAiGateway(): AuremAiGateway? =
+        if (::auremAiGateway.isInitialized) auremAiGateway else null
+
+    fun startAuremAiVoiceWithPermission(languageTag: String = "") {
+        runOnUiThread {
+            if (!::auremAiVoiceManager.isInitialized) return@runOnUiThread
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                auremAiVoiceManager.startListening(languageTag)
+            } else {
+                pendingVoiceLang = languageTag
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    fun stopAuremAiVoice() {
+        if (::auremAiVoiceManager.isInitialized) auremAiVoiceManager.stopListening()
+    }
+
+    fun speakAuremAi(text: String) {
+        if (::auremAiVoiceManager.isInitialized) auremAiVoiceManager.speak(text)
+    }
+
+    fun stopAuremAiSpeech() {
+        if (::auremAiVoiceManager.isInitialized) auremAiVoiceManager.stopSpeaking()
+    }
+
+    fun setAuremAiVoiceConfig(muted: Boolean, languageTag: String, speechRate: Float): String {
+        return if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.setConfig(muted, languageTag, speechRate)
+        } else {
+            JSONObject().put("muted", muted).put("language", languageTag).put("speechRate", speechRate.toDouble()).toString()
+        }
+    }
+
+    fun getAuremAiVoiceStateJson(): String {
+        return if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.getStateJson()
+        } else {
+            JSONObject().put("listening", false).put("speaking", false).put("muted", false).toString()
         }
     }
 
@@ -1161,6 +1230,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
         scanSoundPlayer = ScanSoundPlayer(applicationContext)
+        auremAiGateway = AuremAiGateway(
+            authEnvelopeProvider = { ownerAccessManager.buildSignedAuthEnvelope() }
+        )
+        auremAiVoiceManager = AuremAiVoiceManager(applicationContext) { event, payloadJson ->
+            runOnUiThread {
+                if (::webView.isInitialized && isWebPageFinished) {
+                    webView.evaluateJavascript(
+                        "window.onAuremAiVoiceEvent && window.onAuremAiVoiceEvent(${JSONObject.quote(event)}, $payloadJson)",
+                        null
+                    )
+                }
+            }
+        }
         AuremFirebaseMessagingService.attachActivity(this) { getGoogleIdToken() }
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -1373,11 +1455,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         ownerCheckHandler.removeCallbacks(ownerPeriodicCheck)
+        if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.onPause()
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
         ownerCheckHandler.removeCallbacksAndMessages(null)
+        if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.shutdown()
+        }
         if (::rsoftLiveSessionManager.isInitialized) {
             rsoftLiveSessionManager.shutdown()
         }

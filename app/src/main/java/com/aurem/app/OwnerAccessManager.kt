@@ -165,6 +165,50 @@ class OwnerAccessManager(
         clearClientSessionIfMatches(expectedToken = "", expectedGen = -1L, force = true)
     }
 
+    /**
+     * Builds a freshly signed Owner Control auth envelope strictly for native Kotlin
+     * HTTPS callers (e.g. AuremAiGateway). NEVER return this JSON or clientSessionToken
+     * to WebView JavaScript.
+     */
+    fun buildSignedAuthEnvelope(): Pair<JSONObject?, String> {
+        val decision = cachedDecision
+        if (enforcementEnabled && decision.blocked) {
+            return null to decision.reason.ifBlank { "Device authorization is currently blocked." }
+        }
+        val (clientSessionToken, _) = readClientSessionSnapshot()
+        if (clientSessionToken.isEmpty()) {
+            return null to "No active Owner Control session. Sign in and verify access first."
+        }
+        return try {
+            val deviceId = getDeviceId()
+            val installId = getOrCreateInstallId()
+            val timestampSec = System.currentTimeMillis() / 1000L
+            val nonce = UUID.randomUUID().toString().replace("-", "")
+            val challenge = "${deviceId}:${installId}:${timestampSec}:${nonce}"
+            val (spkiB64, signatureB64) = challengeSigner?.invoke(challenge) ?: signChallenge(challenge)
+            val appVersion = try {
+                val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                pInfo.versionName ?: "1.0"
+            } catch (_: Exception) {
+                "1.0"
+            }
+            val env = JSONObject().apply {
+                put("clientSessionToken", clientSessionToken)
+                put("deviceId", deviceId)
+                put("installId", installId)
+                put("publicKeySpki", spkiB64)
+                put("signature", signatureB64)
+                put("timestampSec", timestampSec)
+                put("nonce", nonce)
+                put("deviceLabel", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                put("appVersion", appVersion)
+            }
+            env to ""
+        } catch (e: Exception) {
+            null to (e.localizedMessage ?: "Device signing failed.")
+        }
+    }
+
     fun cachePendingFcmToken(fcmToken: String) {
         val clean = fcmToken.trim()
         if (clean.isEmpty()) return

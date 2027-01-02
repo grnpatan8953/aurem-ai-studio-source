@@ -33,6 +33,7 @@ import {mountOfferManager} from './offer_manager.js';
 import {mountVkf9Manager} from './vkf9_manager.js';
 import {FOCUS_STORAGE_KEYS,extractFocusOfferEntriesFromSheets,compareFocusTransitions} from './focus_transition.js';
 import {PERMANENT_STORAGE_KEY,extractPermanentEntriesFromSheets} from './permanent_offers.js';
+import {mountAuremAi} from './aurem_ai.js';
 
 const $=id=>document.getElementById(id);
 
@@ -2442,6 +2443,145 @@ window.auremAddBulkCoreBoards=async(entries,{mode='merge'}={})=>{
 };
 
 mountNonCore({getContext:()=>state,coreSelectTab:selectTab,coreToast:toast});mountInventory({getContext:()=>state});mountOfferManager({getContext:()=>state,toast});mountVkf9Manager({getContext:()=>state,getOperator:()=>currentAuth?.signedIn?(currentAuth.displayName||currentAuth.email||''):'',toast});window.auremOpenReminderTarget=(mod,refId)=>{if(mod==='vkf9'){setAppMode('vkf9');window.auremSetVkf9View?.('history');}else{setAppMode('offers');window.auremSetOfferSubTab?.('summary');}};mountMigration();refreshShareReportsUi().catch(()=>{});mountBulkExcel({getContext:()=>state,toast,setAppMode,selectTab,addBulkCoreBoards:window.auremAddBulkCoreBoards,addBulkNonCoreBoards:window.auremAddBulkNonCoreBoards});window.addEventListener('aurem-verified-updated',renderProductMemoryStatus);window.addEventListener('aurem-data-cleared',e=>{const groups=e.detail.selected||[];if(groups.includes('core')){state.selected={};state.issues={};state.overrides={};state.totalScans=0;state.duplicates=0;editorCode=null;quickEditCode=null;}if(groups.includes('history'))state.printHistory=[];window.auremOfferManagerRefresh?.();render();});
+const navigateAiSection=sec=>{
+ switch(sec){
+  case 'core':case 'core_scan':setAppMode('core');selectTab('scan');break;
+  case 'core_boards':setAppMode('core');selectTab('boards');break;
+  case 'noncore':case 'noncore_scan':setAppMode('noncore');window.auremSetNonCoreSubTab?.('scan');break;
+  case 'noncore_boards':setAppMode('noncore');window.auremSetNonCoreSubTab?.('boards');break;
+  case 'notebook':setAppMode('noncore');window.auremSetNonCoreSubTab?.('custom');setTimeout(()=>document.getElementById('notebookMount')?.scrollIntoView({behavior:'smooth',block:'start'}),120);break;
+  case 'loose':setAppMode('noncore');window.auremSetNonCoreSubTab?.('custom');setTimeout(()=>document.getElementById('looseGroceryMount')?.scrollIntoView({behavior:'smooth',block:'start'}),120);break;
+  case 'import':setAppMode('import');break;
+  case 'stock':setAppMode('stock');break;
+  case 'audit':setAppMode('audit');break;
+  case 'offers':case 'focus':setAppMode('offers');window.auremSetOfferSubTab?.('focus');break;
+  case 'permanent':setAppMode('offers');window.auremSetOfferSubTab?.('permanent');break;
+  case 'transition':setAppMode('offers');window.auremSetOfferSubTab?.('transition');break;
+  case 'vkf9':setAppMode('vkf9');window.auremSetVkf9View?.('history');break;
+  case 'below_cost':setAppMode('vkf9');window.auremSetVkf9View?.('below_cost');break;
+  case 'history':setAppMode('history');break;
+  default:return false;
+ }
+ return true;
+};
+const searchStockForAi=rawQuery=>{
+ const products=state.master?.products||{};
+ const all=Object.entries(products);
+ if(!all.length)return{ok:false,message:'Import REG-STAT Stock Report first.'};
+ const q=String(rawQuery||'').trim();
+ const qUpper=q.toUpperCase();
+ const qDigits=q.replace(/\s+/g,'');
+ const isDigits=/^\d+$/.test(qDigits);
+ const normQ=isDigits?normalizeBansal(qDigits):'';
+ const tokens=qUpper.split(/\s+/).filter(Boolean);
+ const hits=[];
+ for(const [code,p] of all){
+  const name=String(p?.name||'').toUpperCase();
+  if(isDigits&&(code===qDigits||code===normQ)){hits.unshift({code,p,exact:true});continue;}
+  if(isDigits&&(code.includes(qDigits)||(normQ&&code.includes(normQ)))){hits.push({code,p,exact:false});continue;}
+  if(tokens.length&&tokens.every(t=>name.includes(t)||code.includes(t))){hits.push({code,p,exact:false});}
+ }
+ if(!hits.length)return{ok:false,message:`No product found for "${q}" in current Stock Report.`};
+ if(hits.length===1){
+  const {code,p}=hits[0];
+  return{ok:true,message:`Found ${p.name} (CODE ${code}): MRP ₹${p.mrp||'—'}, SP ₹${p.retail||'—'}.`,contextPatch:{lastQuery:q,lastProductCodes:[code],lastCandidates:[]},card:{title:p.name,body:`CODE ${code} · MRP ₹${p.mrp||'—'} · SP ₹${p.retail||'—'}`,actions:[{label:'Prepare Board',type:'prepare_core',code},{label:'Open in Stock',type:'open_section',section:'stock'}]}};
+ }
+ const exact=hits.find(h=>h.exact);
+ if(exact){
+  const {code,p}=exact;
+  return{ok:true,message:`Found exact CODE ${code}: ${p.name}, MRP ₹${p.mrp||'—'}, SP ₹${p.retail||'—'}.`,contextPatch:{lastQuery:q,lastProductCodes:[code],lastCandidates:[]},card:{title:p.name,body:`CODE ${code} · MRP ₹${p.mrp||'—'} · SP ₹${p.retail||'—'}`,actions:[{label:'Prepare Board',type:'prepare_core',code},{label:'Open in Stock',type:'open_section',section:'stock'}]}};
+ }
+ const top=hits.slice(0,5);
+ return{ok:true,message:`Found ${hits.length} matches for "${q}". Specify a pack size (like 500g) or tap an option below.`,pendingClarification:{kind:'stock_disambiguation',query:q},contextPatch:{lastQuery:q,lastProductCodes:[],lastCandidates:top.map(h=>h.code)},card:{title:`${hits.length} matching products`,body:top.map(h=>`• ${h.p.name} (${h.code}) · SP ₹${h.p.retail||'—'}`).join('\n'),actions:top.slice(0,3).map(h=>({label:h.p.name.slice(0,22),type:'prepare_core',code:h.code}))}};
+};
+mountAuremAi({
+ toast,
+ handlers:{
+  search_stock:async args=>searchStockForAi(args.query),
+  check_focus:async()=>{
+   const sum=await window.auremGetOfferSummary?.();
+   if(!sum)return{ok:false,message:'Offer Manager is still loading.'};
+   const f=sum.focus;
+   return{ok:true,message:`FOCUS: ${f.needUpdate} not updated, ${f.matched} updated, ${f.needsReview} review.`,contextPatch:{lastSection:'focus'},card:{title:'FOCUS Summary',body:`Updated: ${f.matched} · Not Updated: ${f.needUpdate} · Review: ${f.needsReview} · Not Found: ${f.notFound}`,actions:[{label:'View Results',type:'open_section',section:'focus'},{label:'Open Transition',type:'open_section',section:'transition'}]}};
+  },
+  check_permanent:async()=>{
+   const sum=await window.auremGetOfferSummary?.();
+   const pm=sum?.permanent;
+   if(!pm||pm.status==='empty')return{ok:false,message:'No PERMANENT offers sheet imported yet.'};
+   return{ok:true,message:`PERMANENT: ${pm.notUpdated} below minimum discount, ${pm.updated} updated, ${pm.belowCost} below cost.`,contextPatch:{lastSection:'permanent'},card:{title:'PERMANENT Offers',body:`Updated: ${pm.updated} · Below Min Disc: ${pm.notUpdated} · Below Cost: ${pm.belowCost}`,actions:[{label:'View Results',type:'open_section',section:'permanent'}]}};
+  },
+  check_below_cost:async()=>{
+   const sum=await window.auremGetVkf9Summary?.();
+   const bc=sum?.belowCost;
+   if(!bc||bc.status==='not_loaded')return{ok:false,message:'Open VKF9 → Below Cost Checker and import ITEM_MASTER_EXPORT first.',card:{title:'Below Cost Checker',body:'Import ITEM_MASTER_EXPORT to evaluate below-cost permissions.',actions:[{label:'Open Section',type:'open_section',section:'below_cost'}]}};
+   return{ok:true,message:`Below Cost Checker: ${bc.exceeded} exceeded item(s), ${bc.review} needing review.`,contextPatch:{lastSection:'below_cost'},card:{title:'Below Cost Checker',body:`Exceeded: ${bc.exceeded} · Review: ${bc.review}`,actions:[{label:'View Results',type:'open_section',section:'below_cost'},{label:'Export Excel',type:'click_id',id:'vkf9BccExportBtn'}]}};
+  },
+  compare_transition:async()=>{
+   const sum=await window.auremGetOfferSummary?.();
+   const tr=sum?.transition;
+   if(!tr)return{ok:false,message:'No active FOCUS transition comparison yet. Open Transition to compare two files.',card:{title:'FOCUS Transition',body:'Select two FOCUS files to compare CODE + Offer SP.',actions:[{label:'Open Section',type:'open_section',section:'transition'}]}};
+   return{ok:true,message:`Transition (${tr.kind}): ${tr.prepare} to prepare, ${tr.priceChanged} price changed, ${tr.remove} to remove.`,contextPatch:{lastSection:'transition',lastProductCodes:tr.prepareCodes||[]},card:{title:`Transition · ${tr.kind}`,body:`Prepare: ${tr.prepare} · Changed: ${tr.priceChanged} · Remove: ${tr.remove} · Keep: ${tr.keep}`,actions:[{label:'View Results',type:'open_section',section:'transition'},{label:'Prepare Boards',type:'prepare_codes',codes:tr.prepareCodes||[]}]}};
+  },
+  prepare_boards:async(args,ctx)=>{
+   if(args.selectAll){
+    setAppMode('core');selectTab('boards');
+    const tog=$('coreBoardsSelectToggle');if(tog&&/Select All/i.test(tog.textContent||''))tog.click();
+    return{ok:true,message:'Opened CORE Boards and selected all queued boards.',contextPatch:{hasSelection:true,selectedCount:Object.keys(state.selected||{}).length}};
+   }
+   let codes=Array.isArray(args.codes)&&args.codes.length?args.codes:(args.source==='focus_changed'||args.source==='from_last'?ctx.lastProductCodes||[]:[]);
+   if(!codes.length){
+    setAppMode('core');selectTab('boards');
+    return{ok:true,message:'Opened CORE Boards ready for editing.',contextPatch:{lastSection:'core_boards'}};
+   }
+   if(!ready())return{ok:false,message:'Import REG-STAT Stock Report first before preparing boards.'};
+   const rawSize=args.size||ctx.lastBoardSize||'1/8';
+   const mappedSize=rawSize==='1/9'?'1/8':rawSize;
+   const entries=[];
+   for(const code of codes){
+    const canon=normalizeBansal(code);
+    const p=state.master?.products?.[canon];
+    if(!p||isNonCoreProduct(p))continue;
+    const prev=state.selected?.[canon];
+    const nextCopies=args.deltaCopies?(Math.min(300,(Number(prev?.copies)||1)+Number(args.deltaCopies))):(Number(args.copies)||Number(prev?.copies)||1);
+    entries.push({code:canon,size:mappedSize,copies:nextCopies});
+   }
+   if(!entries.length)return{ok:false,message:'No matching CORE products found to prepare boards.'};
+   const res=await window.auremAddBulkCoreBoards(entries,{mode:args.mode||'merge'});
+   const labelSize=mappedSize==='1/8'?'1/9':mappedSize;
+   return{ok:true,message:`Prepared ${res.added+res.updated} CORE board(s) (${labelSize}).`,contextPatch:{lastProductCodes:entries.map(e=>e.code),lastBoardSize:labelSize,hasSelection:true,selectedCount:Object.keys(state.selected||{}).length},card:{title:'Boards Prepared',body:`Added ${res.added}, updated ${res.updated} at size ${labelSize}.`,actions:[{label:'Print Preview',type:'open_section',section:'core_boards'}]}};
+  },
+  open_notebook:async()=>{navigateAiSection('notebook');return{ok:true,message:'Opened Notebook Boards.',contextPatch:{lastSection:'notebook'}};},
+  prepare_print:async args=>{
+   const sec=args.target==='noncore'?'noncore_boards':'core_boards';
+   navigateAiSection(sec);
+   if(args.target==='spooler'||args.target==='core'){setTimeout(()=>$('printReview')?.click(),180);return{ok:true,message:'Opened CORE print dialog.'};}
+   if(args.target==='noncore'){setTimeout(()=>document.getElementById('nPrint')?.click(),180);return{ok:true,message:'Opened NON-CORE print dialog.'};}
+   return{ok:true,message:'Opened A4 Print Preview.'};
+  },
+  export_report:async args=>{
+   if(args.report==='below_cost'){navigateAiSection('below_cost');setTimeout(()=>document.getElementById('vkf9BccExportBtn')?.click(),250);return{ok:true,message:'Opening Below Cost Excel export.'};}
+   if(args.report==='product_memory'){navigateAiSection('import');setTimeout(()=>$('exportProductMemoryBtn')?.click(),200);return{ok:true,message:'Exporting Product Memory.'};}
+   navigateAiSection(args.report==='permanent'?'permanent':args.report==='transition'?'transition':'offers');
+   return{ok:true,message:`Opened ${args.report.replace('_',' ')} report view — tap Export inside to save Excel.`};
+  },
+  open_section:async args=>{
+   const ok=navigateAiSection(args.section);
+   return ok?{ok:true,message:`Opened ${args.section.replace('_',' ')}.`,contextPatch:{lastSection:args.section}}:{ok:false,message:`Unknown section "${args.section}".`};
+  },
+  clarify:async args=>({ok:true,message:args.question||'Could you clarify what you want to do?'})
+ },
+ onCardAction:act=>{
+  if(act.type==='open_section')navigateAiSection(act.section);
+  else if(act.type==='click_id'){if(act.id==='vkf9BccExportBtn')navigateAiSection('below_cost');setTimeout(()=>document.getElementById(act.id)?.click(),220);}
+  else if(act.type==='prepare_core'&&act.code){window.auremAddBulkCoreBoards?.([{code:act.code,size:'1/8',copies:1}],{mode:'merge'}).then(()=>{navigateAiSection('core_boards');toast('Added board for '+act.code);}).catch(e=>toast(e.message));}
+  else if(act.type==='prepare_codes'&&act.codes?.length){const entries=act.codes.map(c=>({code:c,size:'1/8',copies:1}));window.auremAddBulkCoreBoards?.(entries,{mode:'merge'}).then(()=>{navigateAiSection('core_boards');toast(`Prepared ${entries.length} board(s)`);}).catch(e=>toast(e.message));}
+ },
+ openAttachment:kind=>{
+  if(kind==='file_to_boards'){navigateAiSection('import');setTimeout(()=>document.getElementById('bulkExcelMount')?.scrollIntoView({behavior:'smooth',block:'start'}),150);}
+  else if(kind==='offer_import'){navigateAiSection('offers');window.auremSetOfferSubTab?.('import');}
+  else if(kind==='photo_ocr'){navigateAiSection('import');setTimeout(()=>document.getElementById('bulkExcelMount')?.scrollIntoView({behavior:'smooth',block:'start'}),150);}
+ }
+});
 
  $('themeIcon').textContent=state.theme==='light'?'☾':'☼';$('themeText').textContent=state.theme==='light'?'Dark':'Light';render();if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{})}
 

@@ -1936,4 +1936,92 @@ class AUREMAndroidBridge(private val activity: Activity) {
     fun requestNotificationPermission() {
         runOnMainActivity { it.requestPostNotificationsPermission() }
     }
+
+    @JavascriptInterface
+    fun checkAuremAiGatewayHealth(requestId: String) {
+        aiExecutor.execute {
+            val gateway = (activity as? MainActivity)?.getAuremAiGateway()
+            val resultJson = if (gateway == null) {
+                JSONObject()
+                    .put("ok", false)
+                    .put("errorMessage", "AI gateway unavailable.")
+                    .toString()
+            } else {
+                gateway.checkHealth().toJson().toString()
+            }
+            activity.runOnUiThread {
+                webViewCallback(
+                    "window.onAuremAiHealthResult && window.onAuremAiHealthResult(${JSONObject.quote(requestId)}, $resultJson)"
+                )
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun requestAuremAiPlan(command: String, cloudConsent: Boolean, contextHintJson: String, requestId: String) {
+        val blockedMsg = checkBridgeEnforcementBlocked()
+        if (blockedMsg != null) {
+            val blockedJson = JSONObject()
+                .put("ok", false)
+                .put("errorCode", "BLOCKED")
+                .put("errorMessage", blockedMsg)
+                .toString()
+            activity.runOnUiThread {
+                webViewCallback(
+                    "window.onAuremAiPlanResult && window.onAuremAiPlanResult(${JSONObject.quote(requestId)}, $blockedJson)"
+                )
+            }
+            return
+        }
+        aiExecutor.execute {
+            val gateway = (activity as? MainActivity)?.getAuremAiGateway()
+            val resJson = if (gateway == null) {
+                JSONObject()
+                    .put("ok", false)
+                    .put("errorCode", "UNAVAILABLE")
+                    .put("errorMessage", "AI gateway is not initialized.")
+                    .toString()
+            } else {
+                gateway.requestPlan(command, cloudConsent, contextHintJson).toJson().toString()
+            }
+            activity.runOnUiThread {
+                webViewCallback(
+                    "window.onAuremAiPlanResult && window.onAuremAiPlanResult(${JSONObject.quote(requestId)}, $resJson)"
+                )
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun startAuremAiVoice(languageTag: String) {
+        runOnMainActivity { it.startAuremAiVoiceWithPermission(languageTag) }
+    }
+
+    @JavascriptInterface
+    fun stopAuremAiVoice() {
+        runOnMainActivity { it.stopAuremAiVoice() }
+    }
+
+    @JavascriptInterface
+    fun speakAuremAi(text: String) {
+        runOnMainActivity { it.speakAuremAi(text) }
+    }
+
+    @JavascriptInterface
+    fun stopAuremAiSpeech() {
+        runOnMainActivity { it.stopAuremAiSpeech() }
+    }
+
+    @JavascriptInterface
+    fun setAuremAiVoiceConfig(muted: Boolean, languageTag: String, speechRate: Float): String {
+        val mainAct = activity as? MainActivity ?: return "{}"
+        return mainAct.setAuremAiVoiceConfig(muted, languageTag, speechRate)
+    }
+
+    @JavascriptInterface
+    fun getAuremAiVoiceState(): String {
+        val mainAct = activity as? MainActivity ?: return "{}"
+        return mainAct.getAuremAiVoiceStateJson()
+    }
 }
+

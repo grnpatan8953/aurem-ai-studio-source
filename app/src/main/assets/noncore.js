@@ -1593,7 +1593,7 @@ function scanN(raw,camera=false){
   renderN();
   return{added,updated};
  };
- function mountEvents(){window.auremRenderNonCore=renderN;window.auremStopNCamera=stopNCamera;h.querySelectorAll('[data-nsub]').forEach(btn=>btn.addEventListener('click',()=>showSub(btn.dataset.nsub)));
+ function mountEvents(){window.auremRenderNonCore=renderN;window.auremSetNonCoreSubTab=showSub;window.auremStopNCamera=stopNCamera;h.querySelectorAll('[data-nsub]').forEach(btn=>btn.addEventListener('click',()=>showSub(btn.dataset.nsub)));
  attachAutoUppercase(N$('nName'));attachAutoUppercase(N$('nProductSearch'));attachAutoUppercase(N$('nUnderSize'));attachAutoUppercase(N$('nHomeDims'));attachAutoUppercase(N$('nHomeCustomUnit'));attachAutoUppercase(N$('nVolumeCustomUnit'));
  let lastDoormatUnit='CM';
  N$('nHomeDims')?.addEventListener('input',syncDoormatPreview);

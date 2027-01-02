@@ -1051,6 +1051,26 @@ function formatCentsCompact(cents) {
  *   - Buy X Get Y Free (same product): "B1G1", "B1G2", "B2G2", "BUY 2 GET 1 FREE", etc.
  * Rejects mixed-product, conditional, incomplete, or ambiguous instructions.
  */
+const OFFER_WORD_NUMBERS = {
+  ONE: '1', TWO: '2', THREE: '3', FOUR: '4', FIVE: '5',
+  SIX: '6', SEVEN: '7', EIGHT: '8', NINE: '9', TEN: '10'
+};
+
+function normalizeOfferTokens(raw) {
+  let s = String(raw ?? '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[–—]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Normalize BUY1 -> BUY 1, GET2 -> GET 2, 1+1 -> 1 + 1
+  s = s.replace(/\b(BUY|GET)(\d{1,3})\b/gi, '$1 $2');
+  // Replace written number words ONLY in Buy/Get context so product words stay safe
+  if (/\b(?:BUY|GET)\b/i.test(s)) {
+    s = s.replace(/\b(ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)\b/gi, m => OFFER_WORD_NUMBERS[m.toUpperCase()] || m);
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 export function parseOfferInstruction(rawText) {
   const raw = String(rawText ?? '').trim().replace(/\s+/g, ' ');
   if (!raw || raw === '-' || raw === '—' || /^N\/?A$/i.test(raw)) {
@@ -1072,15 +1092,23 @@ export function parseOfferInstruction(rawText) {
     return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Conflicting or unclear S/B offer columns: "${raw}"` };
   }
 
+  const norm = normalizeOfferTokens(raw);
+
   // Reject conditional / mixed-product / promo-gift schemes immediately
-  if (UNSUPPORTED_OFFER_RE.test(raw)) {
+  if (UNSUPPORTED_OFFER_RE.test(norm)) {
     return { ok: false, kind: 'unsupported', raw, label: raw, reason: `Needs review — conditional or mixed-product offer: "${raw}"` };
   }
 
-  // 1. BUY X GET Y FREE (same product)
-  const bgShort = raw.match(/^B\s*(\d{1,3})\s*G\s*(\d{1,3})(?:\s*FREE)?$/i);
-  const bgLong = !bgShort ? raw.match(/^BUY\s+(\d{1,3})\s+GET\s+(\d{1,3})(?:\s+(?:FREE|PCS?\s*FREE|UNITS?\s*FREE))?$/i) : null;
-  const bgMatch = bgShort || bgLong;
+  // Reject ambiguous "FLAT 99" / "FLAT RS 99" / "FLAT 99/-" (no %, no OFF/DISC/ONLY)
+  if (/^FLAT\s+(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?$/i.test(norm)) {
+    return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Ambiguous offer "${raw}" — specify % OFF, ₹ OFF, or ONLY.` };
+  }
+
+  // 1. BUY X GET Y FREE (same product): B1G1, BUY 1 GET ONE FREE, 1+1 FREE, 1+2 FREE, etc.
+  const bgShort = norm.match(/^B\s*(\d{1,3})\s*G\s*(\d{1,3})(?:\s*FREE)?$/i);
+  const bgPlus = !bgShort ? norm.match(/^(\d{1,3})\s*\+\s*(\d{1,3})(?:\s*(?:FREE|PCS?\s*FREE|UNITS?\s*FREE))?$/i) : null;
+  const bgLong = (!bgShort && !bgPlus) ? norm.match(/^BUY\s+(\d{1,3})\s+GET\s+(\d{1,3})(?:\s+(?:FREE|PCS?\s*FREE|UNITS?\s*FREE))?$/i) : null;
+  const bgMatch = bgShort || bgPlus || bgLong;
   if (bgMatch) {
     const buy = Number(bgMatch[1]);
     const get = Number(bgMatch[2]);
@@ -1094,8 +1122,9 @@ export function parseOfferInstruction(rawText) {
     return { ok: true, kind: 'buy_get', buy, get, raw, label };
   }
 
-  // 2. Percent OFF (e.g. "18% OFF", "Flat 25% OFF", "12.5% discount on MRP")
-  const pctMatch = raw.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,4})?)\s*%\s*(?:OFF|DISC(?:OUNT)?)?(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
+  // 2. Percent OFF (e.g. "18% OFF", "Flat 25%", "20 PERCENT DISCOUNT", "20% ON MRP")
+  const pctNorm = norm.replace(/\bPERCENT(?:AGE)?\b/gi, '%');
+  const pctMatch = pctNorm.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,4})?)\s*%\s*(?:OFF|DISC(?:OUNT)?)?(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
   if (pctMatch) {
     const pctNumFloat = Number(pctMatch[1]);
     const ratio = parseDecimalRatio(pctMatch[1]);
@@ -1106,20 +1135,30 @@ export function parseOfferInstruction(rawText) {
     return { ok: true, kind: 'percent_off', pctText: pctClean, pctNum: ratio.num, pctDen: ratio.den, raw, label: `${pctClean}% OFF` };
   }
 
-  // 3. Rupee OFF on MRP (requires explicit OFF/DISC/DISCOUNT keyword)
-  const rsOffMatch = raw.match(/^(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i)
-    || raw.match(/^(?:FLAT\s+)?(\d+(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:(?:₹|RS\.?|INR)\s*)?(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
+  // 3. Rupee OFF on MRP (explicit OFF/DISC/DISCOUNT/SAVE/LESS keyword — NEVER matches ONLY)
+  const rsOffMatch =
+    norm.match(/^(?:SAVE|LESS)\s+(?:₹|RS\.?\s*|INR\s*)?(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-)?(?:\s*(?:RS\.?|RUPEES?|INR))?(?:\s+(?:OFF|ON\s+M\.?\s*R\.?\s*P\.?))?$/i)
+    || norm.match(/^(?:FLAT\s+)?(?:DISCOUNT|DISC)\s+(?:OF\s+)?(?:₹|RS\.?\s*|INR\s*)?(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-)?(?:\s*(?:RS\.?|RUPEES?|INR))?(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i)
+    || norm.match(/^(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i)
+    || norm.match(/^(?:FLAT\s+)?(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:(?:₹|RS\.?|RUPEES?|INR)\s*)?(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?$/i);
   if (rsOffMatch) {
-    const offCents = parseMoneyCents(rsOffMatch[1]);
+    const offCents = parseMoneyCents(rsOffMatch[1].replace(/,/g, ''));
     if (offCents === null || offCents <= 0) {
       return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Invalid rupee-off amount in "${raw}"` };
     }
     return { ok: true, kind: 'rupee_off', offCents, raw, label: `₹${formatCentsCompact(offCents)} OFF` };
   }
 
-  // 4. Direct SP (e.g. "SP ₹50", "Offer ₹35", "₹49.50", "50", "ONLY 99")
-  const spMatch = raw.match(/^(?:(?:OFFER|NET|SPECIAL|NEW|FINAL)\s+)?(?:(?:SP|S\.?\s*P\.?|RETAIL(?:\s+PRICE)?|SALE\s+PRICE|PRICE|ONLY)\s*:?\s*)?(?:₹|RS\.?\s*|INR\s*)?(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-|ONLY)?$/i);
+  // 4. Direct SP (supports "539/- RS ONLY", "539 RS ONLY", "ONLY RS 539", "₹539 ONLY", "RS. 539 ONLY", "ONLY 539/-", "SP ₹50", "50")
+  const spMatch = norm.match(
+    /^(?:(?:OFFER|NET|SPECIAL|NEW|FINAL)\s+)?(?:(?:SP|S\.?\s*P\.?|RETAIL(?:\s+PRICE)?|SALE\s+PRICE|PRICE|ONLY)\s*:?\s*)?(?:₹|RS\.?\s*|INR\s*)?(\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:\/-)?\s*(?:RS\.?|RUPEES?|INR)?\s*(?:\/-)?\s*(?:ONLY)?$/i
+  );
   if (spMatch) {
+    const hasOnlyBefore = /\bONLY\b/i.test(norm.slice(0, norm.search(/\d/)));
+    const hasOnlyAfter = /\bONLY\b/i.test(norm.slice(norm.search(/\d/)));
+    if (hasOnlyBefore && hasOnlyAfter) {
+      return { ok: false, kind: 'ambiguous', raw, label: raw, reason: `Unclear offer "${raw}"` };
+    }
     const cleaned = spMatch[1].replace(/,/g, '');
     const spCents = parseMoneyCents(cleaned);
     if (spCents === null || spCents <= 0) {
@@ -1768,8 +1807,8 @@ export function parseOfferOcrText(rawText = '') {
     const code = rawCodeStr ? rawCodeStr : '';
     const withoutCode = codeMatch ? (line.slice(0, codeMatch.index) + ' ' + line.slice(codeMatch.index + codeMatch[0].length)) : line;
 
-    // Extract offer rule FIRST (Buy X Get Y, % OFF, ₹ OFF)
-    const ruleHit = withoutCode.match(/\b(BUY\s+\d{1,3}\s+GET\s+\d{1,3}(?:\s+FREE)?|B\s*\d{1,3}\s*G\s*\d{1,3}|(?:FLAT\s+)?\d+(?:\.\d{1,4})?\s*%\s*(?:OFF|DISC(?:OUNT)?)?(?:\s+ON\s+MRP)?|(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+MRP)?)/i);
+    // Extract offer rule FIRST (Buy X Get Y, X+Y, % OFF, ₹ OFF, SAVE/LESS, explicit ONLY SP)
+    const ruleHit = withoutCode.match(/(\bBUY\s*(?:\d{1,3}|ONE|TWO|THREE|FOUR|FIVE)\s+GET\s*(?:\d{1,3}|ONE|TWO|THREE|FOUR|FIVE)(?:\s+FREE)?|\bB\s*\d{1,3}\s*G\s*\d{1,3}|\b\d{1,3}\s*\+\s*\d{1,3}(?:\s*FREE)?|\b(?:FLAT\s+)?\d+(?:\.\d{1,4})?\s*(?:%|PERCENT(?:AGE)?)\s*(?:OFF|DISC(?:OUNT)?)?(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?|\b(?:SAVE|LESS)\s+(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?|\b(?:FLAT\s+)?(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?\s*(?:RS\.?|RUPEES?|INR)?\s*(?:OFF|DISC(?:OUNT)?)(?:\s+ON\s+M\.?\s*R\.?\s*P\.?)?|\bONLY\s+(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?|\b(?:₹|RS\.?\s*|INR\s*)?\d+(?:\.\d{1,2})?\s*(?:\/-)?\s*(?:RS\.?|RUPEES?|INR)?\s*ONLY\b)/i);
     let offer = '';
     let mrp = '';
     let retail = '';

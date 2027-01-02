@@ -1646,5 +1646,42 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
     show();
   };
 
+  window.auremGetOfferSummary = async () => {
+    await ensureLoaded(false);
+    recomputeComparisons();
+    const groups = buildOfferGroups({ campaigns, tasks, imports, context: getContext() });
+    const focusStats = groups.reduce((acc, g) => {
+      if (g.groupType !== 'focus') return acc;
+      acc.groups++;
+      acc.matched += Number(g.counts?.matched || 0);
+      acc.needUpdate += Number(g.counts?.need_update || 0);
+      acc.needsReview += Number(g.counts?.needs_review || 0);
+      acc.notFound += Number(g.counts?.not_found || 0);
+      return acc;
+    }, { groups: 0, matched: 0, needUpdate: 0, needsReview: 0, notFound: 0 });
+    const tr = activeTransition();
+    const trCounts = tr?.counts || null;
+    const trPrepareCodes = (tr?.prepare || []).map(it => it.code).filter(Boolean);
+    return {
+      focus: focusStats,
+      permanent: permEval ? {
+        status: permEval.status || 'ready',
+        total: Number(permEval.total || permEval.items?.length || 0),
+        updated: Number(permEval.updated?.length || 0),
+        notUpdated: Number(permEval.notUpdated?.length || 0),
+        belowCost: Number(permEval.belowCost?.length || 0)
+      } : { status: 'empty', total: 0, updated: 0, notUpdated: 0, belowCost: 0 },
+      transition: tr ? {
+        kind: transitionKind,
+        period: tr.nextPeriod || '',
+        prepare: Number(trCounts?.prepare || trPrepareCodes.length || 0),
+        priceChanged: Number(trCounts?.priceChanged || 0),
+        remove: Number(trCounts?.remove || 0),
+        keep: Number(trCounts?.keep || 0),
+        prepareCodes: trPrepareCodes.slice(0, 100)
+      } : null
+    };
+  };
+
   return { show, refresh };
 }

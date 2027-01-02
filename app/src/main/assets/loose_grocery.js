@@ -9,6 +9,7 @@ import {renderBoardPagesPdf} from './preview.js';
 import {exportDescriptorPdf} from './turbo_export.js';
 import {attachAutoUppercase} from './app.js';
 import {getLiveErrorMessage,formatLiveTimestamp,parsePositiveDecimal} from './rsoft_live.js';
+import {searchLooseProducts} from './loose_matching.js';
 
 const L$ = id => document.getElementById(id);
 const lEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -549,11 +550,11 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
         <span class="tag">53 Items · 1/1 A4</span>
       </div>
 
-      <div class="loose-search-row">
+      <div class="loose-search-wrap">
         <label class="field">Search Machine Code, Bansal CODE, or Name
-          <input type="text" id="looseSearchInput" placeholder="e.g. 05 or 002019980" autocomplete="off">
+          <input type="search" id="looseSearchInput" placeholder="Type name, partial CODE, or machine no." autocomplete="off" aria-autocomplete="list" aria-controls="looseSearchResults" aria-expanded="false">
         </label>
-        <button type="button" id="looseSearchBtn" class="action primary"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Find</button>
+        <div id="looseSearchResults" class="product-search-results loose-live-results hidden" role="listbox" aria-label="Matching loose products"></div>
       </div>
 
       <label class="field">Assigned Loose Product (01–53)
@@ -708,13 +709,68 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
     }
   }
 
+  function closeLooseResults() {
+    const box = L$('looseSearchResults');
+    const inp = L$('looseSearchInput');
+    if (box) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+    }
+    inp?.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderLooseSuggestions(raw) {
+    const q = String(raw || '').trim();
+    const box = L$('looseSearchResults');
+    const inp = L$('looseSearchInput');
+    if (!box) return [];
+    if (!q) {
+      closeLooseResults();
+      return [];
+    }
+    const matches = searchLooseProducts(q, AUREM_LOOSE_MASTER, { limit: 8 });
+    if (!matches.length) {
+      box.innerHTML = `<div class="loose-live-empty">No loose product matched "${lEsc(q)}"</div>`;
+      box.classList.remove('hidden');
+      inp?.setAttribute('aria-expanded', 'true');
+      return [];
+    }
+    box.innerHTML = matches.map(m => `
+      <button type="button" class="loose-live-item" role="option" data-loose-pick="${lEsc(m.machine)}">
+        <span class="loose-live-code">[${lEsc(m.machine)}]</span>
+        <span class="loose-live-names"><strong>${lEsc(m.english)}</strong><small>${lEsc(m.gujrati)} · ${lEsc(m.bansal)}</small></span>
+      </button>
+    `).join('');
+    box.classList.remove('hidden');
+    inp?.setAttribute('aria-expanded', 'true');
+    return matches;
+  }
+
   function findProductByQuery(raw) {
-    const matched = resolveLooseProductQuery(raw, getContext());
-    if (matched) {
-      selectProduct(matched);
-      nToast(`Matched Machine Code ${matched.machine}: ${matched.english}`);
+    const q = String(raw || '').trim();
+    if (!q) {
+      closeLooseResults();
+      return;
+    }
+    const matches = renderLooseSuggestions(q);
+    if (matches.length === 1) {
+      selectProduct(matches[0]);
+      closeLooseResults();
+      nToast(`Matched Machine Code ${matches[0].machine}: ${matches[0].english}`);
+      return;
+    }
+    // Check if an exact single machine code or exact Bansal CODE was entered
+    const resolved = /^\d+$/.test(q) ? resolveLooseProductQuery(q, getContext()) : null;
+    if (resolved && (resolved.machine === q.padStart(2, '0') || resolved.bansal === normalizeLooseCode(q))) {
+      selectProduct(resolved);
+      closeLooseResults();
+      nToast(`Matched Machine Code ${resolved.machine}: ${resolved.english}`);
+      return;
+    }
+    if (matches.length > 1) {
+      nToast(`${matches.length} products match — tap one from the list.`);
     } else {
-      nToast(`No loose product matched "${String(raw || '').trim()}". Select from list.`);
+      nToast(`No loose product matched "${q}".`);
     }
   }
 
@@ -734,12 +790,36 @@ export function mountLooseGrocery({containerId, getContext, nToast, saveBlob, pr
     if (item) selectProduct(item);
   });
 
-  L$('looseSearchBtn')?.addEventListener('click', () => {
-    findProductByQuery(L$('looseSearchInput').value);
+  L$('looseSearchInput')?.addEventListener('input', e => {
+    renderLooseSuggestions(e.target.value);
+  });
+
+  L$('looseSearchInput')?.addEventListener('focus', e => {
+    if (String(e.target.value || '').trim()) renderLooseSuggestions(e.target.value);
   });
 
   L$('looseSearchInput')?.addEventListener('keydown', e => {
-    if (e.key === 'Enter') findProductByQuery(L$('looseSearchInput').value);
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      findProductByQuery(L$('looseSearchInput').value);
+    } else if (e.key === 'Escape') {
+      closeLooseResults();
+    }
+  });
+
+  L$('looseSearchResults')?.addEventListener('click', e => {
+    const btn = e.target.closest('[data-loose-pick]');
+    if (!btn) return;
+    const item = AUREM_LOOSE_MASTER.find(x => x.machine === btn.dataset.loosePick);
+    if (!item) return;
+    selectProduct(item);
+    if (L$('looseSearchInput')) L$('looseSearchInput').value = '';
+    closeLooseResults();
+    nToast(`Loaded [${item.machine}] ${item.english}`);
+  });
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest?.('.loose-search-wrap')) closeLooseResults();
   });
 
   ['looseGujratiInput', 'looseEnglishInput', 'loosePriceInput', 'looseCopiesInput'].forEach(id => {
