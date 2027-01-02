@@ -1,0 +1,17 @@
+Sherpa-ONNX Android Runtime v1.13.8 (static-link ONNX Runtime)
+Source: https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.13.8
+License: Apache License 2.0
+
+Keyword Spotting Model: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile
+Source: https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+License: Apache License 2.0 (verified in model README.md)
+
+Files bundled:
+- encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx (3.9 MB)
+- decoder-epoch-12-avg-2-chunk-16-left-64.onnx (1.1 MB)
+- joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx (160 KB)
+- tokens.txt (4.9 KB)
+- keywords.txt (BPE sequences verified against tokens.txt)
+
+Acoustic accuracy note: Indian-English pronunciation of "HEY AUREM" requires
+physical Android microphone validation and potential threshold tuning.

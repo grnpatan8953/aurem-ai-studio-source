@@ -74,7 +74,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scanSoundPlayer: ScanSoundPlayer
     private lateinit var auremAiGateway: AuremAiGateway
     private lateinit var auremAiVoiceManager: AuremAiVoiceManager
+    private lateinit var auremLogRecorder: AuremLogRecorder
     @Volatile private var pendingVoiceLang: String = ""
+    @Volatile private var pendingVoicePurpose: String = "stt"
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
     private var pendingNotebookCapturePath: String? = null
@@ -213,14 +215,30 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         val lang = pendingVoiceLang
+        val purpose = pendingVoicePurpose
         pendingVoiceLang = ""
+        pendingVoicePurpose = "stt"
+        if (::auremLogRecorder.isInitialized) {
+            auremLogRecorder.record(
+                level = if (granted) "INFO" else "WARN",
+                source = "KT",
+                module = "permissions",
+                op = "record_audio_result",
+                result = if (granted) "granted" else "denied",
+                detail = "purpose=$purpose"
+            )
+        }
         if (granted && ::auremAiVoiceManager.isInitialized) {
-            auremAiVoiceManager.startListening(lang)
+            if (purpose == "wake") {
+                auremAiVoiceManager.syncStandbyState()
+            } else {
+                auremAiVoiceManager.startListening(lang)
+            }
         } else {
             runOnUiThread {
                 if (::webView.isInitialized && isWebPageFinished) {
                     val err = JSONObject()
-                        .put("message", "Microphone permission denied. You can still type commands to AUREM AI.")
+                        .put("message", "Microphone permission denied. Tap-to-speak and Hey AUREM stay disabled; typing still works.")
                         .put("code", -2)
                         .toString()
                     webView.evaluateJavascript(
@@ -232,8 +250,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    fun getAuremLogRecorder(): AuremLogRecorder? =
+        if (::auremLogRecorder.isInitialized) auremLogRecorder else null
+
     fun getAuremAiGateway(): AuremAiGateway? =
         if (::auremAiGateway.isInitialized) auremAiGateway else null
+
+    fun getOwnerAuthDiagnosticJson(): String = try {
+        if (::ownerAccessManager.isInitialized) {
+            ownerAccessManager.getAuthDiagnosticSnapshot().toString()
+        } else {
+            JSONObject().put("status", "UNAVAILABLE").put("blocked", true).put("hasSession", false).toString()
+        }
+    } catch (_: Exception) {
+        JSONObject().put("status", "ERROR").put("blocked", true).put("hasSession", false).toString()
+    }
 
     fun startAuremAiVoiceWithPermission(languageTag: String = "") {
         runOnUiThread {
@@ -241,7 +272,21 @@ class MainActivity : AppCompatActivity() {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 auremAiVoiceManager.startListening(languageTag)
             } else {
+                pendingVoicePurpose = "stt"
                 pendingVoiceLang = languageTag
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    fun requestAuremAiWakePermission() {
+        runOnUiThread {
+            if (!::auremAiVoiceManager.isInitialized) return@runOnUiThread
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                auremAiVoiceManager.syncStandbyState()
+            } else {
+                pendingVoicePurpose = "wake"
+                pendingVoiceLang = ""
                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
@@ -264,6 +309,26 @@ class MainActivity : AppCompatActivity() {
             auremAiVoiceManager.setConfig(muted, languageTag, speechRate)
         } else {
             JSONObject().put("muted", muted).put("language", languageTag).put("speechRate", speechRate.toDouble()).toString()
+        }
+    }
+
+    fun setAuremAiWakeSettings(jsonRaw: String): String {
+        return if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.setWakeSettings(jsonRaw)
+        } else {
+            "{}"
+        }
+    }
+
+    fun notifyAuremAiCommandCompleted(summary: String, needsClarification: Boolean) {
+        if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.notifyCommandCompleted(summary, needsClarification)
+        }
+    }
+
+    fun cancelAuremAiHandsFree() {
+        if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.finishHandsFreeSession()
         }
     }
 
@@ -714,6 +779,19 @@ class MainActivity : AppCompatActivity() {
     fun refreshGoogleIdTokenSilentlyForAction(): String = refreshGoogleIdTokenBlockingForOwnerCheck(false)
 
     fun publishOwnerDecision(decision: OwnerAccessManager.AccessDecision) {
+        if (::auremLogRecorder.isInitialized) {
+            auremLogRecorder.record(
+                level = if (decision.blocked) "WARN" else "INFO",
+                source = "KT",
+                module = "owner_auth",
+                op = "decision",
+                result = decision.status,
+                detail = "blocked=${decision.blocked} offline=${decision.isOfflineError}"
+            )
+        }
+        if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.setAuthorizationState(!decision.blocked)
+        }
         dispatchOwnerDecisionToWebView(decision)
     }
 
@@ -1230,19 +1308,38 @@ class MainActivity : AppCompatActivity() {
             }
         }
         scanSoundPlayer = ScanSoundPlayer(applicationContext)
-        auremAiGateway = AuremAiGateway(
-            authEnvelopeProvider = { ownerAccessManager.buildSignedAuthEnvelope() }
-        )
-        auremAiVoiceManager = AuremAiVoiceManager(applicationContext) { event, payloadJson ->
-            runOnUiThread {
-                if (::webView.isInitialized && isWebPageFinished) {
-                    webView.evaluateJavascript(
-                        "window.onAuremAiVoiceEvent && window.onAuremAiVoiceEvent(${JSONObject.quote(event)}, $payloadJson)",
-                        null
-                    )
-                }
-            }
+        val appVerName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        } catch (_: Exception) {
+            "1.0"
         }
+        auremLogRecorder = AuremLogRecorder(
+            baseDir = filesDir,
+            appVersion = appVerName
+        ).also { it.installUncaughtExceptionHandler() }
+        auremLogRecorder.record("INFO", "KT", "lifecycle", "app_create", detail = "v$appVerName")
+        auremAiGateway = AuremAiGateway(
+            authEnvelopeProvider = { ownerAccessManager.buildSignedAuthEnvelope() },
+            logger = { lvl, op, corrId, durMs, res, errCode, detail ->
+                auremLogRecorder.record(lvl, "KT", "ai_gateway", op, corrId, durMs, res, errCode, detail)
+            }
+        )
+        auremAiVoiceManager = AuremAiVoiceManager(
+            context = applicationContext,
+            onEvent = { event, payloadJson ->
+                runOnUiThread {
+                    if (::webView.isInitialized && isWebPageFinished) {
+                        webView.evaluateJavascript(
+                            "window.onAuremAiVoiceEvent && window.onAuremAiVoiceEvent(${JSONObject.quote(event)}, $payloadJson)",
+                            null
+                        )
+                    }
+                }
+            },
+            logger = { lvl, mod, op, res, errCode, detail ->
+                auremLogRecorder.record(lvl, "KT", mod, op, "", -1L, res, errCode, detail)
+            }
+        )
         AuremFirebaseMessagingService.attachActivity(this) { getGoogleIdToken() }
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -1444,6 +1541,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::auremLogRecorder.isInitialized) {
+            auremLogRecorder.record("INFO", "KT", "lifecycle", "app_resume")
+        }
         if (::ownerAccessManager.isInitialized) {
             recheckOwnerAccess("resume")
             ownerCheckHandler.removeCallbacks(ownerPeriodicCheck)
@@ -1451,9 +1551,15 @@ class MainActivity : AppCompatActivity() {
                 ownerCheckHandler.postDelayed(ownerPeriodicCheck, 45_000L)
             }
         }
+        if (::auremAiVoiceManager.isInitialized) {
+            auremAiVoiceManager.onResume()
+        }
     }
 
     override fun onPause() {
+        if (::auremLogRecorder.isInitialized) {
+            auremLogRecorder.record("INFO", "KT", "lifecycle", "app_pause")
+        }
         ownerCheckHandler.removeCallbacks(ownerPeriodicCheck)
         if (::auremAiVoiceManager.isInitialized) {
             auremAiVoiceManager.onPause()
@@ -1462,6 +1568,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::auremLogRecorder.isInitialized) {
+            auremLogRecorder.record("INFO", "KT", "lifecycle", "app_destroy")
+        }
         ownerCheckHandler.removeCallbacksAndMessages(null)
         if (::auremAiVoiceManager.isInitialized) {
             auremAiVoiceManager.shutdown()

@@ -72,6 +72,17 @@ android {
         compose = true
         viewBinding = true
     }
+
+    androidResources {
+        noCompress += "onnx"
+    }
+
+    packaging {
+        jniLibs {
+            // Keep arm64-v8a, armeabi-v7a, and x86_64; drop legacy 32-bit x86 Sherpa slice to cut APK bloat.
+            excludes += listOf("**/x86/libonnxruntime.so", "**/x86/libsherpa-onnx-jni.so")
+        }
+    }
 }
 
 dependencies {
@@ -95,6 +106,7 @@ dependencies {
     // Code 128 Barcode Generation & Firebase Cloud Messaging
     implementation(libs.zxing.core)
     implementation(libs.firebase.messaging)
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar"))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

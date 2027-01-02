@@ -19,7 +19,8 @@ import javax.net.ssl.HttpsURLConnection
 class AuremAiGateway(
     private val baseUrl: String = DEFAULT_BASE_URL,
     private val authEnvelopeProvider: () -> Pair<JSONObject?, String>,
-    private val httpExecutor: HttpExecutor = DefaultHttpsExecutor
+    private val httpExecutor: HttpExecutor = DefaultHttpsExecutor,
+    private val logger: ((level: String, op: String, corrId: String, durationMs: Long, result: String, errorCode: String, detail: String) -> Unit)? = null
 ) {
 
     interface HttpExecutor {
@@ -30,8 +31,16 @@ class AuremAiGateway(
     data class HttpResult(
         val code: Int,
         val body: String,
-        val error: Throwable? = null
-    )
+        val error: Throwable? = null,
+        val headers: Map<String, String> = emptyMap()
+    ) {
+        fun headerIgnoreCase(name: String): String {
+            for ((k, v) in headers) {
+                if (k.equals(name, ignoreCase = true)) return v
+            }
+            return ""
+        }
+    }
 
     data class PlanResponse(
         val ok: Boolean,
@@ -39,7 +48,10 @@ class AuremAiGateway(
         val steps: List<JSONObject> = emptyList(),
         val question: String = "",
         val errorCode: String = "",
-        val errorMessage: String = ""
+        val errorMessage: String = "",
+        val diagRefId: String = "",
+        val cfRay: String = "",
+        val latencyMs: Long = 0L
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("ok", ok)
@@ -48,6 +60,9 @@ class AuremAiGateway(
             if (question.isNotEmpty()) put("question", question)
             if (errorCode.isNotEmpty()) put("errorCode", errorCode)
             if (errorMessage.isNotEmpty()) put("errorMessage", errorMessage)
+            if (diagRefId.isNotEmpty()) put("diagRefId", diagRefId)
+            if (cfRay.isNotEmpty()) put("cfRay", cfRay)
+            if (latencyMs > 0L) put("latencyMs", latencyMs)
         }
     }
 
@@ -55,28 +70,44 @@ class AuremAiGateway(
         val ok: Boolean,
         val httpCode: Int = 0,
         val mode: String = "",
-        val errorMessage: String = ""
+        val errorCode: String = "",
+        val errorMessage: String = "",
+        val cfRay: String = "",
+        val latencyMs: Long = 0L
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("ok", ok)
             put("httpCode", httpCode)
             put("mode", mode)
+            if (errorCode.isNotEmpty()) put("errorCode", errorCode)
             if (errorMessage.isNotEmpty()) put("errorMessage", errorMessage)
+            if (cfRay.isNotEmpty()) put("cfRay", cfRay)
+            if (latencyMs > 0L) put("latencyMs", latencyMs)
         }
     }
 
-    fun checkHealth(): HealthResponse {
+    fun checkHealth(corrId: String = "health_${System.currentTimeMillis()}"): HealthResponse {
+        val startedNs = System.nanoTime()
         val cleanBase = validateBaseUrl(baseUrl)
-            ?: return HealthResponse(ok = false, errorMessage = "Invalid AI gateway URL configuration.")
+            ?: return HealthResponse(ok = false, errorCode = "BAD_CONFIG", errorMessage = "Invalid AI gateway URL configuration.")
         val res = httpExecutor.get("$cleanBase/health", HEALTH_TIMEOUT_MS)
+        val latencyMs = (System.nanoTime() - startedNs) / 1_000_000L
+        val cfRay = res.headerIgnoreCase("cf-ray").take(64)
         if (res.error != null) {
-            return HealthResponse(ok = false, errorMessage = classifyNetworkError(res.error))
+            val msg = classifyNetworkError(res.error)
+            logger?.invoke("ERROR", "gateway_health", corrId, latencyMs, "network_error", res.error.javaClass.simpleName, msg)
+            return HealthResponse(ok = false, errorCode = "NETWORK_ERROR", errorMessage = msg, cfRay = cfRay, latencyMs = latencyMs)
         }
         if (res.code !in 200..299) {
+            val msg = classifyHttpError(res.code, res.body, corrId, cfRay)
+            logger?.invoke("WARN", "gateway_health", corrId, latencyMs, "http_${res.code}", "HTTP_${res.code}", msg)
             return HealthResponse(
                 ok = false,
                 httpCode = res.code,
-                errorMessage = classifyHttpError(res.code, res.body)
+                errorCode = "HTTP_${res.code}",
+                errorMessage = msg,
+                cfRay = cfRay,
+                latencyMs = latencyMs
             )
         }
         val mode = try {
@@ -85,45 +116,57 @@ class AuremAiGateway(
         } catch (_: Exception) {
             res.body.trim().take(80)
         }
-        return HealthResponse(ok = true, httpCode = res.code, mode = mode)
+        logger?.invoke("INFO", "gateway_health", corrId, latencyMs, "ok", "", "http=${res.code} mode=$mode cfRay=${cfRay.ifEmpty { "none" }}")
+        return HealthResponse(ok = true, httpCode = res.code, mode = mode, cfRay = cfRay, latencyMs = latencyMs)
     }
 
     /**
      * Single-attempt authenticated request to POST /v1/plan.
+     * STRICT CONTRACT: top-level body contains ONLY { auth, command, cloudConsent }.
+     * NEVER sends unsupported context/metadata fields.
      * NEVER retries automatically on 401, 403, 429, 502, 503, or network errors.
      */
     fun requestPlan(
         command: String,
         cloudConsent: Boolean,
-        contextHintJson: String = ""
+        @Suppress("UNUSED_PARAMETER") contextHintJson: String = "",
+        corrId: String = "ai_${System.currentTimeMillis()}"
     ): PlanResponse {
+        val refId = corrId.ifBlank { "ai_${System.currentTimeMillis()}" }.take(48)
         if (!cloudConsent) {
+            logger?.invoke("INFO", "gateway_plan", refId, 0L, "skipped", "CONSENT_REQUIRED", "Cloud consent not granted")
             return PlanResponse(
                 ok = false,
                 errorCode = "CONSENT_REQUIRED",
-                errorMessage = "Cloud AI consent is required before sending your command."
+                errorMessage = "Cloud AI consent is required before sending your command. [Ref: $refId]",
+                diagRefId = refId
             )
         }
         val cleanCmd = command.trim().replace(Regex("\\s+"), " ")
         if (cleanCmd.isEmpty()) {
+            logger?.invoke("WARN", "gateway_plan", refId, 0L, "rejected", "EMPTY_COMMAND", "Command empty")
             return PlanResponse(
                 ok = false,
                 errorCode = "EMPTY_COMMAND",
-                errorMessage = "Enter a command first."
+                errorMessage = "Enter a command first. [Ref: $refId]",
+                diagRefId = refId
             )
         }
         if (cleanCmd.length > MAX_COMMAND_LENGTH) {
+            logger?.invoke("WARN", "gateway_plan", refId, 0L, "rejected", "COMMAND_TOO_LONG", "len=${cleanCmd.length}")
             return PlanResponse(
                 ok = false,
                 errorCode = "COMMAND_TOO_LONG",
-                errorMessage = "Command is too long (max $MAX_COMMAND_LENGTH characters)."
+                errorMessage = "Command is too long (${cleanCmd.length}/$MAX_COMMAND_LENGTH chars). [Ref: $refId]",
+                diagRefId = refId
             )
         }
         val cleanBase = validateBaseUrl(baseUrl)
             ?: return PlanResponse(
                 ok = false,
                 errorCode = "BAD_CONFIG",
-                errorMessage = "Invalid AI gateway URL configuration."
+                errorMessage = "Invalid AI gateway URL configuration. [Ref: $refId]",
+                diagRefId = refId
             )
 
         val (authEnv, authErr) = try {
@@ -132,35 +175,45 @@ class AuremAiGateway(
             null to (e.localizedMessage ?: "Device authentication unavailable.")
         }
         if (authEnv == null) {
+            val detail = authErr.ifBlank { "Owner Control session required for cloud AI." }
+            logger?.invoke("ERROR", "gateway_auth", refId, 0L, "failed", "AUTH_UNAVAILABLE", detail)
             return PlanResponse(
                 ok = false,
                 errorCode = "AUTH_UNAVAILABLE",
-                errorMessage = authErr.ifBlank { "Owner Control session required for cloud AI." }
+                errorMessage = "$detail [Ref: $refId]",
+                diagRefId = refId
             )
         }
 
+        // Deployed Worker strictly accepts ONLY these three top-level fields:
+        // auth, command, cloudConsent. Do NOT add context or metadata fields.
         val reqBody = JSONObject().apply {
+            put("auth", authEnv)
             put("command", cleanCmd)
             put("cloudConsent", true)
-            put("auth", authEnv)
-            // Only forward tiny, non-sensitive UI context hint if provided (never Stock/costs/keys)
-            val safeHint = sanitizeContextHint(contextHintJson)
-            if (safeHint != null) {
-                put("context", safeHint)
-            }
         }
 
+        val startedNs = System.nanoTime()
         // Single attempt — NO retry loop for 401/403/429/502/503
         val res = httpExecutor.postJson("$cleanBase/v1/plan", reqBody.toString(), PLAN_TIMEOUT_MS)
+        val latencyMs = (System.nanoTime() - startedNs) / 1_000_000L
+        val cfRay = res.headerIgnoreCase("cf-ray").take(64)
+
         if (res.error != null) {
+            val msg = classifyNetworkError(res.error)
+            logger?.invoke("ERROR", "gateway_plan", refId, latencyMs, "network_error", res.error.javaClass.simpleName, msg)
             return PlanResponse(
                 ok = false,
                 errorCode = "NETWORK_ERROR",
-                errorMessage = classifyNetworkError(res.error)
+                errorMessage = "$msg [Ref: $refId]",
+                diagRefId = refId,
+                cfRay = cfRay,
+                latencyMs = latencyMs
             )
         }
         if (res.code !in 200..299) {
             val errCode = when (res.code) {
+                400 -> "BAD_REQUEST"
                 401 -> "UNAUTHORIZED"
                 403 -> "FORBIDDEN"
                 429 -> "RATE_LIMITED"
@@ -168,14 +221,29 @@ class AuremAiGateway(
                 503 -> "SERVICE_UNAVAILABLE"
                 else -> "HTTP_${res.code}"
             }
+            val msg = classifyHttpError(res.code, res.body, refId, cfRay)
+            logger?.invoke("ERROR", "gateway_plan", refId, latencyMs, "http_${res.code}", errCode, "cfRay=${cfRay.ifEmpty { "none" }} $msg")
             return PlanResponse(
                 ok = false,
                 httpCode = res.code,
                 errorCode = errCode,
-                errorMessage = classifyHttpError(res.code, res.body)
+                errorMessage = msg,
+                diagRefId = refId,
+                cfRay = cfRay,
+                latencyMs = latencyMs
             )
         }
-        return parseAndValidatePlanBody(res.code, res.body)
+        val parsed = parseAndValidatePlanBody(res.code, res.body, refId, cfRay, latencyMs)
+        logger?.invoke(
+            if (parsed.ok) "INFO" else "ERROR",
+            "gateway_plan",
+            refId,
+            latencyMs,
+            if (parsed.ok) "ok" else parsed.errorCode,
+            parsed.errorCode,
+            "http=${res.code} steps=${parsed.steps.size} cfRay=${cfRay.ifEmpty { "none" }}"
+        )
+        return parsed
     }
 
     companion object {
@@ -254,7 +322,14 @@ class AuremAiGateway(
             }
         }
 
-        fun parseAndValidatePlanBody(httpCode: Int, rawBody: String): PlanResponse {
+        fun parseAndValidatePlanBody(
+            httpCode: Int,
+            rawBody: String,
+            diagRefId: String = "",
+            cfRay: String = "",
+            latencyMs: Long = 0L
+        ): PlanResponse {
+            val suffix = formatRefSuffix(diagRefId, cfRay)
             val json = try {
                 JSONObject(rawBody)
             } catch (_: Exception) {
@@ -262,7 +337,10 @@ class AuremAiGateway(
                     ok = false,
                     httpCode = httpCode,
                     errorCode = "INVALID_RESPONSE",
-                    errorMessage = "Cloud AI returned an unreadable response."
+                    errorMessage = "Cloud AI returned an unreadable response (HTTP $httpCode).$suffix",
+                    diagRefId = diagRefId,
+                    cfRay = cfRay,
+                    latencyMs = latencyMs
                 )
             }
 
@@ -272,7 +350,10 @@ class AuremAiGateway(
                     ok = false,
                     httpCode = httpCode,
                     errorCode = "PLANNER_REJECTED",
-                    errorMessage = errMsg.take(220)
+                    errorMessage = "${errMsg.take(220)}$suffix",
+                    diagRefId = diagRefId,
+                    cfRay = cfRay,
+                    latencyMs = latencyMs
                 )
             }
 
@@ -291,7 +372,10 @@ class AuremAiGateway(
                         ok = false,
                         httpCode = httpCode,
                         errorCode = "UNSUPPORTED_ACTION",
-                        errorMessage = "Cloud AI suggested an unsupported action ($action). Nothing was executed."
+                        errorMessage = "Cloud AI suggested an unsupported action ($action). Nothing was executed.$suffix",
+                        diagRefId = diagRefId,
+                        cfRay = cfRay,
+                        latencyMs = latencyMs
                     )
                 }
                 val safeStep = JSONObject().apply {
@@ -310,25 +394,48 @@ class AuremAiGateway(
                     ok = false,
                     httpCode = httpCode,
                     errorCode = "EMPTY_PLAN",
-                    errorMessage = "Cloud AI could not understand that command. Try rephrasing."
+                    errorMessage = "Cloud AI could not understand that command. Try rephrasing.$suffix",
+                    diagRefId = diagRefId,
+                    cfRay = cfRay,
+                    latencyMs = latencyMs
                 )
             }
             return PlanResponse(
                 ok = true,
                 httpCode = httpCode,
                 steps = validatedSteps,
-                question = question
+                question = question,
+                diagRefId = diagRefId,
+                cfRay = cfRay,
+                latencyMs = latencyMs
             )
         }
 
-        fun classifyHttpError(httpCode: Int, rawBody: String): String {
+        private fun formatRefSuffix(diagRefId: String, cfRay: String): String {
+            val parts = mutableListOf<String>()
+            if (diagRefId.isNotBlank()) parts.add("Ref: $diagRefId")
+            if (cfRay.isNotBlank()) parts.add("CF-Ray: $cfRay")
+            return if (parts.isEmpty()) "" else " [${parts.joinToString(" | ")}]"
+        }
+
+        fun classifyHttpError(
+            httpCode: Int,
+            rawBody: String,
+            diagRefId: String = "",
+            cfRay: String = ""
+        ): String {
             val serverMsg = try {
                 val j = JSONObject(rawBody)
-                j.optString("error", "").ifBlank { j.optString("message", "") }
+                j.optString("error", "").ifBlank { j.optString("message", "") }.let { msg ->
+                    val code = j.optString("code", "").trim()
+                    if (code.isNotEmpty() && !msg.contains(code, ignoreCase = true)) "$msg ($code)" else msg
+                }
             } catch (_: Exception) {
                 ""
             }.trim().take(180)
-            return when (httpCode) {
+            val suffix = formatRefSuffix(diagRefId, cfRay)
+            val core = when (httpCode) {
+                400 -> serverMsg.ifBlank { "Gateway rejected request payload schema (HTTP 400). Verify command and Worker auth contract." }
                 401 -> serverMsg.ifBlank { "AI session unauthorized (HTTP 401). Check Google Sign-In and Owner Control access." }
                 403 -> serverMsg.ifBlank { "Cloud AI access denied for this device (HTTP 403)." }
                 429 -> serverMsg.ifBlank { "Cloud AI rate limit reached (HTTP 429). Wait a moment or use offline commands." }
@@ -336,6 +443,7 @@ class AuremAiGateway(
                 503 -> serverMsg.ifBlank { "AI planner temporarily unavailable (HTTP 503). Offline commands still work." }
                 else -> serverMsg.ifBlank { "AI planner request failed (HTTP $httpCode)." }
             }
+            return "$core$suffix"
         }
 
         fun classifyNetworkError(error: Throwable): String = when (error) {
@@ -347,6 +455,19 @@ class AuremAiGateway(
     }
 
     object DefaultHttpsExecutor : HttpExecutor {
+        private fun readHeaders(conn: HttpsURLConnection): Map<String, String> {
+            val out = linkedMapOf<String, String>()
+            try {
+                for ((k, v) in conn.headerFields) {
+                    if (k != null && !v.isNullOrEmpty()) {
+                        out[k] = v.firstOrNull().orEmpty()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            return out
+        }
+
         override fun get(url: String, timeoutMs: Int): HttpResult {
             var conn: HttpsURLConnection? = null
             return try {
@@ -364,7 +485,7 @@ class AuremAiGateway(
                 } catch (_: Exception) {
                     ""
                 }
-                HttpResult(code = code, body = body)
+                HttpResult(code = code, body = body, headers = readHeaders(conn))
             } catch (e: Exception) {
                 HttpResult(code = 0, body = "", error = e)
             } finally {
@@ -396,7 +517,7 @@ class AuremAiGateway(
                 } catch (_: Exception) {
                     ""
                 }
-                HttpResult(code = code, body = body)
+                HttpResult(code = code, body = body, headers = readHeaders(conn))
             } catch (e: Exception) {
                 HttpResult(code = 0, body = "", error = e)
             } finally {

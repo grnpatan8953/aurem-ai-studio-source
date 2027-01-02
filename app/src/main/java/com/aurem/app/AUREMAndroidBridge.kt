@@ -1944,10 +1944,11 @@ class AUREMAndroidBridge(private val activity: Activity) {
             val resultJson = if (gateway == null) {
                 JSONObject()
                     .put("ok", false)
+                    .put("errorCode", "UNAVAILABLE")
                     .put("errorMessage", "AI gateway unavailable.")
                     .toString()
             } else {
-                gateway.checkHealth().toJson().toString()
+                gateway.checkHealth(corrId = requestId).toJson().toString()
             }
             activity.runOnUiThread {
                 webViewCallback(
@@ -1959,12 +1960,31 @@ class AUREMAndroidBridge(private val activity: Activity) {
 
     @JavascriptInterface
     fun requestAuremAiPlan(command: String, cloudConsent: Boolean, contextHintJson: String, requestId: String) {
+        val mainAct = activity as? MainActivity
+        mainAct?.getAuremLogRecorder()?.record(
+            level = "INFO",
+            source = "KT",
+            module = "ai_bridge",
+            op = "request_plan",
+            corrId = requestId,
+            detail = "consent=$cloudConsent cmdLen=${command.length}"
+        )
         val blockedMsg = checkBridgeEnforcementBlocked()
         if (blockedMsg != null) {
+            mainAct?.getAuremLogRecorder()?.record(
+                level = "WARN",
+                source = "KT",
+                module = "ai_bridge",
+                op = "blocked_by_owner",
+                corrId = requestId,
+                result = "blocked",
+                detail = blockedMsg
+            )
             val blockedJson = JSONObject()
                 .put("ok", false)
                 .put("errorCode", "BLOCKED")
-                .put("errorMessage", blockedMsg)
+                .put("diagRefId", requestId)
+                .put("errorMessage", "$blockedMsg [Ref: $requestId]")
                 .toString()
             activity.runOnUiThread {
                 webViewCallback(
@@ -1974,15 +1994,21 @@ class AUREMAndroidBridge(private val activity: Activity) {
             return
         }
         aiExecutor.execute {
-            val gateway = (activity as? MainActivity)?.getAuremAiGateway()
+            val gateway = mainAct?.getAuremAiGateway()
             val resJson = if (gateway == null) {
                 JSONObject()
                     .put("ok", false)
                     .put("errorCode", "UNAVAILABLE")
-                    .put("errorMessage", "AI gateway is not initialized.")
+                    .put("diagRefId", requestId)
+                    .put("errorMessage", "AI gateway is not initialized. [Ref: $requestId]")
                     .toString()
             } else {
-                gateway.requestPlan(command, cloudConsent, contextHintJson).toJson().toString()
+                gateway.requestPlan(
+                    command = command,
+                    cloudConsent = cloudConsent,
+                    contextHintJson = contextHintJson,
+                    corrId = requestId
+                ).toJson().toString()
             }
             activity.runOnUiThread {
                 webViewCallback(
@@ -1993,8 +2019,18 @@ class AUREMAndroidBridge(private val activity: Activity) {
     }
 
     @JavascriptInterface
+    fun getOwnerAuthDiagnostic(): String {
+        return (activity as? MainActivity)?.getOwnerAuthDiagnosticJson() ?: "{\"status\":\"UNAVAILABLE\",\"blocked\":true}"
+    }
+
+    @JavascriptInterface
     fun startAuremAiVoice(languageTag: String) {
         runOnMainActivity { it.startAuremAiVoiceWithPermission(languageTag) }
+    }
+
+    @JavascriptInterface
+    fun requestAuremAiWakePermission() {
+        runOnMainActivity { it.requestAuremAiWakePermission() }
     }
 
     @JavascriptInterface
@@ -2019,9 +2055,103 @@ class AUREMAndroidBridge(private val activity: Activity) {
     }
 
     @JavascriptInterface
+    fun setAuremAiWakeSettings(jsonRaw: String): String {
+        val mainAct = activity as? MainActivity ?: return "{}"
+        return mainAct.setAuremAiWakeSettings(jsonRaw)
+    }
+
+    @JavascriptInterface
+    fun notifyAuremAiCommandCompleted(summary: String, needsClarification: Boolean) {
+        runOnMainActivity { it.notifyAuremAiCommandCompleted(summary, needsClarification) }
+    }
+
+    @JavascriptInterface
+    fun cancelAuremAiHandsFree() {
+        runOnMainActivity { it.cancelAuremAiHandsFree() }
+    }
+
+    @JavascriptInterface
     fun getAuremAiVoiceState(): String {
         val mainAct = activity as? MainActivity ?: return "{}"
         return mainAct.getAuremAiVoiceStateJson()
+    }
+
+    // ---- Shared Application-Wide Log Recorder Bridge ----
+
+    @JavascriptInterface
+    fun startAuremLogRecording(snapshotJson: String): String {
+        val rec = (activity as? MainActivity)?.getAuremLogRecorder() ?: return "{}"
+        return rec.startSession(snapshotJson).toString()
+    }
+
+    @JavascriptInterface
+    fun endAuremLogRecording(): String {
+        val rec = (activity as? MainActivity)?.getAuremLogRecorder() ?: return "{}"
+        return rec.endSession().toString()
+    }
+
+    @JavascriptInterface
+    fun clearAuremLogRecording(): String {
+        val rec = (activity as? MainActivity)?.getAuremLogRecorder() ?: return "{}"
+        return rec.clearSession().toString()
+    }
+
+    @JavascriptInterface
+    fun isAuremLogRecording(): Boolean {
+        return (activity as? MainActivity)?.getAuremLogRecorder()?.isRecording() ?: false
+    }
+
+    @JavascriptInterface
+    fun getAuremLogState(): String {
+        return (activity as? MainActivity)?.getAuremLogRecorder()?.getStateJson() ?: "{\"recording\":false,\"hasLog\":false,\"eventCount\":0}"
+    }
+
+    @JavascriptInterface
+    fun recordAuremLogEvent(
+        level: String,
+        module: String,
+        op: String,
+        corrId: String,
+        durationMs: Long,
+        result: String,
+        errorCode: String,
+        detail: String
+    ) {
+        (activity as? MainActivity)?.getAuremLogRecorder()?.record(
+            level = level,
+            source = "JS",
+            module = module,
+            op = op,
+            corrId = corrId,
+            durationMs = durationMs,
+            result = result,
+            errorCode = errorCode,
+            detail = detail
+        )
+    }
+
+    @JavascriptInterface
+    fun getAuremFullLogText(): String {
+        return (activity as? MainActivity)?.getAuremLogRecorder()?.getFormattedLog() ?: ""
+    }
+
+    @JavascriptInterface
+    fun getAuremLastErrorText(): String {
+        return (activity as? MainActivity)?.getAuremLogRecorder()?.getLastErrorFormatted() ?: ""
+    }
+
+    @JavascriptInterface
+    fun copyAuremLog(lastErrorOnly: Boolean): Boolean {
+        val rec = (activity as? MainActivity)?.getAuremLogRecorder() ?: return false
+        val text = if (lastErrorOnly) rec.getLastErrorFormatted() else rec.getFormattedLog()
+        val label = if (lastErrorOnly) "AUREM Last Error" else "AUREM Diagnostic Log"
+        return rec.copyToClipboard(activity, text, label)
+    }
+
+    @JavascriptInterface
+    fun shareAuremLog(): Boolean {
+        val rec = (activity as? MainActivity)?.getAuremLogRecorder() ?: return false
+        return rec.shareLogFile(activity)
     }
 }
 

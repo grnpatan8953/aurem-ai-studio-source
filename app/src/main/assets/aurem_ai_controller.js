@@ -15,9 +15,17 @@ import {
   createAiContext
 } from './aurem_ai_planner.js';
 
-export function createAiController({ handlers = {}, confirmAction = null } = {}) {
+export function createAiController({ handlers = {}, confirmAction = null, onLog = null } = {}) {
   let context = createAiContext();
   const dupGuard = createDuplicateGuard(3500);
+
+  function emitLog(level, op, corrId, durationMs, result, errorCode, detail) {
+    if (typeof onLog === 'function') {
+      try { onLog(level, 'ai_controller', op, { corrId, durationMs, result, errorCode, detail }); } catch (_) {}
+    } else if (typeof window !== 'undefined' && typeof window.auremLogEvent === 'function') {
+      try { window.auremLogEvent(level, 'ai_controller', op, { corrId, durationMs, result, errorCode, detail }); } catch (_) {}
+    }
+  }
 
   function getContext() {
     return { ...context };
@@ -32,12 +40,14 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
     context = { ...context, ...patch };
   }
 
-  async function executePlan(rawPlan, { nowMs = Date.now(), skipConfirm = false } = {}) {
+  async function executePlan(rawPlan, { nowMs = Date.now(), skipConfirm = false, corrId = '' } = {}) {
     const validated = validateAiPlan(rawPlan);
     if (!validated.ok) {
+      emitLog('ERROR', 'validate_plan', corrId, 0, 'rejected', 'INVALID_PLAN', validated.error || 'Plan rejected');
       return {
         ok: false,
         partial: false,
+        corrId,
         summary: validated.error || 'Plan rejected by safety validator.',
         stepResults: [],
         cards: [],
@@ -46,10 +56,12 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
     }
 
     if (dupGuard.shouldBlock(validated, nowMs)) {
+      emitLog('WARN', 'duplicate_guard', corrId, 0, 'blocked', 'DUPLICATE', 'Duplicate mutating plan skipped');
       return {
         ok: false,
         duplicateBlocked: true,
         partial: false,
+        corrId,
         summary: 'Same action just ran a moment ago — skipped to prevent duplicates.',
         stepResults: [],
         cards: [],
@@ -60,14 +72,18 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
     const stepResults = [];
     const cards = [];
     let failed = false;
+    let needsClarification = false;
 
     for (let i = 0; i < validated.steps.length; i++) {
       const step = validated.steps[i];
+      const stepStart = Date.now();
+      emitLog('INFO', `step_${step.action}`, corrId, -1, 'start', '', `step=${i + 1}/${validated.steps.length}`);
 
       // Confirmation gate for destructive / print / replace operations
       if (step.requiresConfirm && !skipConfirm && typeof confirmAction === 'function') {
         const okToProceed = await confirmAction(step);
         if (!okToProceed) {
+          emitLog('INFO', `step_${step.action}`, corrId, Date.now() - stepStart, 'cancelled', '', 'User declined confirmation');
           stepResults.push({
             index: i,
             action: step.action,
@@ -82,6 +98,7 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
 
       const fn = handlers[step.action];
       if (typeof fn !== 'function') {
+        emitLog('ERROR', `step_${step.action}`, corrId, Date.now() - stepStart, 'missing_handler', 'NO_HANDLER', step.action);
         stepResults.push({
           index: i,
           action: step.action,
@@ -96,6 +113,7 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
         const out = await fn(step.args, getContext());
         if (!out || out.ok === false) {
           const msg = out?.message || `Could not complete "${step.label}".`;
+          emitLog('ERROR', `step_${step.action}`, corrId, Date.now() - stepStart, 'failed', out?.errorCode || 'STEP_FAILED', msg);
           stepResults.push({
             index: i,
             action: step.action,
@@ -106,8 +124,12 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
           if (out?.card) cards.push(out.card);
           failed = true;
           // Stop dependent steps immediately on failure
+          if (i + 1 < validated.steps.length) {
+            emitLog('INFO', 'dependent_steps', corrId, -1, 'skipped', '', `skipped=${validated.steps.length - i - 1}`);
+          }
           break;
         }
+        emitLog('INFO', `step_${step.action}`, corrId, Date.now() - stepStart, 'ok', '', out.message || step.label);
         stepResults.push({
           index: i,
           action: step.action,
@@ -115,6 +137,7 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
           message: out.message || `Completed ${step.label}.`,
           data: out.data || null
         });
+        if (out.pendingClarification || step.action === 'clarify') needsClarification = true;
         updateContext({
           lastAction: step.action,
           lastResultSummary: out.message || '',
@@ -123,11 +146,13 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
         });
         if (out.card) cards.push(out.card);
       } catch (err) {
+        const errMsg = err?.message || `Error during "${step.label}".`;
+        emitLog('ERROR', `step_${step.action}`, corrId, Date.now() - stepStart, 'exception', err?.name || 'Error', errMsg);
         stepResults.push({
           index: i,
           action: step.action,
           ok: false,
-          message: err?.message || `Error during "${step.label}".`
+          message: errMsg
         });
         failed = true;
         break;
@@ -147,6 +172,8 @@ export function createAiController({ handlers = {}, confirmAction = null } = {})
     return {
       ok: !failed,
       partial,
+      needsClarification,
+      corrId,
       source: validated.source,
       summary,
       stepResults,

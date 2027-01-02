@@ -34,6 +34,7 @@ import {mountVkf9Manager} from './vkf9_manager.js';
 import {FOCUS_STORAGE_KEYS,extractFocusOfferEntriesFromSheets,compareFocusTransitions} from './focus_transition.js';
 import {PERMANENT_STORAGE_KEY,extractPermanentEntriesFromSheets} from './permanent_offers.js';
 import {mountAuremAi} from './aurem_ai.js';
+import {mountAuremLogRecorder,logEvent} from './aurem_logger.js';
 
 const $=id=>document.getElementById(id);
 
@@ -558,7 +559,7 @@ function chooseScannerManual(){showScannerCandidate('',true,'Manual entry. Type 
 function resetScannerNumbers(){hideScannerCandidate();ocrSamples=[];$('scannerManual').classList.remove('hidden');scannerStatus('Looking for barcode…')}
 $('scannerModeBarcode')?.addEventListener('click',()=>{scannerMode='barcode';runScannerMode()});$('scannerModeNumbers')?.addEventListener('click',()=>{scannerMode='numbers';runScannerMode()});$('sharedScannerClose')?.addEventListener('click',closeSharedScanner);$('scannerCandidateConfirm')?.addEventListener('click',confirmScannerCandidate);$('scannerCandidateRetake')?.addEventListener('click',resetScannerNumbers);$('scannerEditNumber')?.addEventListener('click',()=>{const input=$('scannerCandidateInput');input.readOnly=false;input.focus();$('scannerEditNumber').textContent='Editing number'});$('scannerManual')?.addEventListener('click',chooseScannerManual);$('sharedScannerDialog')?.addEventListener('cancel',closeSharedScanner);
 async function startCoreOcr(){if(!ready())return toast('Import stock first.');window.auremOpenScanner(value=>findScan(value,true),'numbers')}
-const ready=()=>!!state.master?.productCount;
+const ready=()=>Boolean(state.master?.productCount)||Object.keys(state.master?.products||{}).length>0;
 
 const humanDate=v=>v?new Date(v).toLocaleString('en-IN'):'not loaded';
 
@@ -675,6 +676,7 @@ async function importReports(){
   eanLibrary=applied.eanLibrary;
   setImportProgress(92,'Saving locally…');await importYield();
   await persistImportedState({writeMaster:!!(reg||(ean&&state.master)),writeLibrary:!!(reg||ean)});
+  logEvent('INFO','import','datasets_persisted',{result:'ok',detail:`stock=${Object.keys(state.master?.products||{}).length} ean=${Object.keys(eanLibrary||{}).length} focus=${(state.focus||[]).length} ncFocus=${(state.nonCoreFocus||[]).length} perm=${(state.permanent||[]).length}`});
   if(month||(f&&p)||ncFocus){
    try{
     const nowIso=new Date(Date.now()).toISOString();
@@ -911,6 +913,7 @@ function findScan(raw,fromCamera=false){
   const existingGroup=findGroupVariants(state.selected,result.code,baseKeyOf);
   if(existingGroup.length>0){
    state.duplicates++;
+   logEvent('INFO','core_scan','repeat_detected',{result:'dialog',detail:`code=${result.code} variants=${existingGroup.length}`});
    const baseChoice=initialChoice(result.code);
    const prodName=state.selected[existingGroup[0][0]]?.name||result.product.name||result.code;
    $('barcodeInput').value='';
@@ -1818,7 +1821,8 @@ async function shareWhatsApp(){if(!(await window.auremEnsureOwnerAccess()))retur
   });
   if(window.AUREMNative){toast(res.cached?"Opening WhatsApp with cached PDF…":"Opening WhatsApp with PDF…");}
   else{toast("WhatsApp sharing is active in the installed Android app.");}
- }catch(e){toast("WhatsApp share failed: "+e.message)}finally{if(b)b.disabled=false}
+  logEvent('INFO','export','share_whatsapp',{result:'ok',detail:`pages=${pages.length} paper=${state.paperSelection||'ALL'} cached=${Boolean(res.cached)}`});
+ }catch(e){logEvent('ERROR','export','share_whatsapp',{result:'failed',detail:e?.message||String(e)});toast("WhatsApp share failed: "+e.message)}finally{if(b)b.disabled=false}
 }
 
 async function downloadPdf(){if(!(await window.auremEnsureOwnerAccess()))return;const problem=allBoardChecks();if(problem)return toast(problem);const b=$('downloadTestPdf');b.disabled=true;b.textContent='Generating PDF…';
@@ -1843,8 +1847,9 @@ async function downloadPdf(){if(!(await window.auremEnsureOwnerAccess()))return;
   const totalSec=((performance.now()-pdfStarted)/1000).toFixed(2);
   b.textContent=`PDF ready · ${totalSec}s`;
   if(pipeline||res.diagnostics)console.info('AUREM PDF stage timings',res.diagnostics||pipeline);
+  logEvent('INFO','export','save_pdf',{durationMs:Math.round(Number(totalSec)*1000),result:'ok',detail:`pages=${pages.length} paper=${state.paperSelection||'ALL'} cached=${Boolean(res.cached)}`});
   toast(res.cached?'Saved cached PDF to Downloads/AUREM…':(window.AUREMNative?'Saving PDF to Downloads/AUREM…':'AUREM PDF saved.'));
- }catch(e){toast('PDF failed: '+e.message)}finally{b.disabled=false;b.textContent='Save PDF'}
+ }catch(e){logEvent('ERROR','export','save_pdf',{result:'failed',detail:e?.message||String(e)});toast('PDF failed: '+e.message)}finally{b.disabled=false;b.textContent='Save PDF'}
 }
 
 let corePrintInFlight=false;
@@ -1878,6 +1883,7 @@ async function printPreview(){
     action:'print',
     jobTitle:'AUREM BOARDS ('+(state.paperSelection||'ALL')+')'
    });
+   logEvent('INFO','print','core_print',{result:'ok',detail:`pages=${pages.length} paper=${state.paperSelection||'ALL'} mode=${state.printMode||'standard'}`});
 
    await recordPrintJob(pages);
 
@@ -1913,6 +1919,7 @@ function setAppMode(targetMode){
   renderOwnerAccessLock();
   return;
  }
+ logEvent('INFO','nav','mode_switch',{detail:`mode=${targetMode}`});
 
  const modeButtons={
 
@@ -2494,32 +2501,67 @@ const searchStockForAi=rawQuery=>{
  const top=hits.slice(0,5);
  return{ok:true,message:`Found ${hits.length} matches for "${q}". Specify a pack size (like 500g) or tap an option below.`,pendingClarification:{kind:'stock_disambiguation',query:q},contextPatch:{lastQuery:q,lastProductCodes:[],lastCandidates:top.map(h=>h.code)},card:{title:`${hits.length} matching products`,body:top.map(h=>`• ${h.p.name} (${h.code}) · SP ₹${h.p.retail||'—'}`).join('\n'),actions:top.slice(0,3).map(h=>({label:h.p.name.slice(0,22),type:'prepare_core',code:h.code}))}};
 };
+window.auremGetDatasetStatus=()=>({
+ stockLoaded:ready(),
+ stockCount:Object.keys(state.master?.products||{}).length,
+ eanCount:Object.keys(eanLibrary||{}).length,
+ coreFocusLoaded:Array.isArray(state.focus)&&state.focus.length>0,
+ coreFocusCount:(state.focus||[]).length,
+ nonCoreFocusLoaded:Array.isArray(state.nonCoreFocus)&&state.nonCoreFocus.length>0,
+ nonCoreFocusCount:(state.nonCoreFocus||[]).length,
+ permanentLoaded:Array.isArray(state.permanent)&&state.permanent.length>0,
+ permanentCount:(state.permanent||[]).length,
+ selectedCoreCount:Object.keys(state.selected||{}).length,
+ theme:state.theme||'dark',
+ walkStatus:state.walkStatus||'in-progress'
+});
+mountAuremLogRecorder({getSnapshot:()=>window.auremGetDatasetStatus(),toast});
+logEvent('INFO','startup','app_mounted',{detail:`stock=${Object.keys(state.master?.products||{}).length} focus=${(state.focus||[]).length}`});
 mountAuremAi({
  toast,
  handlers:{
   search_stock:async args=>searchStockForAi(args.query),
-  check_focus:async()=>{
+  check_focus:async args=>{
    const sum=await window.auremGetOfferSummary?.();
-   if(!sum)return{ok:false,message:'Offer Manager is still loading.'};
+   if(!sum)return{ok:false,errorCode:'OFFER_UNAVAILABLE',message:'Offer Manager is still loading. Open Offer Manager once and retry.'};
+   if(sum.loadError)return{ok:false,errorCode:'OFFER_LOAD_ERROR',message:`Offer Manager could not load saved data: ${sum.loadError}`};
    const f=sum.focus;
-   return{ok:true,message:`FOCUS: ${f.needUpdate} not updated, ${f.matched} updated, ${f.needsReview} review.`,contextPatch:{lastSection:'focus'},card:{title:'FOCUS Summary',body:`Updated: ${f.matched} · Not Updated: ${f.needUpdate} · Review: ${f.needsReview} · Not Found: ${f.notFound}`,actions:[{label:'View Results',type:'open_section',section:'focus'},{label:'Open Transition',type:'open_section',section:'transition'}]}};
+   const scope=String(args?.scope||'all').toLowerCase();
+   if(scope==='core'){
+    if(!f?.core?.hasData)return{ok:false,errorCode:'FOCUS_CORE_MISSING',message:'No CORE FOCUS list or snapshot is imported yet.',card:{title:'CORE FOCUS',body:'Import CORE Focus/Perm file in IMPORT or Offer Manager.',actions:[{label:'Open Offer Manager',type:'open_section',section:'focus'}]}};
+    const c=f.core;
+    return{ok:true,message:`CORE FOCUS (${c.sourceFile||'loaded'}): ${c.needUpdate} not updated, ${c.matched} updated, ${c.needsReview} review.`,contextPatch:{lastSection:'focus'},card:{title:'CORE FOCUS Summary',body:`Total: ${c.total} · Updated: ${c.matched} · Not Updated: ${c.needUpdate} · Review: ${c.needsReview} · Below Cost: ${c.belowCost}`,actions:[{label:'View Results',type:'open_section',section:'focus'},{label:'Open Transition',type:'open_section',section:'transition'}]}};
+   }
+   if(scope==='noncore'){
+    if(!f?.noncore?.hasData)return{ok:false,errorCode:'FOCUS_NC_MISSING',message:'No NON-CORE FOCUS list or snapshot is imported yet.',card:{title:'NON-CORE FOCUS',body:'Import NON-CORE Focus file in IMPORT or Offer Manager.',actions:[{label:'Open Offer Manager',type:'open_section',section:'focus'}]}};
+    const n=f.noncore;
+    return{ok:true,message:`NON-CORE FOCUS (${n.sourceFile||'loaded'}): ${n.needUpdate} not updated, ${n.matched} updated, ${n.needsReview} review.`,contextPatch:{lastSection:'focus'},card:{title:'NON-CORE FOCUS Summary',body:`Total: ${n.total} · Updated: ${n.matched} · Not Updated: ${n.needUpdate} · Review: ${n.needsReview} · Below Cost: ${n.belowCost}`,actions:[{label:'View Results',type:'open_section',section:'focus'}]}};
+   }
+   if(!f?.hasData){
+    return{ok:false,errorCode:'FOCUS_MISSING',message:'No FOCUS offer file or snapshot is imported yet.',card:{title:'FOCUS Summary',body:'Import CORE or NON-CORE Focus file first.',actions:[{label:'Open Import',type:'open_section',section:'import'},{label:'Open Offer Manager',type:'open_section',section:'focus'}]}};
+   }
+   const extra=!f.hasStock?' (Stock Report not loaded — import REG-STAT to compare current SP.)':'';
+   return{ok:true,message:`FOCUS: ${f.needUpdate} not updated, ${f.matched} updated, ${f.needsReview} review.${extra}`,contextPatch:{lastSection:'focus'},card:{title:'FOCUS Summary',body:`Total: ${f.total} · Updated: ${f.matched} · Not Updated: ${f.needUpdate} · Review: ${f.needsReview} · Below Cost: ${f.belowCost}${f.core?.hasData?`\nCORE: ${f.core.needUpdate} pending`:''}${f.noncore?.hasData?`\nNON-CORE: ${f.noncore.needUpdate} pending`:''}`,actions:[{label:'View Results',type:'open_section',section:'focus'},{label:'Open Transition',type:'open_section',section:'transition'}]}};
   },
   check_permanent:async()=>{
    const sum=await window.auremGetOfferSummary?.();
-   const pm=sum?.permanent;
-   if(!pm||pm.status==='empty')return{ok:false,message:'No PERMANENT offers sheet imported yet.'};
-   return{ok:true,message:`PERMANENT: ${pm.notUpdated} below minimum discount, ${pm.updated} updated, ${pm.belowCost} below cost.`,contextPatch:{lastSection:'permanent'},card:{title:'PERMANENT Offers',body:`Updated: ${pm.updated} · Below Min Disc: ${pm.notUpdated} · Below Cost: ${pm.belowCost}`,actions:[{label:'View Results',type:'open_section',section:'permanent'}]}};
+   if(!sum)return{ok:false,errorCode:'OFFER_UNAVAILABLE',message:'Offer Manager is still loading.'};
+   if(sum.loadError)return{ok:false,errorCode:'OFFER_LOAD_ERROR',message:`Offer Manager load error: ${sum.loadError}`};
+   const pm=sum.permanent;
+   if(!pm||!pm.hasData)return{ok:false,errorCode:'PERM_MISSING',message:'No PERMANENT offers sheet imported yet.',card:{title:'PERMANENT Offers',body:'Import the CORE Focus/Perm file or Permanent sheet first.',actions:[{label:'Open Permanent',type:'open_section',section:'permanent'}]}};
+   return{ok:true,message:`PERMANENT: ${pm.notUpdated} below minimum discount, ${pm.updated} updated, ${pm.belowCost} below cost.`,contextPatch:{lastSection:'permanent'},card:{title:'PERMANENT Offers',body:`Total: ${pm.total} · Updated: ${pm.updated} · Below Min Disc: ${pm.notUpdated} · Below Cost: ${pm.belowCost} · Warnings: ${pm.warnings}`,actions:[{label:'View Results',type:'open_section',section:'permanent'}]}};
   },
   check_below_cost:async()=>{
    const sum=await window.auremGetVkf9Summary?.();
    const bc=sum?.belowCost;
-   if(!bc||bc.status==='not_loaded')return{ok:false,message:'Open VKF9 → Below Cost Checker and import ITEM_MASTER_EXPORT first.',card:{title:'Below Cost Checker',body:'Import ITEM_MASTER_EXPORT to evaluate below-cost permissions.',actions:[{label:'Open Section',type:'open_section',section:'below_cost'}]}};
-   return{ok:true,message:`Below Cost Checker: ${bc.exceeded} exceeded item(s), ${bc.review} needing review.`,contextPatch:{lastSection:'below_cost'},card:{title:'Below Cost Checker',body:`Exceeded: ${bc.exceeded} · Review: ${bc.review}`,actions:[{label:'View Results',type:'open_section',section:'below_cost'},{label:'Export Excel',type:'click_id',id:'vkf9BccExportBtn'}]}};
+   if(!sum||!sum.itemMasterLoaded||!bc||bc.status==='not_loaded')return{ok:false,errorCode:'BCC_NOT_LOADED',message:'Open VKF9 → Below Cost Checker and import ITEM_MASTER_EXPORT first.',card:{title:'Below Cost Checker',body:'Import ITEM_MASTER_EXPORT to evaluate below-cost permissions.',actions:[{label:'Open Section',type:'open_section',section:'below_cost'}]}};
+   return{ok:true,message:`Below Cost Checker: ${bc.exceeded} exceeded item(s), ${bc.review} needing review.`,contextPatch:{lastSection:'below_cost'},card:{title:'Below Cost Checker',body:`Item Master: ${sum.itemMasterCount} items · Exceeded: ${bc.exceeded} · Review: ${bc.review}`,actions:[{label:'View Results',type:'open_section',section:'below_cost'},{label:'Export Excel',type:'click_id',id:'vkf9BccExportBtn'}]}};
   },
   compare_transition:async()=>{
    const sum=await window.auremGetOfferSummary?.();
-   const tr=sum?.transition;
-   if(!tr)return{ok:false,message:'No active FOCUS transition comparison yet. Open Transition to compare two files.',card:{title:'FOCUS Transition',body:'Select two FOCUS files to compare CODE + Offer SP.',actions:[{label:'Open Section',type:'open_section',section:'transition'}]}};
+   if(!sum)return{ok:false,errorCode:'OFFER_UNAVAILABLE',message:'Offer Manager is still loading.'};
+   const tr=sum.transition;
+   if(!tr)return{ok:false,errorCode:'TRANSITION_MISSING',message:'No active FOCUS transition comparison yet. Open Transition to compare two files.',card:{title:'FOCUS Transition',body:'Select two FOCUS files to compare CODE + Offer SP.',actions:[{label:'Open Section',type:'open_section',section:'transition'}]}};
    return{ok:true,message:`Transition (${tr.kind}): ${tr.prepare} to prepare, ${tr.priceChanged} price changed, ${tr.remove} to remove.`,contextPatch:{lastSection:'transition',lastProductCodes:tr.prepareCodes||[]},card:{title:`Transition · ${tr.kind}`,body:`Prepare: ${tr.prepare} · Changed: ${tr.priceChanged} · Remove: ${tr.remove} · Keep: ${tr.keep}`,actions:[{label:'View Results',type:'open_section',section:'transition'},{label:'Prepare Boards',type:'prepare_codes',codes:tr.prepareCodes||[]}]}};
   },
   prepare_boards:async(args,ctx)=>{
@@ -2533,7 +2575,7 @@ mountAuremAi({
     setAppMode('core');selectTab('boards');
     return{ok:true,message:'Opened CORE Boards ready for editing.',contextPatch:{lastSection:'core_boards'}};
    }
-   if(!ready())return{ok:false,message:'Import REG-STAT Stock Report first before preparing boards.'};
+   if(!ready())return{ok:false,errorCode:'STOCK_MISSING',message:'Import REG-STAT Stock Report first before preparing boards.'};
    const rawSize=args.size||ctx.lastBoardSize||'1/8';
    const mappedSize=rawSize==='1/9'?'1/8':rawSize;
    const entries=[];
@@ -2545,7 +2587,7 @@ mountAuremAi({
     const nextCopies=args.deltaCopies?(Math.min(300,(Number(prev?.copies)||1)+Number(args.deltaCopies))):(Number(args.copies)||Number(prev?.copies)||1);
     entries.push({code:canon,size:mappedSize,copies:nextCopies});
    }
-   if(!entries.length)return{ok:false,message:'No matching CORE products found to prepare boards.'};
+   if(!entries.length)return{ok:false,errorCode:'NO_MATCHING_CORE',message:'No matching CORE products found to prepare boards.'};
    const res=await window.auremAddBulkCoreBoards(entries,{mode:args.mode||'merge'});
    const labelSize=mappedSize==='1/8'?'1/9':mappedSize;
    return{ok:true,message:`Prepared ${res.added+res.updated} CORE board(s) (${labelSize}).`,contextPatch:{lastProductCodes:entries.map(e=>e.code),lastBoardSize:labelSize,hasSelection:true,selectedCount:Object.keys(state.selected||{}).length},card:{title:'Boards Prepared',body:`Added ${res.added}, updated ${res.updated} at size ${labelSize}.`,actions:[{label:'Print Preview',type:'open_section',section:'core_boards'}]}};
@@ -2566,9 +2608,9 @@ mountAuremAi({
   },
   open_section:async args=>{
    const ok=navigateAiSection(args.section);
-   return ok?{ok:true,message:`Opened ${args.section.replace('_',' ')}.`,contextPatch:{lastSection:args.section}}:{ok:false,message:`Unknown section "${args.section}".`};
+   return ok?{ok:true,message:`Opened ${args.section.replace('_',' ')}.`,contextPatch:{lastSection:args.section}}:{ok:false,errorCode:'UNKNOWN_SECTION',message:`Unknown section "${args.section}".`};
   },
-  clarify:async args=>({ok:true,message:args.question||'Could you clarify what you want to do?'})
+  clarify:async args=>({ok:true,pendingClarification:{kind:'clarify'},message:args.question||'Could you clarify what you want to do?'})
  },
  onCardAction:act=>{
   if(act.type==='open_section')navigateAiSection(act.section);

@@ -56,11 +56,12 @@ class AuremAiGatewayTest {
     }
 
     @Test
-    fun sendsNestedAuthEnvelopeAndSanitizesContextHint() {
+    fun sendsStrictWorkerContractWithoutContextFieldAndCapturesCfRay() {
         val mockHttp = MockHttpExecutor { _, _ ->
             AuremAiGateway.HttpResult(
-                200,
-                """{"ok":true,"steps":[{"action":"check_focus","args":{"filter":"pending"}}]}"""
+                code = 200,
+                body = """{"ok":true,"steps":[{"action":"check_focus","args":{"filter":"pending"}}]}""",
+                headers = mapOf("CF-Ray" to "99abc123-BOM")
             )
         }
         val gw = AuremAiGateway(
@@ -71,22 +72,24 @@ class AuremAiGatewayTest {
         val res = gw.requestPlan(
             command = "Check pending FOCUS",
             cloudConsent = true,
-            contextHintJson = """{"activeMode":"offers","lastSection":"focus","stockCost":123,"secretToken":"nope"}"""
+            contextHintJson = """{"activeMode":"offers","lastSection":"focus","stockCost":123,"secretToken":"nope"}""",
+            corrId = "ai_test_1"
         )
         assertTrue(res.ok)
         assertEquals(1, res.steps.size)
         assertEquals("check_focus", res.steps[0].getString("action"))
+        assertEquals("99abc123-BOM", res.cfRay)
+        assertEquals("ai_test_1", res.diagRefId)
         assertEquals(1, mockHttp.postCalls)
 
         val sent = JSONObject(mockHttp.lastBody)
+        val keys = sent.keys().asSequence().toSet()
+        assertEquals("Worker /v1/plan accepts strictly auth, command, cloudConsent", setOf("auth", "command", "cloudConsent"), keys)
+        assertFalse("Must NOT send unsupported top-level context field", sent.has("context"))
         assertTrue(sent.getBoolean("cloudConsent"))
         assertEquals("Check pending FOCUS", sent.getString("command"))
         assertNotNull(sent.getJSONObject("auth"))
         assertEquals("tok_test_123", sent.getJSONObject("auth").getString("clientSessionToken"))
-        val ctx = sent.getJSONObject("context")
-        assertEquals("offers", ctx.getString("activeMode"))
-        assertFalse(ctx.has("stockCost"))
-        assertFalse(ctx.has("secretToken"))
     }
 
     @Test
@@ -105,18 +108,27 @@ class AuremAiGatewayTest {
     }
 
     @Test
-    fun httpErrorStatusesDoNotRetryBlindly() {
-        val codes = listOf(401, 403, 429, 502, 503)
+    fun httpErrorStatusesDoNotRetryBlindlyAndIncludeDiagRef() {
+        val codes = listOf(400, 401, 403, 429, 502, 503)
         for (code in codes) {
-            val mockHttp = MockHttpExecutor { _, _ -> AuremAiGateway.HttpResult(code, """{"error":"err_$code"}""") }
+            val mockHttp = MockHttpExecutor { _, _ ->
+                AuremAiGateway.HttpResult(
+                    code = code,
+                    body = """{"error":"err_$code"}""",
+                    headers = mapOf("cf-ray" to "ray-$code")
+                )
+            }
             val gw = AuremAiGateway(
                 authEnvelopeProvider = { fakeAuthEnvelope() to "" },
                 httpExecutor = mockHttp
             )
-            val res = gw.requestPlan("check focus", cloudConsent = true)
+            val res = gw.requestPlan("check focus", cloudConsent = true, corrId = "ref_$code")
             assertFalse("HTTP $code should fail", res.ok)
             assertEquals("HTTP $code must never retry blindly", 1, mockHttp.postCalls)
             assertEquals(code, res.httpCode)
+            assertEquals("ray-$code", res.cfRay)
+            assertEquals("ref_$code", res.diagRefId)
+            assertTrue("Error message must include diagnostic ref ID", res.errorMessage.contains("ref_$code"))
         }
 
         val offlineHttp = MockHttpExecutor { _, _ -> AuremAiGateway.HttpResult(0, "", UnknownHostException("offline")) }

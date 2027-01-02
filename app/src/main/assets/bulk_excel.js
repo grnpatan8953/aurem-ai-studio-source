@@ -789,6 +789,7 @@ export async function readBulkFileSheets(file) {
     const b64 = await readFileAsRawBase64(file);
     const ocrPayload = await runTableOcr(b64, 'ftb-ocr');
     const parsed = parseOcrTablePayload(ocrPayload);
+    if (typeof window !== 'undefined') window.auremLogEvent?.('INFO', 'bulk_ocr', 'table_parsed', { result: parsed.items.length ? 'ok' : 'empty', detail: `rows=${parsed.items.length}` });
     if (!parsed.items.length) {
       throw Error('No readable product/offer rows found in this photo. Try a clearer crop or import Excel/CSV.');
     }

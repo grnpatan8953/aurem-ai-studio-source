@@ -209,6 +209,30 @@ class OwnerAccessManager(
         }
     }
 
+    /**
+     * Sanitized read-only diagnostic snapshot for System Check & Log Recorder.
+     * NEVER includes clientSessionToken, signatures, private keys, or idToken.
+     */
+    fun getAuthDiagnosticSnapshot(): JSONObject {
+        val d = cachedDecision
+        val hasSession = hasStoredClientSession()
+        val maskedEmail = d.accountEmail.let { email ->
+            val at = email.indexOf('@')
+            if (at > 2) email.take(2) + "***" + email.substring(at) else if (email.isNotBlank()) "***" else ""
+        }
+        return JSONObject().apply {
+            put("enforcementActive", enforcementEnabled)
+            put("status", d.status)
+            put("blocked", d.blocked)
+            put("authRequired", d.authRequired)
+            put("isOfflineError", d.isOfflineError)
+            put("hasSession", hasSession)
+            put("deviceIdShort", d.deviceIdShort)
+            put("accountEmailMasked", maskedEmail)
+            put("trustLevel", d.trustLevel)
+        }
+    }
+
     fun cachePendingFcmToken(fcmToken: String) {
         val clean = fcmToken.trim()
         if (clean.isEmpty()) return

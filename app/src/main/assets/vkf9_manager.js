@@ -1232,12 +1232,17 @@ export function mountVkf9Manager({
   window.auremGetVkf9Summary = async () => {
     await ensureLoaded(false);
     await ensureItemMasterLoaded(false);
+    recomputeBcc();
+    const activeCount = Array.isArray(records) ? records.filter(r => !r?.deleted).length : 0;
+    window.auremLogEvent?.('INFO', 'vkf9', 'summary_read', { result: 'ok', detail: `records=${activeCount} master=${Boolean(itemMasterSnap)}` });
     return {
-      recordsCount: Array.isArray(records) ? records.length : 0,
+      recordsCount: activeCount,
+      itemMasterLoaded: Boolean(itemMasterSnap && Array.isArray(itemMasterSnap.items) ? itemMasterSnap.items.length > 0 : itemMasterSnap),
+      itemMasterCount: Number(itemMasterSnap?.itemCount || itemMasterSnap?.items?.length || 0),
       belowCost: bccEval ? {
         status: bccEval.status || 'ready',
-        exceeded: Array.isArray(bccEval.exceeded) ? bccEval.exceeded.length : 0,
-        review: Array.isArray(bccEval.review) ? bccEval.review.length : 0
+        exceeded: Array.isArray(bccEval.exceeded) ? bccEval.exceeded.length : Number(bccEval.counts?.exceeded || 0),
+        review: Array.isArray(bccEval.review) ? bccEval.review.length : Number(bccEval.counts?.review || 0)
       } : { status: 'not_loaded', exceeded: 0, review: 0 }
     };
   };

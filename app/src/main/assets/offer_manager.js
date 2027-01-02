@@ -347,6 +347,7 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
         const rawB64 = await fileToRawBase64(file);
         const ocrPayload = await runTableOcr(rawB64, 'offer-ocr');
         const parsedOcr = parseOcrTablePayload(ocrPayload);
+        window.auremLogEvent?.('INFO', 'offer_ocr', 'table_parsed', { result: parsedOcr.items.length ? 'ok' : 'empty', detail: `rows=${parsedOcr.items.length} warnings=${(parsedOcr.warnings || []).length}` });
         if (!parsedOcr.items.length) {
           throw Error('No readable offer rows detected in this image. Try a clearer crop or import Excel/CSV.');
         }
@@ -1649,37 +1650,89 @@ export function mountOfferManager({ getContext = () => ({}), toast = () => {} } 
   window.auremGetOfferSummary = async () => {
     await ensureLoaded(false);
     recomputeComparisons();
-    const groups = buildOfferGroups({ campaigns, tasks, imports, context: getContext() });
-    const focusStats = groups.reduce((acc, g) => {
-      if (g.groupType !== 'focus') return acc;
-      acc.groups++;
-      acc.matched += Number(g.counts?.matched || 0);
-      acc.needUpdate += Number(g.counts?.need_update || 0);
-      acc.needsReview += Number(g.counts?.needs_review || 0);
-      acc.notFound += Number(g.counts?.not_found || 0);
-      return acc;
-    }, { groups: 0, matched: 0, needUpdate: 0, needsReview: 0, notFound: 0 });
-    const tr = activeTransition();
+    const ctx = safeContext();
+    const masterProducts = ctx?.master?.products || {};
+    const stockCount = Object.keys(masterProducts).length;
+    const stockLoaded = stockCount > 0;
+    const groups = buildOfferGroups(campaigns, ctx, {
+      draftGroup: draft.parsedItems.length
+        ? { name: draft.offerName || draft.sourceFile || 'Imported Offer', sourceFile: draft.sourceFile, items: draft.parsedItems }
+        : null,
+      focusSnapshots,
+      focusTransitions
+    });
+    const pickFocus = kind => {
+      const g = groups.find(x => x.isAutoFocus && x.focusKind === kind);
+      const snap = kind === 'core' ? focusSnapshots?.core : focusSnapshots?.noncore;
+      const rawCtxList = kind === 'core' ? (ctx?.focus || []) : (ctx?.nonCoreFocus || []);
+      const hasData = !!(g || (snap?.items?.length) || (Array.isArray(rawCtxList) && rawCtxList.length));
+      return {
+        hasData,
+        hasStock: Boolean(g?.hasStock ?? stockLoaded),
+        total: Number(g?.total || 0),
+        matched: Number(g?.updatedCount || 0),
+        needUpdate: Number(g?.notUpdatedCount || 0),
+        needsReview: Number(g?.reviewCount || 0),
+        belowCost: Number(g?.belowCostCount || 0),
+        sourceFile: g?.sourceFile || snap?.fileName || '',
+        periodLabel: g?.periodLabel || ''
+      };
+    };
+    const core = pickFocus('core');
+    const noncore = pickFocus('noncore');
+    const focus = {
+      hasData: core.hasData || noncore.hasData,
+      hasStock: stockLoaded,
+      core,
+      noncore,
+      groups: groups.filter(g => g.isAutoFocus).length,
+      total: core.total + noncore.total,
+      matched: core.matched + noncore.matched,
+      needUpdate: core.needUpdate + noncore.needUpdate,
+      needsReview: core.needsReview + noncore.needsReview,
+      belowCost: core.belowCost + noncore.belowCost
+    };
+    const permHasData = Boolean(permEval?.hasData || permSnapshot?.items?.length || (Array.isArray(ctx?.permanent) && ctx.permanent.length));
+    const permanent = {
+      hasData: permHasData,
+      hasStock: Boolean(permEval?.hasStock ?? stockLoaded),
+      status: permHasData ? 'ready' : 'empty',
+      total: Number(permEval?.total || 0),
+      updated: Number(permEval?.updated?.length || 0),
+      notUpdated: Number(permEval?.notUpdated?.length || 0),
+      warnings: Number(permEval?.warnings?.length || 0),
+      belowCost: Number(permEval?.belowCostCount || 0),
+      fileName: permEval?.fileName || permSnapshot?.fileName || ''
+    };
+    const tr = activeTransitionObject();
     const trCounts = tr?.counts || null;
     const trPrepareCodes = (tr?.prepare || []).map(it => it.code).filter(Boolean);
+    const transition = tr ? {
+      kind: transitionKind,
+      period: tr.nextPeriod || '',
+      prepare: Number(trCounts?.prepare ?? trPrepareCodes.length ?? 0),
+      priceChanged: Number(trCounts?.priceChanged ?? (tr.priceChanged?.length || 0)),
+      remove: Number(trCounts?.remove ?? (tr.remove?.length || 0)),
+      keep: Number(trCounts?.keep ?? (tr.keep?.length || 0)),
+      prepareCodes: trPrepareCodes.slice(0, 100)
+    } : null;
     return {
-      focus: focusStats,
-      permanent: permEval ? {
-        status: permEval.status || 'ready',
-        total: Number(permEval.total || permEval.items?.length || 0),
-        updated: Number(permEval.updated?.length || 0),
-        notUpdated: Number(permEval.notUpdated?.length || 0),
-        belowCost: Number(permEval.belowCost?.length || 0)
-      } : { status: 'empty', total: 0, updated: 0, notUpdated: 0, belowCost: 0 },
-      transition: tr ? {
-        kind: transitionKind,
-        period: tr.nextPeriod || '',
-        prepare: Number(trCounts?.prepare || trPrepareCodes.length || 0),
-        priceChanged: Number(trCounts?.priceChanged || 0),
-        remove: Number(trCounts?.remove || 0),
-        keep: Number(trCounts?.keep || 0),
-        prepareCodes: trPrepareCodes.slice(0, 100)
-      } : null
+      loaded,
+      loadError,
+      datasets: {
+        stockLoaded,
+        stockCount,
+        coreFocusLoaded: core.hasData,
+        coreFocusCount: core.total || (focusSnapshots?.core?.items?.length || 0),
+        nonCoreFocusLoaded: noncore.hasData,
+        nonCoreFocusCount: noncore.total || (focusSnapshots?.noncore?.items?.length || 0),
+        permanentLoaded: permHasData,
+        permanentCount: permanent.total || (permSnapshot?.items?.length || 0),
+        transitionLoaded: Boolean(transition)
+      },
+      focus,
+      permanent,
+      transition
     };
   };
 
